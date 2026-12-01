@@ -5,7 +5,14 @@ import './index.css';
 createRoot(document.getElementById('root')!).render(<App />);
 
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  });
+  navigator.serviceWorker
+    .getRegistrations()
+    .then((regs) => {
+      for (const reg of regs) {
+        if (reg.active?.scriptURL.endsWith('/sw.js') || reg.waiting?.scriptURL.endsWith('/sw.js')) {
+          reg.unregister().catch(() => {});
+        }
+      }
+    })
+    .catch(() => {});
 }
