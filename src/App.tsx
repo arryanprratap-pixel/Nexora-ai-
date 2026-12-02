@@ -3,6 +3,7 @@ import { Menu, Plus, Settings } from 'lucide-react';
 import { Sidebar, TOOL_ITEMS } from './components/Sidebar';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { VideoStudioView } from './components/VideoStudioView';
+import { GameStudioView } from './components/GameStudioView';
 import { ImageStudioView } from './components/ImageStudioView';
 import { HomeworkHelperView } from './components/HomeworkHelperView';
 import { YoutubeSeoView } from './components/YoutubeSeoView';
@@ -17,6 +18,7 @@ import {
 import { TextToSpeechView } from './components/TextToSpeechView';
 import { SettingsModal } from './components/SettingsModal';
 import { fetchProviders, streamChatCompletion } from './utils/apiClient';
+import { generateNexoraChatReply } from './utils/nexoraChatbot';
 import {
   appendMessageToSession,
   buildSystemPrompt,
@@ -41,9 +43,12 @@ function loadInitialSettings(): UserSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw);
+    const hasEngineChoice = parsed?.chatEngineMode === 'nexora' || parsed?.chatEngineMode === 'external';
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      chatEngineMode: hasEngineChoice ? parsed.chatEngineMode : 'nexora',
+      selectedModelId: hasEngineChoice ? (parsed.selectedModelId || DEFAULT_SETTINGS.selectedModelId) : DEFAULT_SETTINGS.selectedModelId,
       profile: {
         ...DEFAULT_SETTINGS.profile,
         ...(parsed?.profile || {}),
@@ -168,14 +173,18 @@ export default function App() {
       attachments,
     });
 
-    const activeModel = getModelSpec(settings.selectedModelId);
+    const useNexoraNative =
+      settings.chatEngineMode !== 'external' || settings.selectedModelId === 'nexora-core-1';
+    const activeModel = useNexoraNative
+      ? getModelSpec('nexora-core-1')
+      : getModelSpec(settings.selectedModelId);
 
     const withPlaceholder = appendMessageToSession(withUser, {
       id: assistantMsgId,
       role: 'assistant',
       content: '',
       createdAt: Date.now() + 1,
-      modelLabel: activeModel.label,
+      modelLabel: useNexoraNative ? 'NEXORA Core · Unlimited' : activeModel.label,
     });
 
     setSessions((prev) =>
@@ -187,6 +196,41 @@ export default function App() {
     setIsStreaming(true);
 
     try {
+      if (useNexoraNative) {
+        const fullReply = generateNexoraChatReply({
+          messages: withUser.messages,
+          language: settings.language,
+          responseStyle: settings.responseStyle,
+          attachments,
+        });
+        const words = fullReply.split(/(\s+)/);
+        let assembled = '';
+        const step = Math.max(4, Math.ceil(words.length / 18));
+        for (let i = 0; i < words.length; i += step) {
+          if (controller.signal.aborted) break;
+          assembled += words.slice(i, i + step).join('');
+          const snapshot = assembled;
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === sessionId
+                ? updateLastAssistantMessage(s, assistantMsgId, snapshot, false)
+                : s
+            )
+          );
+          await new Promise((r) => setTimeout(r, 14));
+        }
+        if (!controller.signal.aborted) {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === sessionId
+                ? updateLastAssistantMessage(s, assistantMsgId, fullReply, false)
+                : s
+            )
+          );
+        }
+        return;
+      }
+
       const systemInstruction = buildSystemPrompt(
         settings.language,
         settings.responseStyle
@@ -304,7 +348,23 @@ export default function App() {
               settings={settings}
               providers={providers}
               onSelectModel={(modelId) =>
-                setSettings((prev) => ({ ...prev, selectedModelId: modelId }))
+                setSettings((prev) => ({
+                  ...prev,
+                  chatEngineMode: modelId === 'nexora-core-1' ? 'nexora' : 'external',
+                  selectedModelId: modelId,
+                }))
+              }
+              onSwitchEngineMode={(mode) =>
+                setSettings((prev) => ({
+                  ...prev,
+                  chatEngineMode: mode,
+                  selectedModelId:
+                    mode === 'nexora'
+                      ? 'nexora-core-1'
+                      : prev.selectedModelId === 'nexora-core-1'
+                        ? 'gemini-4-hydrogen'
+                        : prev.selectedModelId,
+                }))
               }
             />
           )}
@@ -316,6 +376,7 @@ export default function App() {
               elevenLabsVoiceId={settings.elevenLabsVoiceId}
             />
           )}
+          {activeTool === 'game' && <GameStudioView />}
           {activeTool === 'image' && <ImageStudioView />}
           {activeTool === 'coding' && (
             <CodingAssistantView outputLanguage={settings.language} />

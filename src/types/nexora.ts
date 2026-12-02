@@ -1,6 +1,7 @@
 export type ToolId =
   | 'chat'
   | 'video'
+  | 'game'
   | 'image'
   | 'coding'
   | 'homework'
@@ -53,6 +54,7 @@ export interface TtsClipRecord {
 }
 
 export type AiProviderId =
+  | 'nexora'
   | 'gemini'
   | 'openai'
   | 'anthropic'
@@ -88,6 +90,7 @@ export interface UserSettings {
   voiceName: VoiceName;
   ttsProvider: TtsProvider;
   elevenLabsVoiceId: string;
+  chatEngineMode?: 'nexora' | 'external';
   selectedModelId: string;
   profile: UserProfile;
 }
@@ -445,4 +448,62 @@ export interface BrainstormResult {
       actionStep: string;
     }>;
   }>;
+}
+
+export type GameCameraView =
+  | 'Third-Person'
+  | 'Chase Cam'
+  | 'First-Person'
+  | 'Isometric 3D';
+
+export type GameVisualAtmosphere =
+  | 'Photoreal Daylight'
+  | 'Golden Sunset'
+  | 'Neon Rain Night'
+  | 'Cyberpunk Arena'
+  | 'Misty Forest';
+
+export type GameDifficulty = 'Relaxed' | 'Balanced' | 'Hardcore';
+
+export type GameSpeedMode = 'fast' | 'quality';
+
+export interface GamePresetSpec {
+  id: string;
+  title: string;
+  genre: string;
+  cameraView: GameCameraView;
+  atmosphere?: GameVisualAtmosphere | 'Auto';
+  difficulty: GameDifficulty;
+  prompt: string;
+}
+
+export interface GameIterationTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: number;
+}
+
+export interface GameQualitySummary {
+  validHtml: boolean;
+  usesThreeJs: boolean;
+  hasTouchControls: boolean;
+  hasDeltaTime: boolean;
+  hasCollisionLogic: boolean;
+  lineCount: number;
+}
+
+export interface GeneratedGameProject {
+  id: string;
+  title: string;
+  summary: string;
+  prompt: string;
+  cameraView: GameCameraView;
+  atmosphere?: GameVisualAtmosphere | 'Auto';
+  difficulty: GameDifficulty;
+  html: string;
+  turns: GameIterationTurn[];
+  quality: GameQualitySummary;
+  createdAt: number;
+  updatedAt: number;
 }

@@ -2129,6 +2129,424 @@ app.post('/api/video/veo', async (req, res) => {
   }
 });
 
+// 11. Single-File 3D Three.js Game Studio Generator & Iterative Editor
+function extractServerGameHtml(rawText: string): string {
+  let text = (rawText || '').trim();
+  if (!text) return '';
+
+  const fenceMatch = text.match(/```(?:html)?\s*([\s\S]*?)```/i);
+  if (fenceMatch && /<html|<!doctype/i.test(fenceMatch[1])) {
+    text = fenceMatch[1].trim();
+  } else {
+    text = text
+      .replace(/^```(?:html|xml)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+  }
+
+  const doctypeIdx = text.search(/<!doctype\s+html/i);
+  const htmlIdx = text.search(/<html[\s>]/i);
+  const startIdx = doctypeIdx >= 0 ? doctypeIdx : htmlIdx;
+  if (startIdx > 0) {
+    text = text.slice(startIdx);
+  }
+
+  const endHtmlIdx = text.toLowerCase().lastIndexOf('</html>');
+  if (endHtmlIdx >= 0) {
+    text = text.slice(0, endHtmlIdx + '</html>'.length);
+  }
+
+  // Guard against hallucinated nonexistent three/addons/audio/AudioContext.js imports that fail CORS in srcdoc iframes
+  text = text.replace(
+    /import\s*\{[^}]*AudioContext[^}]*\}\s*from\s*['"][^'"]*three\/addons\/[^'"]*['"]\s*;?/gi,
+    'const _NativeAudioCtx = window.AudioContext || window.webkitAudioContext;'
+  );
+
+  // Ensure <script> blocks with ES imports use type="module"
+  text = text.replace(
+    /<script(?![^>]*\btype\s*=)([^>]*)>([\s\S]*?)<\/script>/gi,
+    (full, attrs: string, body: string) =>
+      /\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"][^'"]+['"]/.test(body)
+        ? `<script type="module"${attrs}>${body}</script>`
+        : full
+  );
+
+  // Fix wrong PMREMGenerator argument (e.g. new THREE.PMREMGenerator(new RoomEnvironment()))
+  text = text.replace(
+    /new\s+THREE\.PMREMGenerator\s*\(\s*new\s+RoomEnvironment\s*\([^)]*\)\s*\)/g,
+    'new THREE.PMREMGenerator(renderer)'
+  );
+
+  // Fix mistaken CanvasTexture(canvas, THREE.SRGBColorSpace) 2nd-arg colorSpace bug
+  text = text.replace(
+    /new\s+THREE\.CanvasTexture\s*\(\s*([^,)]+)\s*,\s*THREE\.SRGBColorSpace\s*\)/g,
+    '((t)=>{t.colorSpace=THREE.SRGBColorSpace;return t;})(new THREE.CanvasTexture($1))'
+  );
+
+  // Guard against null or canvas DOM targets on appendChild(renderer.domElement)
+  text = text.replace(
+    /document\.(getElementById|querySelector)\s*\(\s*(['"][^'"]+['"])\s*\)\s*\.appendChild\s*\(\s*([a-zA-Z_$][\w$]*\.domElement)\s*\)/g,
+    (_m, method: string, selector: string, domEl: string) =>
+      `((function(el){ if(el && el.tagName !== 'CANVAS'){ el.appendChild(${domEl}); } else { document.body.appendChild(${domEl}); } })(document.${method}(${selector})))`
+  );
+
+  // Ensure renderer.setSize is called if omitted before appending renderer.domElement
+  if (!/\.setSize\s*\(/i.test(text)) {
+    text = text.replace(
+      /(\b([a-zA-Z_$][\w$]*)\.domElement\b)/,
+      (m, _full, varName: string) => `(${varName}.setSize(window.innerWidth, window.innerHeight), ${m})`
+    );
+  }
+
+  // Guard DOM event bindings & audioContext suspend/resume against missing optional HUD elements
+  text = text.replace(
+    /document\.(getElementById|querySelector)\s*\(([^)]+)\)\s*\.addEventListener\s*\(/g,
+    'document.$1($2)?.addEventListener('
+  );
+  text = text.replace(
+    /\baudioContext\.(suspend|resume)\s*\(/g,
+    'audioContext?.$1('
+  );
+
+  if (/new\s+THREE\.WebGLRenderer\s*\(\s*\{(?![^}]*\bcanvas\s*:)/i.test(text)) {
+    text = text.replace(/<canvas\b[^>]*>\s*<\/canvas>/gi, '');
+  }
+
+  if (!text.includes('/* nx-layer-fix */') && /<\/head>/i.test(text)) {
+    text = text.replace(
+      /<\/head>/i,
+      `<style>/* nx-layer-fix */ canvas{position:fixed;inset:0;z-index:0;display:block;} #hud,#ui,#overlay,#game-over,.hud,.thumbstick,.action-button,#thumbstick,#action-button,#mute-button,#restart-button{z-index:20;}</style></head>`
+    );
+  }
+
+  return text.trim();
+}
+
+function extractServerGameMeta(
+  html: string,
+  fallbackTitle: string
+): { title: string; summary: string } {
+  const titleMatch = html.match(/<title>([^<]{1,90})<\/title>/i);
+  const summaryComment = html.match(/<!--\s*SUMMARY:\s*([\s\S]{1,280}?)\s*-->/i);
+  const rawTitle = titleMatch?.[1]?.replace(/\s+/g, ' ').trim();
+  return {
+    title: rawTitle && rawTitle.length > 1 ? rawTitle : fallbackTitle,
+    summary:
+      summaryComment?.[1]?.replace(/\s+/g, ' ').trim() ||
+      'Generated complete self-contained Three.js 3D game with PBR lighting, procedural textures, Web Audio SFX, AABB physics, and mobile + desktop controls.',
+  };
+}
+
+app.post('/api/game', async (req, res) => {
+  const {
+    prompt = '',
+    cameraView = 'Third-Person',
+    atmosphere = 'Auto',
+    difficulty = 'Balanced',
+    previousHtml = '',
+    speedMode = 'fast',
+    stream = false,
+  } = req.body as {
+    prompt?: string;
+    cameraView?: string;
+    atmosphere?: string;
+    difficulty?: string;
+    previousHtml?: string;
+    speedMode?: 'fast' | 'quality';
+    stream?: boolean;
+  };
+
+  const cleanPrompt = (prompt || '').trim();
+  if (!cleanPrompt) {
+    res.status(400).json({ error: 'Please describe the 3D game or update you want to build.' });
+    return;
+  }
+
+  let sseStarted = false;
+  const sendSse = (payload: Record<string, unknown>) => {
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  try {
+    const ai = getGeminiClient();
+    const isFastMode = speedMode !== 'quality';
+    const hasCustomAtmosphere = Boolean(atmosphere && atmosphere !== 'Auto');
+
+    const systemInstruction = `You are a Principal Three.js Graphics & 3D Game Architect building ultra-realistic, physically-based single-file HTML5 playable 3D games.
+STRICT OUTPUT CONTRACT:
+1. Output ONLY a single complete runnable HTML5 document starting with <!DOCTYPE html> and ending with </html>. Zero prose or markdown fences.
+2. Include <title>Short Game Name</title> and <!-- SUMMARY: 1 concise sentence describing gameplay/changes --> inside <head>.
+3. Load Three.js strictly via this importmap in <head> (zero external image/audio/gltf URLs):
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+Place your game script at the VERY END of <body> inside <script type="module"> ... </script> (CRITICAL: always type="module"!).
+Import ONLY valid r170 modules:
+  import * as THREE from 'three';
+  import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+(NEVER import three/addons/audio/AudioContext.js; use window.AudioContext || window.webkitAudioContext.)
+NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).appendChild — ALWAYS mount the renderer canvas directly via:
+  document.body.appendChild(renderer.domElement);
+
+4. ULTRA-REALISTIC PBR & SCULPTURAL 3D ART DIRECTION — ZERO BLOCKY GAMES:
+   - COORDINATE AXIS CONTRACT: Always build +Y up, -Z forward, +X right! Set mesh.position.set(x,y,z) BEFORE calling parent.add(mesh) — NEVER pass a Vector3 into .add(). Never mutate variables declared with const.
+   - ZERO BLOCKY SHAPES (BANNED: BoxGeometry anywhere in heroes, vehicles, obstacles, trees, or rocks — use ExtrudeGeometry/CylinderGeometry/CapsuleGeometry/LatheGeometry/SphereGeometry!):
+     * For Vehicles (use a root const hero = new THREE.Group(); at y=0 and add ALL sub-meshes directly to hero so wheels & cabin NEVER float!):
+       1) Side profile in XY plane:
+          const s = new THREE.Shape(); s.moveTo(-2.05,0.22); s.lineTo(2.0,0.22); s.lineTo(2.12,0.46); s.quadraticCurveTo(1.35,0.74,0.65,0.78); s.lineTo(0.1,1.16); s.lineTo(-1.12,1.14); s.lineTo(-1.88,0.72); s.lineTo(-2.12,0.52); s.closePath();
+          const bodyGeo = new THREE.ExtrudeGeometry(s, { depth:1.72, bevelEnabled:true, bevelThickness:0.12, bevelSize:0.09, bevelSegments:4 });
+          bodyGeo.center(); bodyGeo.rotateY(-Math.PI/2); // Nose points -Z forward!
+          const body = new THREE.Mesh(bodyGeo, new THREE.MeshPhysicalMaterial({ color: paintHex, metalness:0.86, roughness:0.18, clearcoat:1.0, clearcoatRoughness:0.06 }));
+          body.position.set(0, 0.68, 0); hero.add(body);
+       2) Tinted glass cockpit dome: SphereGeometry(0.76,24,16) scaled (1.0, 0.56, 1.55) at y=1.06, z=-0.05 (added to hero), MeshPhysicalMaterial({ color:0x0b1322, metalness:0.2, roughness:0.05, clearcoat:1.0, transparent:true, opacity:0.78 }).
+       3) 4 wheel assemblies added to hero at x=±0.94, y=0.36, z=±1.28: tire CylinderGeometry(0.36,0.36,0.28,24) geo.rotateZ(Math.PI/2) (#111318 roughness:0.88) + alloy rim CylinderGeometry(0.22,0.22,0.30,16) geo.rotateZ(Math.PI/2) (0xcbd5e1 metalness:0.9, roughness:0.2).
+       4) Rear wing foil (at y=1.18, z=+1.85), glowing crimson LED taillight strip (z=+2.06, y=0.66, emissive:0xff1e42, emissiveIntensity:2.5), and dual glowing front headlights (x=±0.62, z=-2.06, y=0.52, emissive:0xe0f2fe) — all added directly to hero!
+     * For Obstacles & Rivals (NO BoxGeometry!): build sculpted traffic cars, octagonal/cylindrical beveled highway barriers/cones (CylinderGeometry/LatheGeometry with glowing amber hazard beacons), or sculpted boulders (IcosahedronGeometry/DodecahedronGeometry).
+     * For World & Scenery: line BOTH sides of the track/arena every 18–24 units (x = ±10.5..±24) with glowing curved streetlamps (CylinderGeometry pole + arm + emissive bulb sphere) and sculpted conifers/palms/city towers!
+   - PHYSICALLY BASED MATERIALS, LIGHTS & REFLECTIONS (PREVENT WHITE GROUND WASHOUT):
+     const pmrem = new THREE.PMREMGenerator(renderer);
+     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+     scene.environmentIntensity = 0.6;
+     ALWAYS add HemisphereLight(skyHex, groundHex, 0.75) AND DirectionalLight(sunHex, 1.45) positioned at (18, 28, 12)!
+     CRITICAL: On ground/roads NEVER use clearcoat/MeshPhysicalMaterial — ALWAYS use MeshStandardMaterial({ map: groundTex, roughness: 0.86, metalness: 0.04, envMapIntensity: 0.25 })! Keep toneMappingExposure = 0.92.
+   - RICH DARK/ORGANIC CanvasTexture TERRAIN (VERTICAL Z-ALIGNED LANES):
+     Paint a 512x512 canvas with colorSpace = THREE.SRGBColorSpace, RepeatWrapping, repeat.set(1, 28), anisotropy: 4.
+     For roads, fill canvas with deep wet charcoal #0e131d + 3000 aggregate speckles, draw red/white curbs at x=0..22 & x=490..512 from y=0..512, solid yellow center line at x=254..258, and dashed white lane lines at x=140 and x=372 VERTICALLY along canvas Y (0 -> 512) so lane dashes run straight down -Z!
+
+5. AUTO-MATCHED SKY DOME, CAMERA FRAMING & RENDERER (${isFastMode ? '~270-340' : '~340-430'} lines, zero "// TODO", never truncate):
+   - AUTO-MATCHED SKY DOME (NEVER BLACK SKY, FAR = 1000): Create PerspectiveCamera(60, innerWidth / innerHeight, 0.2, 1000). Match Sky Dome SphereGeometry(420, 32, 20) (BackSide, depthWrite:false, gradient CanvasTexture) + scene.background + Fog(horizonHex, 70, 260) strictly to the game's mood:
+     * Night/Midnight/Neon/Drift/Cyberpunk: deep starlit midnight zenith #050816 -> indigo #111b3a -> cyan-violet horizon #1e3a5f (NEVER bright sky!).
+     * Sunset/Arena/Colosseum: warm dusk #1e1b4b -> amber-gold horizon #b45309.
+     * Coastal/Day/Parkour: crisp sky #0284c7 -> soft horizon #7dd3fc.
+   - EXACT CAMERA FRAMING: Keep player hero crisp in the lower-center third looking forward down -Z: camera.position.set(hero.position.x * 0.65, hero.position.y + 3.1, hero.position.z + 7.6); camera.lookAt(hero.position.x * 0.85, hero.position.y + 0.85, hero.position.z - 18);.
+   - RENDERER: Check software WebGL safely (const isSoftwareGl = (() => { try { const c=document.createElement('canvas'); const g=c.getContext('webgl2')||c.getContext('webgl'); if(!g) return true; const e=g.getExtension('WEBGL_debug_renderer_info'); const r=String(g.getParameter(e?e.UNMASKED_RENDERER_WEBGL:g.RENDERER)); g.getExtension('WEBGL_lose_context')?.loseContext(); return /SwiftShader|llvmpipe|softpipe|Software/i.test(r); } catch { return false; } })();). Configure WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' }), outputColorSpace = THREE.SRGBColorSpace, toneMapping = THREE.ACESFilmicToneMapping, toneMappingExposure = 0.92, shadowMap.enabled = !isSoftwareGl (PCFSoftShadowMap), setPixelRatio(isSoftwareGl ? 1 : Math.min(devicePixelRatio, 2)), renderer.setSize(window.innerWidth, window.innerHeight), and document.body.appendChild(renderer.domElement). Keep HUD/controls at z-index: 20.
+
+6. IMMEDIATE LIVE PLAYABILITY, SLEEK HUD, CONTROLS & PHYSICS:
+   - Spawn player on a clear wide path facing -Z forward with initial forward cruise speed (if racing/runner, start moving gently e.g. speed = 24), >= 45 units clearance ahead, and a 2.5s collision grace period so the game survives the first 3+ seconds without input. Never show a blocking Start screen.
+   - SLEEK DARK HUD CSS (no CSS backdrop-filter over canvas): Include top-left Score/Speed badge, top-right Mute button, bottom-left translucent circular virtual thumbstick (pointerdown/pointermove/pointerup + setPointerCapture), and bottom-right styled Action/Boost button (background:rgba(15,23,42,0.84); color:#f8fafc; border:1px solid rgba(255,255,255,0.2); border-radius:10px; padding:8px 14px; font-weight:600; cursor:pointer;) alongside WASD/Arrows/Space/R. Show Game Over overlay with Restart button ONLY on defeat.
+   - Lazy AudioContext SFX inside first gesture (use let for mutable sound variables) + THREE.Box3 AABB collisions + clamped delta-time loop (Math.min(clock.getDelta(), 0.05)) + resize & webglcontextlost handlers.`;
+
+    const isRefinement = Boolean(previousHtml && previousHtml.trim().length > 200);
+    const atmosphereInstruction = hasCustomAtmosphere
+      ? `Match lighting and sky to ${atmosphere}.`
+      : 'Automatically choose a gradient Sky Dome, scene.background, Fog (70..260), key light, hemisphere fill, and practical lamps/emissives to fit the game time of day and mood naturally.';
+    const userPrompt = isRefinement
+      ? `Modify the existing ultra-realistic Three.js 3D HTML game below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}). ${atmosphereInstruction}
+Ensure <script type="module">, document.body.appendChild(renderer.domElement), renderer.setSize(innerWidth, innerHeight), new THREE.PMREMGenerator(renderer), HemisphereLight + DirectionalLight, root THREE.Group hero with all parts added directly to hero (zero BoxGeometry anywhere, ExtrudeGeometry Shape rotated -PI/2 onto -Z), dark MeshStandardMaterial(envMapIntensity:0.25, roughness:0.86) vertical-lane CanvasTexture road/ground, auto-matched gradient Sky Dome + roadside streetlamps/scenery, camera far=1000, sleek dark HUD buttons + joystick + action button, zero JS bugs, Box3 collisions, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
+
+EXISTING GAME HTML:
+${previousHtml.slice(0, 42000)}`
+      : `Build a ${isFastMode ? 'richly sculpted (~270-340 lines)' : 'cinematic showcase (~340-420 lines)'}, ultra-realistic immediately playable single-file Three.js 3D game:
+CONCEPT: "${cleanPrompt}"
+CAMERA: ${cameraView} | LIGHTING: Auto-match to game world | DIFFICULTY: ${difficulty}
+
+Mandatory checklist (zero BoxGeometry, zero floating parts, zero washed-out white ground):
+- <script type="module"> at end of <body>, renderer.setSize(innerWidth, innerHeight), document.body.appendChild(renderer.domElement)
+- Root const hero = new THREE.Group() at y=0 with ExtrudeGeometry body (rotated -PI/2 onto -Z, vivid paint), glass cockpit, 4 wheels (y=0.36), rear wing, headlights & taillights ALL added directly to hero
+- Non-box sculpted obstacles + glowing streetlamps/scenery lining BOTH sides of the track + HemisphereLight + DirectionalLight
+- Deep dark textured CanvasTexture ground/road (#0e131d asphalt with vertical lane dashes/curbs along Y) using MeshStandardMaterial({ roughness:0.86, envMapIntensity:0.25 }) + RoomEnvironment (scene.environmentIntensity=0.6) + ACESFilmicToneMapping (exposure 0.92)
+- Auto-matched gradient Sky Dome (r=420, camera far=1000) + scene.background + Fog(70..260) + clean chase camera framing
+- Complete HUD (top-left score/speed, top-right Mute, bottom-left pointer thumbstick, bottom-right Action/Boost button) + WASD/Arrows/Space + AudioContext SFX + Box3 AABB collisions + Math.min(clock.getDelta(), 0.05) loop
+Start immediately with <!DOCTYPE html>.`;
+
+    const modelCandidates = [TEXT_MODEL, 'gemini-3.1-flash-lite'];
+    const thinkingLevel = isFastMode ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM;
+    const timeoutMs = isFastMode ? 48000 : 85000;
+    const maxOutputTokens = isFastMode ? 12288 : 16384;
+    const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
+    const isValidGameHtml = (html: string) =>
+      html.toLowerCase().includes('<html') &&
+      html.toLowerCase().includes('</html>') &&
+      /three/i.test(html) &&
+      /requestAnimationFrame\s*\(/i.test(html) &&
+      !/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(html);
+
+    const fallbackTitle = cleanPrompt.replace(/\s+/g, ' ').trim().slice(0, 46) || '3D Arena Game';
+
+    if (stream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+      sseStarted = true;
+
+      let extractedHtml = '';
+      let lastErr: unknown = null;
+
+      for (const candidateModel of modelCandidates) {
+        let rawBuffer = '';
+        let sentAny = false;
+        try {
+          const genStream = await ai.models.generateContentStream({
+            model: candidateModel,
+            contents: userPrompt,
+            config: {
+              abortSignal: AbortSignal.timeout(timeoutMs),
+              maxOutputTokens,
+              systemInstruction,
+              ...(candidateModel === TEXT_MODEL
+                ? { thinkingConfig: { thinkingLevel } }
+                : {}),
+            },
+          });
+
+          for await (const chunk of genStream) {
+            const text = chunk.text;
+            if (text) {
+              sentAny = true;
+              rawBuffer += text;
+              sendSse({ text });
+            }
+          }
+
+          const candidateHtml = extractServerGameHtml(rawBuffer);
+          if (isValidGameHtml(candidateHtml)) {
+            extractedHtml = candidateHtml;
+            break;
+          }
+          if (!sentAny) continue;
+        } catch (err) {
+          lastErr = err;
+          const { status } = extractErrorInfo(err);
+          if (status === 401 || status === 403) {
+            throw err;
+          }
+        }
+      }
+
+      // Automatic fast OpenRouter fallback if Gemini hits temporary quota/demand errors
+      if (!extractedHtml && openRouterKey) {
+        let rawBuffer = '';
+        try {
+          await streamOpenAICompatibleChat({
+            url: 'https://openrouter.ai/api/v1/chat/completions',
+            apiKey: openRouterKey,
+            model: 'meta-llama/llama-3.3-70b-instruct',
+            systemInstruction,
+            messages: [{ role: 'user', content: userPrompt }],
+            extraHeaders: { 'X-Title': 'NEXORA AI' },
+            onToken: (text) => {
+              rawBuffer += text;
+              sendSse({ text });
+            },
+          });
+          const candidateHtml = extractServerGameHtml(rawBuffer);
+          if (isValidGameHtml(candidateHtml)) {
+            extractedHtml = candidateHtml;
+            lastErr = null;
+          }
+        } catch (orErr) {
+          lastErr = orErr;
+        }
+      }
+
+      if (!extractedHtml) {
+        if (lastErr) throw lastErr;
+        sendSse({
+          error: '3D Game Engine returned incomplete HTML. Try a clearer prompt or switch to Pro detail.',
+          status: 502,
+        });
+        res.end();
+        return;
+      }
+
+      const meta = extractServerGameMeta(extractedHtml, fallbackTitle);
+      sendSse({
+        done: true,
+        title: meta.title,
+        summary: meta.summary,
+        html: extractedHtml,
+      });
+      res.end();
+      return;
+    }
+
+    let extractedHtml = '';
+    let lastErr: unknown = null;
+
+    for (const candidateModel of modelCandidates) {
+      try {
+        const resp = await ai.models.generateContent({
+          model: candidateModel,
+          contents: userPrompt,
+          config: {
+            abortSignal: AbortSignal.timeout(timeoutMs),
+            maxOutputTokens,
+            systemInstruction,
+            ...(candidateModel === TEXT_MODEL
+              ? { thinkingConfig: { thinkingLevel } }
+              : {}),
+          },
+        });
+        const candidateHtml = extractServerGameHtml(resp.text || '');
+        if (isValidGameHtml(candidateHtml)) {
+          extractedHtml = candidateHtml;
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+        const { status } = extractErrorInfo(err);
+        if (status === 401 || status === 403) {
+          throw err;
+        }
+      }
+    }
+
+    if (!extractedHtml && openRouterKey) {
+      let rawBuffer = '';
+      try {
+        await streamOpenAICompatibleChat({
+          url: 'https://openrouter.ai/api/v1/chat/completions',
+          apiKey: openRouterKey,
+          model: 'meta-llama/llama-3.3-70b-instruct',
+          systemInstruction,
+          messages: [{ role: 'user', content: userPrompt }],
+          extraHeaders: { 'X-Title': 'NEXORA AI' },
+          onToken: (text) => {
+            rawBuffer += text;
+          },
+        });
+        const candidateHtml = extractServerGameHtml(rawBuffer);
+        if (isValidGameHtml(candidateHtml)) {
+          extractedHtml = candidateHtml;
+          lastErr = null;
+        }
+      } catch (orErr) {
+        lastErr = orErr;
+      }
+    }
+
+    if (!extractedHtml) {
+      if (lastErr) throw lastErr;
+      res.status(502).json({
+        error: '3D Game Engine could not produce valid playable HTML output. Please refine your prompt and try again.',
+      });
+      return;
+    }
+
+    const meta = extractServerGameMeta(extractedHtml, fallbackTitle);
+
+    res.json({
+      title: meta.title,
+      summary: meta.summary,
+      html: extractedHtml,
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    if (sseStarted) {
+      sendSse({ error: info.message, status: info.status });
+      res.end();
+      return;
+    }
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
 app.use('/api', (req, res) => {
   res.status(404).json({
     error: `API endpoint not found: ${req.method} ${req.originalUrl}`,

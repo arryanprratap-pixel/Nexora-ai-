@@ -3,6 +3,7 @@ import {
   BookOpen,
   Code2,
   Film,
+  Gamepad2,
   Image as ImageIcon,
   Languages,
   Lightbulb,
@@ -29,6 +30,7 @@ export interface ToolNavItem {
 export const TOOL_ITEMS: ToolNavItem[] = [
   { id: 'chat', label: 'AI Chat', icon: MessageSquare },
   { id: 'video', label: 'Animated Video Studio', icon: Film },
+  { id: 'game', label: 'AI 3D Game Studio', icon: Gamepad2 },
   { id: 'image', label: 'AI Image Generator', icon: ImageIcon },
   { id: 'coding', label: 'AI Coding Assistant', icon: Code2 },
   { id: 'homework', label: 'Homework Helper', icon: BookOpen },

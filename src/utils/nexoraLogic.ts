@@ -4,6 +4,8 @@ import type {
   ChatMessage,
   ChatSession,
   ElevenLabsVoice,
+  GamePresetSpec,
+  GameQualitySummary,
   PhotoRemixRecipe,
   ResponseStyle,
   UserSettings,
@@ -32,9 +34,17 @@ import type {
 export const DEFAULT_AVATAR_URL = '/src/assets/images/nexora_user_avatar_1795255250913.jpg';
 export const NEXORA_EMBLEM_URL = '/src/assets/images/nexora_core_emblem_1795255251394.jpg';
 
-export const DEFAULT_MODEL_ID = 'gemini-4-hydrogen';
+export const DEFAULT_MODEL_ID = 'nexora-core-1';
 
 export const AI_MODEL_CATALOG: AiModelSpec[] = [
+  {
+    id: 'nexora-core-1',
+    label: 'NEXORA Core (Native)',
+    provider: 'nexora',
+    providerName: 'NEXORA Engine',
+    tagline: 'Unlimited · 0 External AI Credits',
+    supportsVision: false,
+  },
   {
     id: 'gemini-4-hydrogen',
     label: 'Gemini 4 Hydrogen',
@@ -171,6 +181,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   voiceName: 'Kore',
   ttsProvider: 'gemini',
   elevenLabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
+  chatEngineMode: 'nexora',
   selectedModelId: DEFAULT_MODEL_ID,
   profile: {
     name: 'Explorer',
@@ -2064,4 +2075,287 @@ export function parseDialogueLines(
     }
   }
   return turns.slice(0, 14);
+}
+
+/* ==================== 3D GAME STUDIO HELPERS ==================== */
+
+export const GAME_STUDIO_PRESETS: GamePresetSpec[] = [
+  {
+    id: 'neon-drift',
+    title: 'Midnight Apex Drift',
+    genre: '3D Racing',
+    cameraView: 'Chase Cam',
+    difficulty: 'Balanced',
+    prompt:
+      'Build an ultra-realistic 3D street racing game with a sculpted multi-part metallic supercar (curved chassis, clearcoat car paint, tinted cockpit glass, spinning alloy rims with rubber tires, headlights, brake lights), rain-slicked procedural wet asphalt highway with specular reflections and curb shoulders, smooth traffic sedans to dodge with AABB collisions, nitro boost orbs, synthesized turbo/tire-screech Web Audio SFX, speedometer HUD, and virtual steering thumbstick + boost button.',
+  },
+  {
+    id: 'obsidian-arena',
+    title: 'Colosseum Steel Duel',
+    genre: '3D Action',
+    cameraView: 'Third-Person',
+    difficulty: 'Balanced',
+    prompt:
+      'Build an ultra-realistic third-person 3D medieval gladiator arena combat game with sculpted curved stone colosseum walls, procedural sandstone terrain and marble pillars, articulated plated knight hero (helmet visor, shoulder pauldrons, cape, metallic broadsword swing), patrolling armored bots with round shields and AI chase/knockback, golden-hour natural sunlight + rim shadows, metallic blade clash Web Audio SFX, and virtual joystick + attack/dash touch controls.',
+  },
+  {
+    id: 'crystal-island',
+    title: 'Emerald Cove Survival',
+    genre: '3D Adventure',
+    cameraView: 'Third-Person',
+    difficulty: 'Relaxed',
+    prompt:
+      'Build an ultra-realistic 3D coastal island adventure with smooth displaced heightmap beaches and cliffs, reflective ocean water plane, sculpted curved coconut palm trunks with arched fronds, mossy granite boulders, radiant hovering mineral crystals, patrolling stone sentinels to evade or leap over, warm tropical daylight + atmospheric sea mist, procedural breeze & crystal pickup chimes, and virtual thumbstick + jump touch controls.',
+  },
+  {
+    id: 'cyber-parkour',
+    title: 'Skyline Vault Runner',
+    genre: '3D Parkour',
+    cameraView: 'First-Person',
+    difficulty: 'Hardcore',
+    prompt:
+      'Build an ultra-realistic first-person 3D high-altitude rooftop parkour runner across detailed steel-truss & brushed concrete skyscraper decks above deep atmospheric twilight mist, beveled glass skylights, swept-beam security drones & laser gates, spring jump pads, holographic checkpoint beacons, crisp wind & landing thud Web Audio SFX, and touch thumbstick + jump/sprint controls alongside WASD + Space + Mouse look.',
+  },
+];
+
+export function extractPlayableGameHtml(rawText: string): string {
+  let text = (rawText || '').trim();
+  if (!text) return '';
+
+  // Strip surrounding markdown code fences if present
+  const fenceMatch = text.match(/```(?:html)?\s*([\s\S]*?)```/i);
+  if (fenceMatch && /<html|<!doctype/i.test(fenceMatch[1])) {
+    text = fenceMatch[1].trim();
+  } else {
+    text = text
+      .replace(/^```(?:html|xml)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+  }
+
+  // If JSON wrapper slipped through with an "html" field, unwrap it cleanly
+  if (text.startsWith('{') && /"html"\s*:/.test(text)) {
+    try {
+      const parsed = JSON.parse(text) as { html?: unknown };
+      if (typeof parsed.html === 'string' && parsed.html.trim()) {
+        text = parsed.html.trim();
+      }
+    } catch {
+      // Ignore JSON parse errors and continue HTML boundary scan
+    }
+  }
+
+  const doctypeIdx = text.search(/<!doctype\s+html/i);
+  const htmlIdx = text.search(/<html[\s>]/i);
+  const startIdx = doctypeIdx >= 0 ? doctypeIdx : htmlIdx;
+  if (startIdx > 0) {
+    text = text.slice(startIdx);
+  }
+
+  const endHtmlIdx = text.toLowerCase().lastIndexOf('</html>');
+  if (endHtmlIdx >= 0) {
+    text = text.slice(0, endHtmlIdx + '</html>'.length);
+  }
+
+  return text.trim();
+}
+
+export function extractGameMetadataFromHtml(
+  html: string,
+  fallbackTitle = 'Untitled 3D Game'
+): { title: string; summary: string } {
+  const cleanFallback = fallbackTitle.trim() || 'Untitled 3D Game';
+  const titleMatch = html.match(/<title>([^<]{1,90})<\/title>/i);
+  const summaryComment = html.match(/<!--\s*SUMMARY:\s*([\s\S]{1,280}?)\s*-->/i);
+
+  const rawTitle = titleMatch?.[1]?.replace(/\s+/g, ' ').trim();
+  const title = rawTitle && rawTitle.length > 1 ? rawTitle : cleanFallback;
+  const summary =
+    summaryComment?.[1]?.replace(/\s+/g, ' ').trim() ||
+    `Interactive Three.js 3D single-file HTML game ready to play in desktop or mobile view.`;
+
+  return { title, summary };
+}
+
+export function validatePlayableGameHtml(html: string): GameQualitySummary {
+  const source = (html || '').trim();
+  const lower = source.toLowerCase();
+
+  const validHtml =
+    (lower.includes('<html') || lower.includes('<!doctype html')) &&
+    lower.includes('</html>') &&
+    lower.includes('<script');
+
+  const usesThreeJs =
+    /three(?:\.min|\.module)?\.js|from\s+['"]three['"]|new\s+THREE\./i.test(source);
+
+  const hasTouchControls =
+    /touchstart|pointerdown|joystick|thumbstick|touch-action/i.test(source);
+
+  const hasDeltaTime =
+    /getDelta|requestAnimationFrame|performance\.now/i.test(source);
+
+  const hasCollisionLogic =
+    /Box3|intersectsBox|collide|collision|aabb|distanceTo/i.test(source);
+
+  const lineCount = source ? source.split('\n').length : 0;
+
+  return {
+    validHtml,
+    usesThreeJs,
+    hasTouchControls,
+    hasDeltaTime,
+    hasCollisionLogic,
+    lineCount,
+  };
+}
+
+export function repairGeneratedThreeJsHtml(html: string): string {
+  let safeHtml = (html || '').trim();
+  if (!safeHtml) return safeHtml;
+
+  // 1. Strip accidental invalid Three.js audio addon imports that fail CORS in sandboxed srcdoc
+  safeHtml = safeHtml.replace(
+    /import\s*\{[^}]*AudioContext[^}]*\}\s*from\s*['"][^'"]*three\/addons\/[^'"]*['"]\s*;?/gi,
+    'const _NativeAudioCtx = window.AudioContext || window.webkitAudioContext;'
+  );
+
+  // 2. Ensure <script> blocks containing ES module imports have type="module"
+  safeHtml = safeHtml.replace(
+    /<script(?![^>]*\btype\s*=)([^>]*)>([\s\S]*?)<\/script>/gi,
+    (full, attrs: string, body: string) => {
+      if (/\bimport\s+(?:[\w*{}\s,]+\s+from\s+)?['"][^'"]+['"]/.test(body)) {
+        return `<script type="module"${attrs}>${body}</script>`;
+      }
+      return full;
+    }
+  );
+
+  // 3. Fix wrong PMREMGenerator argument (e.g. new THREE.PMREMGenerator(new RoomEnvironment()))
+  safeHtml = safeHtml.replace(
+    /new\s+THREE\.PMREMGenerator\s*\(\s*new\s+RoomEnvironment\s*\([^)]*\)\s*\)/g,
+    'new THREE.PMREMGenerator(renderer)'
+  );
+  safeHtml = safeHtml.replace(
+    /new\s+THREE\.PMREMGenerator\s*\(\s*scene\s*\)/g,
+    'new THREE.PMREMGenerator(renderer)'
+  );
+
+  // 4. Fix mistaken CanvasTexture(canvas, THREE.SRGBColorSpace) 2nd-arg colorSpace bug
+  safeHtml = safeHtml.replace(
+    /new\s+THREE\.CanvasTexture\s*\(\s*([^,)]+)\s*,\s*THREE\.SRGBColorSpace\s*\)/g,
+    '((t)=>{t.colorSpace=THREE.SRGBColorSpace;return t;})(new THREE.CanvasTexture($1))'
+  );
+
+  // 5. Guard against null/canvas container targets when mounting renderer.domElement
+  safeHtml = safeHtml.replace(
+    /document\.(getElementById|querySelector)\s*\(\s*(['"][^'"]+['"])\s*\)\s*\.appendChild\s*\(\s*([a-zA-Z_$][\w$]*\.domElement)\s*\)/g,
+    (_m, method: string, selector: string, domEl: string) =>
+      `((function(el){ if(el && el.tagName !== 'CANVAS'){ el.appendChild(${domEl}); } else { document.body.appendChild(${domEl}); } })(document.${method}(${selector})))`
+  );
+
+  // 6. Ensure renderer.setSize is called if omitted before mounting renderer.domElement
+  if (!/\.setSize\s*\(/i.test(safeHtml)) {
+    safeHtml = safeHtml.replace(
+      /(\b([a-zA-Z_$][\w$]*)\.domElement\b)/,
+      (m, _full, varName: string) => `(${varName}.setSize(window.innerWidth, window.innerHeight), ${m})`
+    );
+  }
+
+  // 6. Guard DOM event bindings & audioContext suspend/resume against missing optional HUD elements
+  safeHtml = safeHtml.replace(
+    /document\.(getElementById|querySelector)\s*\(([^)]+)\)\s*\.addEventListener\s*\(/g,
+    'document.$1($2)?.addEventListener('
+  );
+  safeHtml = safeHtml.replace(
+    /\baudioContext\.(suspend|resume)\s*\(/g,
+    'audioContext?.$1('
+  );
+
+  // 7. Remove orphan unused <canvas id="..."></canvas> when WebGLRenderer creates its own canvas
+  if (/new\s+THREE\.WebGLRenderer\s*\(\s*\{(?![^}]*\bcanvas\s*:)/i.test(safeHtml)) {
+    safeHtml = safeHtml.replace(/<canvas\b[^>]*>\s*<\/canvas>/gi, '');
+  }
+
+  // 8. Ensure HUD overlays stay above the WebGL canvas
+  if (!safeHtml.includes('/* nx-layer-fix */') && /<\/head>/i.test(safeHtml)) {
+    safeHtml = safeHtml.replace(
+      /<\/head>/i,
+      `<style>/* nx-layer-fix */ canvas{position:fixed;inset:0;z-index:0;display:block;} #hud,#ui,#overlay,#game-over,.hud,.thumbstick,.action-button,#thumbstick,#action-button,#mute-button,#restart-button{z-index:20;}</style></head>`
+    );
+  }
+
+  return safeHtml;
+}
+
+export function injectPreviewSafetyWrapper(html: string): string {
+  const source = (html || '').trim();
+  if (!source) {
+    return `<!DOCTYPE html><html><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#09111f;color:#e2e8f0;font-family:system-ui,sans-serif;text-align:center;padding:24px;"><div><h2 style="margin:0 0 8px;font-size:16px;">No Game Source Yet</h2><p style="margin:0;font-size:13px;color:#94a3b8;">Build a 3D game in the Builder tab first, then open Preview.</p></div></body></html>`;
+  }
+
+  const safeHtml = repairGeneratedThreeJsHtml(source);
+
+  // If wrapper already injected, return as-is
+  if (safeHtml.includes('id="nx-boot-guard"')) {
+    return safeHtml;
+  }
+
+  const safetyOverlay = `
+<div id="nx-boot-guard" style="position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#09111f;color:#f8fafc;font-family:system-ui,sans-serif;padding:24px;text-align:center;transition:opacity .25s ease;">
+  <div id="nx-boot-spinner" style="width:28px;height:28px;border:3px solid rgba(56,189,248,.25);border-top-color:#38bdf8;border-radius:50%;animation:nxspin .8s linear infinite;"></div>
+  <div id="nx-boot-title" style="font-size:14px;font-weight:600;">Loading 3D Game Engine...</div>
+  <div id="nx-boot-sub" style="font-size:12px;color:#94a3b8;max-width:320px;">Initializing Three.js scene and controls</div>
+</div>
+<style>@keyframes nxspin{to{transform:rotate(360deg)}}</style>
+<script>
+(function(){
+  var guard=document.getElementById('nx-boot-guard');
+  var title=document.getElementById('nx-boot-title');
+  var sub=document.getElementById('nx-boot-sub');
+  var spin=document.getElementById('nx-boot-spinner');
+  var failed=false;
+  function showErr(msg){
+    failed=true;
+    if(!guard)return;
+    guard.style.display='flex';
+    guard.style.opacity='1';
+    if(spin)spin.style.display='none';
+    if(title)title.textContent='Preview Notice';
+    if(sub)sub.textContent=msg||'3D script failed to initialize. Click Restart or rebuild in Builder.';
+  }
+  window.addEventListener('error',function(e){
+    var m=(e&&e.message)||'Script load error';
+    if(!document.querySelector('canvas')) showErr(m);
+  });
+  window.addEventListener('unhandledrejection',function(e){
+    var m=(e&&e.reason&&e.reason.message)||String((e&&e.reason)||'');
+    if(m && !document.querySelector('canvas')) showErr(m);
+  });
+  var checks=0;
+  function pollCanvas(){
+    if(failed)return;
+    var c=document.querySelector('canvas');
+    if(c && c.width>0 && c.height>0){
+      if(guard){
+        guard.style.opacity='0';
+        setTimeout(function(){ if(guard) guard.style.display='none'; },260);
+      }
+      return;
+    }
+    checks++;
+    if(checks>240){
+      showErr('3D canvas timed out while loading external Three.js CDN. Check connection or tap Restart.');
+      return;
+    }
+    requestAnimationFrame(pollCanvas);
+  }
+  requestAnimationFrame(pollCanvas);
+})();
+</script>`;
+
+  if (/<body[^>]*>/i.test(safeHtml)) {
+    return safeHtml.replace(/<body([^>]*)>/i, `<body$1>${safetyOverlay}`);
+  }
+  return `${safetyOverlay}${safeHtml}`;
 }

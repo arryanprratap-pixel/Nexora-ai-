@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_ELEVENLABS_VOICE_ID,
   ELEVENLABS_PRESET_VOICES,
+  GAME_STUDIO_PRESETS,
   GEMINI_VOICE_CATALOG,
   TTS_STYLE_PRESETS,
   AI_MODEL_CATALOG,
@@ -14,6 +15,8 @@ import {
   createChatSession,
   deriveSessionTitle,
   enforceCharacterConsistency,
+  extractGameMetadataFromHtml,
+  extractPlayableGameHtml,
   extractStoryboardPayload,
   formatApiErrorMessage,
   formatDurationMMSS,
@@ -22,9 +25,11 @@ import {
   inferBiomeFromText,
   inferVideoFormatFromText,
   inferWeatherFromText,
+  injectPreviewSafetyWrapper,
   interpolateActorTransform,
   normalizeStoryboardDurations,
   parseDialogueLines,
+  repairGeneratedThreeJsHtml,
   resolveCameraTransform,
   resolveExportDimensions,
   resolveImageExportSize,
@@ -32,8 +37,13 @@ import {
   sanitizeGeneratedScenes,
   sanitizePhotoRemixRecipe,
   sanitizeSvgMarkup,
+  validatePlayableGameHtml,
   validateVideoStoryboardQuality,
 } from './nexoraLogic';
+import {
+  evaluateSafeMathExpression,
+  generateNexoraChatReply,
+} from './nexoraChatbot';
 import type { VideoScene, VideoStoryboard } from '../types/nexora';
 
 function makeMockScene(overrides: Partial<VideoScene> = {}): VideoScene {
@@ -303,7 +313,8 @@ test('getModelSpec resolves Gemini, ChatGPT, Claude, DeepSeek, and OpenRouter mo
   assert.equal(getModelSpec('claude-sonnet-4-20250514').provider, 'anthropic');
   assert.equal(getModelSpec('deepseek-chat').provider, 'deepseek');
   assert.equal(getModelSpec('x-ai/grok-3-mini').provider, 'openrouter');
-  assert.equal(getModelSpec('unknown-id').id, 'gemini-4-hydrogen');
+  assert.equal(getModelSpec('nexora-core-1').provider, 'nexora');
+  assert.equal(getModelSpec('unknown-id').id, 'nexora-core-1');
 });
 
 test('resolveExportDimensions computes even dimensions for 16:9, 9:16, and 1:1 across resolutions', () => {
@@ -453,6 +464,123 @@ test('parseDialogueLines assigns alternating speakers and preserves explicit spe
   assert.equal(unlabeled[1].speaker, 'Guest');
 });
 
+test('GAME_STUDIO_PRESETS contains distinct ultra-realistic 3D starter concepts with auto lighting', () => {
+  assert.ok(GAME_STUDIO_PRESETS.length >= 4);
+  for (const preset of GAME_STUDIO_PRESETS) {
+    assert.ok(preset.title.length > 0);
+    assert.ok(preset.prompt.length > 30);
+    assert.match(preset.prompt, /ultra-realistic|sculpted|reflective/i);
+    assert.equal(preset.atmosphere, undefined);
+  }
+});
 
+test('extractPlayableGameHtml unwraps fenced markdown and strips chatter before doctype', () => {
+  const dirty = `Sure, here is your game:\n\`\`\`html\n<!DOCTYPE html>\n<html><head><title>Neon Racer</title><!-- SUMMARY: High-speed 3D night highway racer. --></head><body><script type="module">import * as THREE from 'three';</script></body></html>\n\`\`\`\nEnjoy playing!`;
+  const clean = extractPlayableGameHtml(dirty);
+  assert.ok(clean.startsWith('<!DOCTYPE html>'));
+  assert.ok(clean.endsWith('</html>'));
+  assert.ok(!clean.includes('Sure, here is your game'));
+  assert.ok(!clean.includes('Enjoy playing'));
+
+  const meta = extractGameMetadataFromHtml(clean, 'Fallback');
+  assert.equal(meta.title, 'Neon Racer');
+  assert.equal(meta.summary, 'High-speed 3D night highway racer.');
+});
+
+test('validatePlayableGameHtml checks Three.js, touch controls, delta time, and AABB collision signals', () => {
+  const sampleHtml = `<!DOCTYPE html>
+<html>
+<head><title>Arena 3D</title></head>
+<body>
+<div id="joystick" style="touch-action:none"></div>
+<script type="module">
+import * as THREE from 'https://unpkg.com/three@0.170.0/build/three.module.js';
+const clock = new THREE.Clock();
+const boxA = new THREE.Box3();
+const boxB = new THREE.Box3();
+document.getElementById('joystick').addEventListener('pointerdown', () => {});
+function tick() {
+  const dt = clock.getDelta();
+  if (boxA.intersectsBox(boxB)) {}
+  requestAnimationFrame(tick);
+}
+tick();
+</script>
+</body>
+</html>`;
+  const report = validatePlayableGameHtml(sampleHtml);
+  assert.equal(report.validHtml, true);
+  assert.equal(report.usesThreeJs, true);
+  assert.equal(report.hasTouchControls, true);
+  assert.equal(report.hasDeltaTime, true);
+  assert.equal(report.hasCollisionLogic, true);
+  assert.ok(report.lineCount >= 10);
+});
+
+test('injectPreviewSafetyWrapper handles empty HTML, strips broken AudioContext imports, and adds boot guard', () => {
+  const emptyWrapped = injectPreviewSafetyWrapper('');
+  assert.ok(emptyWrapped.includes('No Game Source Yet'));
+
+  const brokenGame = `<!DOCTYPE html><html><body><script type="module">import * as THREE from 'three';import { AudioContext } from 'three/addons/audio/AudioContext.js';</script></body></html>`;
+  const wrapped = injectPreviewSafetyWrapper(brokenGame);
+  assert.ok(!wrapped.includes("three/addons/audio/AudioContext.js"));
+  assert.ok(wrapped.includes('id="nx-boot-guard"'));
+  assert.ok(wrapped.includes('Loading 3D Game Engine...'));
+});
+
+test('nexoraChatbot evaluates math expressions safely and answers natively with zero external calls', () => {
+  assert.equal(evaluateSafeMathExpression('24 * 5 + 18 / 3'), 126);
+  assert.equal(evaluateSafeMathExpression('sqrt(144) + 2^3'), 20);
+  assert.equal(evaluateSafeMathExpression('10 / 0'), null);
+
+  const mathReply = generateNexoraChatReply({
+    messages: [{ id: '1', role: 'user', content: 'What is 15% of 400?', createdAt: 1 }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.ok(mathReply.includes('60'));
+
+  const hinglishReply = generateNexoraChatReply({
+    messages: [{ id: '2', role: 'user', content: 'Pythagoras 6 8 samjhao', createdAt: 2 }],
+    language: 'Hinglish',
+    responseStyle: 'Balanced',
+  });
+  assert.ok(hinglishReply.includes('10'));
+
+  const identityReply = generateNexoraChatReply({
+    messages: [{ id: '3', role: 'user', content: 'Do you use Google Gemini credits?', createdAt: 3 }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.ok(/zero|without calling|unlimited/i.test(identityReply));
+
+  const combinedReply = generateNexoraChatReply({
+    messages: [{ id: '4', role: 'user', content: 'What is 15% of 480 and who made you?', createdAt: 4 }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.ok(combinedReply.includes('72'));
+  assert.ok(/NEXORA Core/i.test(combinedReply));
+});
+
+test('repairGeneratedThreeJsHtml fixes missing module type, PMREMGenerator arg, null appendChild, CanvasTexture colorSpace, and setSize', () => {
+  const broken = `<!DOCTYPE html><html><head></head><body><canvas id="canvas"></canvas><script>
+import * as THREE from 'three';
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+const pmrem = new THREE.PMREMGenerator(new RoomEnvironment());
+const tex = new THREE.CanvasTexture(cv, THREE.SRGBColorSpace);
+document.querySelector('.mute-button').addEventListener('click', () => {});
+document.getElementById('missing-box').appendChild(renderer.domElement);
+</script></body></html>`;
+  const fixed = repairGeneratedThreeJsHtml(broken);
+  assert.ok(fixed.includes('<script type="module">'));
+  assert.ok(fixed.includes('new THREE.PMREMGenerator(renderer)'));
+  assert.ok(fixed.includes('t.colorSpace=THREE.SRGBColorSpace'));
+  assert.ok(fixed.includes("document.querySelector('.mute-button')?.addEventListener("));
+  assert.ok(fixed.includes('renderer.setSize(window.innerWidth, window.innerHeight)'));
+  assert.ok(!fixed.includes('<canvas id="canvas"></canvas>'));
+  assert.ok(fixed.includes("el.tagName !== 'CANVAS'"));
+  assert.ok(fixed.includes('/* nx-layer-fix */'));
+});
 
 

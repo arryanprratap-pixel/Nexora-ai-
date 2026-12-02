@@ -7,6 +7,10 @@ import type {
   CodingLanguage,
   CodingMode,
   ElevenLabsVoice,
+  GameCameraView,
+  GameDifficulty,
+  GameSpeedMode,
+  GameVisualAtmosphere,
   HomeworkMode,
   HomeworkSubject,
   ImageGenerationMode,
@@ -293,6 +297,116 @@ export async function transcribeAudio(params: {
   mimeType: string;
 }): Promise<{ text: string }> {
   return postJson('/api/transcribe', params);
+}
+
+export async function generateThreeJsGame(
+  params: {
+    prompt: string;
+    cameraView: GameCameraView;
+    atmosphere?: GameVisualAtmosphere | 'Auto';
+    difficulty: GameDifficulty;
+    speedMode?: GameSpeedMode;
+    previousHtml?: string;
+  },
+  signal?: AbortSignal
+): Promise<{
+  title: string;
+  summary: string;
+  html: string;
+}> {
+  return postJson('/api/game', params, signal);
+}
+
+export async function streamThreeJsGame(
+  params: {
+    prompt: string;
+    cameraView: GameCameraView;
+    atmosphere?: GameVisualAtmosphere | 'Auto';
+    difficulty: GameDifficulty;
+    speedMode?: GameSpeedMode;
+    previousHtml?: string;
+  },
+  onChunk: (partialCode: string) => void,
+  signal?: AbortSignal
+): Promise<{
+  title: string;
+  summary: string;
+  html: string;
+}> {
+  const response = await fetch('/api/game', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify({ ...params, stream: true }),
+  });
+
+  if (!response.ok || !response.body) {
+    const rawText = await response.text().catch(() => '');
+    let errText = rawText;
+    try {
+      const json = JSON.parse(rawText) as { error?: string; message?: string };
+      errText = json.error || json.message || rawText;
+    } catch {
+      // Keep raw error body
+    }
+    throw new Error(formatApiErrorMessage(response.status, errText));
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let accumulated = '';
+  let finalResult: { title: string; summary: string; html: string } | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const payloadStr = trimmed.slice(5).trim();
+      if (!payloadStr || payloadStr === '[DONE]') continue;
+      let parsed: {
+        text?: string;
+        error?: string;
+        status?: number;
+        done?: boolean;
+        title?: string;
+        summary?: string;
+        html?: string;
+      };
+      try {
+        parsed = JSON.parse(payloadStr) as typeof parsed;
+      } catch {
+        continue;
+      }
+      if (parsed.error) {
+        throw new Error(formatApiErrorMessage(parsed.status ?? 500, parsed.error));
+      }
+      if (parsed.text) {
+        accumulated += parsed.text;
+        onChunk(accumulated);
+      }
+      if (parsed.done && parsed.html) {
+        finalResult = {
+          title: parsed.title || 'Untitled 3D Game',
+          summary: parsed.summary || 'Generated complete playable Three.js 3D game.',
+          html: parsed.html,
+        };
+      }
+    }
+  }
+
+  if (!finalResult) {
+    throw new Error('Game stream ended before HTML build completed. Please try again.');
+  }
+
+  return finalResult;
 }
 
 export function fileToBase64(file: File): Promise<string> {

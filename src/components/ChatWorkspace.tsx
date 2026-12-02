@@ -41,6 +41,7 @@ interface ChatWorkspaceProps {
   settings: UserSettings;
   providers: ProviderStatus[];
   onSelectModel: (modelId: string) => void;
+  onSwitchEngineMode: (mode: 'nexora' | 'external') => void;
 }
 
 const STARTER_PROMPTS: Array<{
@@ -55,9 +56,10 @@ const STARTER_PROMPTS: Array<{
     prompt: 'Explain quantum superposition in very simple everyday language with an example.',
   },
   {
-    title: 'Build a Responsive Portfolio',
-    subtitle: 'Coding · HTML, CSS & JS',
-    prompt: 'Write a clean, modern single-file HTML/CSS landing page for a game developer.',
+    title: 'Build a Playable 3D Game',
+    subtitle: '3D Game Studio · Three.js & Touch',
+    prompt: '',
+    tool: 'game',
   },
   {
     title: 'Samjhao Pythagoras Theorem',
@@ -81,8 +83,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   settings,
   providers,
   onSelectModel,
+  onSwitchEngineMode,
 }) => {
-  const activeModel = getModelSpec(settings.selectedModelId);
+  const isNexoraNative = settings.chatEngineMode !== 'external';
+  const activeModel = isNexoraNative
+    ? getModelSpec('nexora-core-1')
+    : getModelSpec(
+        settings.selectedModelId === 'nexora-core-1'
+          ? 'gemini-4-hydrogen'
+          : settings.selectedModelId
+      );
   const activeProviderStatus = providers.find((p) => p.id === activeModel.provider);
   const providerGroups: Array<{ id: AiProviderId; label: string }> = [
     { id: 'gemini', label: 'Google Gemini' },
@@ -276,51 +286,89 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   return (
     <div className="flex h-full flex-col">
-      {/* Multi-AI Model Bar */}
+      {/* NEXORA Native Chatbot / Multi-AI Model Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/60 px-4 py-2 dark:border-slate-800/80 dark:bg-[#0D1321]/70 sm:px-6">
-        <div className="flex items-center gap-2 min-w-0">
-          <label
-            htmlFor="ai-model-select"
-            className="text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap"
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div
+            role="tablist"
+            aria-label="Chat Engine"
+            className="flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-900"
           >
-            AI Model
-          </label>
-          <select
-            id="ai-model-select"
-            value={activeModel.id}
-            onChange={(e) => onSelectModel(e.target.value)}
-            className="max-w-[230px] sm:max-w-xs rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-          >
-            {providerGroups.map((group) => {
-              const groupStatus = providers.find((p) => p.id === group.id);
-              const suffix = groupStatus
-                ? groupStatus.configured
-                  ? 'Ready'
-                  : `Needs ${groupStatus.envVar}`
-                : '';
-              return (
-                <optgroup
-                  key={group.id}
-                  label={suffix ? `${group.label} (${suffix})` : group.label}
-                >
-                  {AI_MODEL_CATALOG.filter((m) => m.provider === group.id).map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {model.label} — {model.tagline}
-                    </option>
-                  ))}
-                </optgroup>
-              );
-            })}
-          </select>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isNexoraNative}
+              onClick={() => onSwitchEngineMode('nexora')}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                isNexoraNative
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              NEXORA Chatbot
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isNexoraNative}
+              onClick={() => onSwitchEngineMode('external')}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                !isNexoraNative
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              External Models
+            </button>
+          </div>
+
+          {!isNexoraNative && (
+            <>
+              <label htmlFor="ai-model-select" className="sr-only">
+                External AI Model
+              </label>
+              <select
+                id="ai-model-select"
+                value={activeModel.id}
+                onChange={(e) => onSelectModel(e.target.value)}
+                className="max-w-[220px] sm:max-w-xs rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              >
+                {providerGroups.map((group) => {
+                  const groupStatus = providers.find((p) => p.id === group.id);
+                  const suffix = groupStatus
+                    ? groupStatus.configured
+                      ? 'Ready'
+                      : `Needs ${groupStatus.envVar}`
+                    : '';
+                  return (
+                    <optgroup
+                      key={group.id}
+                      label={suffix ? `${group.label} (${suffix})` : group.label}
+                    >
+                      {AI_MODEL_CATALOG.filter((m) => m.provider === group.id).map((model) => (
+                        <option key={model.id} value={model.id}>
+                          {model.label} — {model.tagline}
+                        </option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
+              </select>
+            </>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 text-[11px]">
-          {activeProviderStatus && !activeProviderStatus.configured ? (
-            <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 font-medium text-amber-700 dark:text-amber-300">
-              Add {activeProviderStatus.envVar} in Settings &gt; Secrets to enable {activeProviderStatus.name}
+        <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+          {isNexoraNative ? (
+            <span className="font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+              NEXORA Native · Unlimited · 0 External Credits Used
+            </span>
+          ) : activeProviderStatus && !activeProviderStatus.configured ? (
+            <span className="font-medium text-amber-700 dark:text-amber-300">
+              Add {activeProviderStatus.envVar} in Settings &gt; Secrets
             </span>
           ) : (
-            <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+            <span className="font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap">
               {activeModel.providerName} · Ready
             </span>
           )}
