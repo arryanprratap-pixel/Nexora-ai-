@@ -10,12 +10,15 @@ import type {
   GameCameraView,
   GameDifficulty,
   GameSpeedMode,
+  GameTargetEngine,
   GameVisualAtmosphere,
   HomeworkMode,
   HomeworkSubject,
   ImageGenerationMode,
   PhotoRemixRecipe,
   ProviderStatus,
+  StudioCreationMode,
+  StudioScriptFile,
   TtsDialogueTurn,
   TtsProvider,
   TtsSpeechMode,
@@ -299,6 +302,16 @@ export async function transcribeAudio(params: {
   return postJson('/api/transcribe', params);
 }
 
+export interface StudioBuildResult {
+  engine: GameTargetEngine;
+  creationKind: StudioCreationMode;
+  title: string;
+  summary: string;
+  setupGuide?: string;
+  html: string;
+  files: StudioScriptFile[];
+}
+
 export async function generateThreeJsGame(
   params: {
     prompt: string;
@@ -306,14 +319,13 @@ export async function generateThreeJsGame(
     atmosphere?: GameVisualAtmosphere | 'Auto';
     difficulty: GameDifficulty;
     speedMode?: GameSpeedMode;
+    engine?: GameTargetEngine;
+    creationKind?: StudioCreationMode;
     previousHtml?: string;
+    previousFiles?: StudioScriptFile[];
   },
   signal?: AbortSignal
-): Promise<{
-  title: string;
-  summary: string;
-  html: string;
-}> {
+): Promise<StudioBuildResult> {
   return postJson('/api/game', params, signal);
 }
 
@@ -324,15 +336,14 @@ export async function streamThreeJsGame(
     atmosphere?: GameVisualAtmosphere | 'Auto';
     difficulty: GameDifficulty;
     speedMode?: GameSpeedMode;
+    engine?: GameTargetEngine;
+    creationKind?: StudioCreationMode;
     previousHtml?: string;
+    previousFiles?: StudioScriptFile[];
   },
   onChunk: (partialCode: string) => void,
   signal?: AbortSignal
-): Promise<{
-  title: string;
-  summary: string;
-  html: string;
-}> {
+): Promise<StudioBuildResult> {
   const response = await fetch('/api/game', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -356,7 +367,7 @@ export async function streamThreeJsGame(
   const decoder = new TextDecoder();
   let buffer = '';
   let accumulated = '';
-  let finalResult: { title: string; summary: string; html: string } | null = null;
+  let finalResult: StudioBuildResult | null = null;
 
   while (true) {
     const { value, done } = await reader.read();
@@ -376,9 +387,13 @@ export async function streamThreeJsGame(
         error?: string;
         status?: number;
         done?: boolean;
+        engine?: GameTargetEngine;
+        creationKind?: StudioCreationMode;
         title?: string;
         summary?: string;
+        setupGuide?: string;
         html?: string;
+        files?: StudioScriptFile[];
       };
       try {
         parsed = JSON.parse(payloadStr) as typeof parsed;
@@ -392,21 +407,125 @@ export async function streamThreeJsGame(
         accumulated += parsed.text;
         onChunk(accumulated);
       }
-      if (parsed.done && parsed.html) {
+      if (parsed.done && (parsed.html || (Array.isArray(parsed.files) && parsed.files.length > 0))) {
         finalResult = {
-          title: parsed.title || 'Untitled 3D Game',
-          summary: parsed.summary || 'Generated complete playable Three.js 3D game.',
-          html: parsed.html,
+          engine: parsed.engine || params.engine || 'threejs',
+          creationKind: parsed.creationKind || params.creationKind || 'game',
+          title: parsed.title || 'Untitled 3D Project',
+          summary: parsed.summary || 'Generated complete 3D build.',
+          setupGuide: parsed.setupGuide,
+          html: parsed.html || '',
+          files: Array.isArray(parsed.files) ? parsed.files : [],
         };
       }
     }
   }
 
   if (!finalResult) {
-    throw new Error('Game stream ended before HTML build completed. Please try again.');
+    throw new Error('Studio stream ended before build completed. Please try again.');
   }
 
   return finalResult;
+}
+
+export interface GithubStatusResponse {
+  oauthConfigured: boolean;
+  connected: boolean;
+  callbackUrl: string;
+  user: {
+    login: string;
+    name: string;
+    avatarUrl: string;
+  } | null;
+}
+
+export async function fetchGithubStatus(sessionToken?: string): Promise<GithubStatusResponse> {
+  const response = await fetch('/api/auth/github/status', {
+    credentials: 'include',
+    headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : undefined,
+  });
+  if (!response.ok) {
+    return { oauthConfigured: false, connected: false, callbackUrl: '', user: null };
+  }
+  return (await response.json()) as GithubStatusResponse;
+}
+
+export async function fetchGithubOAuthUrl(): Promise<{
+  configured: boolean;
+  url: string | null;
+  callbackUrl: string;
+}> {
+  const response = await fetch('/api/auth/github/url', { credentials: 'include' });
+  if (!response.ok) {
+    throw new Error('Could not start GitHub authentication.');
+  }
+  return (await response.json()) as {
+    configured: boolean;
+    url: string | null;
+    callbackUrl: string;
+  };
+}
+
+export async function logoutGithub(sessionToken?: string): Promise<void> {
+  await fetch('/api/auth/github/logout', {
+    method: 'POST',
+    credentials: 'include',
+    headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : undefined,
+  });
+}
+
+export async function publishProjectToGithub(
+  params: {
+    repoName: string;
+    title: string;
+    description: string;
+    engine: GameTargetEngine;
+    creationKind: StudioCreationMode;
+    html?: string;
+    files?: StudioScriptFile[];
+    setupGuide?: string;
+    githubToken?: string;
+  },
+  sessionToken?: string
+): Promise<{
+  ok: boolean;
+  owner: string;
+  repoName: string;
+  repoUrl: string;
+  pagesUrl: string;
+  deployedFiles: string[];
+}> {
+  const response = await fetch('/api/github/publish', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+    },
+    body: JSON.stringify(params),
+  });
+  const rawText = await response.text().catch(() => '');
+  let data: Record<string, unknown> = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+  } catch {
+    data = {};
+  }
+  if (!response.ok) {
+    const errMsg =
+      (typeof data.error === 'string' && data.error) ||
+      (typeof data.message === 'string' && data.message) ||
+      rawText;
+    throw new Error(formatApiErrorMessage(response.status, errMsg));
+  }
+  return data as {
+    ok: boolean;
+    owner: string;
+    repoName: string;
+    repoUrl: string;
+    pagesUrl: string;
+    deployedFiles: string[];
+  };
 }
 
 export function fileToBase64(file: File): Promise<string> {

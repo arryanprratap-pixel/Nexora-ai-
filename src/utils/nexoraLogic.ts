@@ -6,8 +6,11 @@ import type {
   ElevenLabsVoice,
   GamePresetSpec,
   GameQualitySummary,
+  GameTargetEngine,
   PhotoRemixRecipe,
   ResponseStyle,
+  StudioCreationMode,
+  StudioScriptFile,
   UserSettings,
   VideoActorAction,
   VideoActorExpression,
@@ -2359,3 +2362,298 @@ export function injectPreviewSafetyWrapper(html: string): string {
   }
   return `${safetyOverlay}${safeHtml}`;
 }
+
+/* ==================== MULTI-ENGINE & GITHUB PUBLISH HELPERS ==================== */
+
+export const GAME_ENGINE_CATALOG: Array<{
+  id: GameTargetEngine;
+  label: string;
+  shortLabel: string;
+  language: string;
+  fileExt: string;
+  supportsWebPreview: boolean;
+}> = [
+  {
+    id: 'threejs',
+    label: 'Three.js (Web Playable)',
+    shortLabel: 'Three.js Web',
+    language: 'HTML5 / Three.js',
+    fileExt: 'html',
+    supportsWebPreview: true,
+  },
+  {
+    id: 'unity',
+    label: 'Unity Engine (C#)',
+    shortLabel: 'Unity C#',
+    language: 'C#',
+    fileExt: 'cs',
+    supportsWebPreview: false,
+  },
+  {
+    id: 'roblox',
+    label: 'Roblox Studio (Luau)',
+    shortLabel: 'Roblox Luau',
+    language: 'Luau',
+    fileExt: 'luau',
+    supportsWebPreview: false,
+  },
+  {
+    id: 'blender',
+    label: 'Blender 3D (Python bpy)',
+    shortLabel: 'Blender Python',
+    language: 'Python (bpy)',
+    fileExt: 'py',
+    supportsWebPreview: false,
+  },
+];
+
+export function getEngineSpec(engine?: GameTargetEngine | string) {
+  return GAME_ENGINE_CATALOG.find((e) => e.id === engine) || GAME_ENGINE_CATALOG[0];
+}
+
+export function inferEngineLanguageFromPath(
+  filePath: string,
+  engine: GameTargetEngine
+): string {
+  const lower = (filePath || '').toLowerCase();
+  if (lower.endsWith('.cs')) return 'csharp';
+  if (lower.endsWith('.luau') || lower.endsWith('.lua')) return 'lua';
+  if (lower.endsWith('.py')) return 'python';
+  if (lower.endsWith('.md')) return 'markdown';
+  if (lower.endsWith('.json')) return 'json';
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
+  if (engine === 'unity') return 'csharp';
+  if (engine === 'roblox') return 'lua';
+  if (engine === 'blender') return 'python';
+  return 'html';
+}
+
+export function extractMultiFileProject(
+  rawText: string,
+  engine: GameTargetEngine,
+  creationKind: StudioCreationMode,
+  fallbackTitle = 'NEXORA 3D Project'
+): {
+  title: string;
+  summary: string;
+  setupGuide: string;
+  files: StudioScriptFile[];
+} {
+  let text = (rawText || '').trim();
+
+  const titleMatch = text.match(/<!--\s*TITLE:\s*([\s\S]{1,100}?)\s*-->/i);
+  const summaryMatch = text.match(/<!--\s*SUMMARY:\s*([\s\S]{1,320}?)\s*-->/i);
+  const setupMatch = text.match(/<!--\s*SETUP:\s*([\s\S]{1,800}?)\s*-->/i);
+
+  const title = titleMatch?.[1]?.replace(/\s+/g, ' ').trim() || fallbackTitle;
+  const engineSpec = getEngineSpec(engine);
+  const summary =
+    summaryMatch?.[1]?.replace(/\s+/g, ' ').trim() ||
+    `Generated complete ${engineSpec.shortLabel} ${creationKind === 'video3d' ? '3D animation/video' : '3D game'} scripts.`;
+  const setupGuide = setupMatch?.[1]?.replace(/\s+/g, ' ').trim() || '';
+
+  // Remove top-level metadata comment markers before splitting file blocks
+  text = text
+    .replace(/<!--\s*(?:TITLE|SUMMARY|SETUP):[\s\S]*?-->/gi, '')
+    .trim();
+
+  const fileHeaderRegex = /^===\s*FILE:\s*([^\n=]+?)\s*===\s*$/gm;
+  const matches = [...text.matchAll(fileHeaderRegex)];
+
+  const files: StudioScriptFile[] = [];
+  if (matches.length > 0) {
+    for (let i = 0; i < matches.length; i++) {
+      const m = matches[i];
+      const rawPath = (m[1] || '').trim().replace(/^['"`]|['"`]$/g, '');
+      const start = (m.index ?? 0) + m[0].length;
+      const end = i + 1 < matches.length ? (matches[i + 1].index ?? text.length) : text.length;
+      let content = text.slice(start, end).trim();
+      content = content
+        .replace(/^```[a-zA-Z0-9_-]*\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      if (!rawPath || !content) continue;
+      files.push({
+        path: rawPath,
+        language: inferEngineLanguageFromPath(rawPath, engine),
+        content,
+      });
+    }
+  }
+
+  if (files.length === 0 && text.length > 20) {
+    const cleanedSingle = text
+      .replace(/^```[a-zA-Z0-9_-]*\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const defaultPath =
+      engine === 'unity'
+        ? creationKind === 'video3d'
+          ? 'Assets/Scripts/CinematicDirector.cs'
+          : 'Assets/Scripts/GameController.cs'
+        : engine === 'roblox'
+          ? creationKind === 'video3d'
+            ? 'StarterPlayer/StarterPlayerScripts/CutsceneDirector.client.luau'
+            : 'ServerScriptService/GameManager.server.luau'
+          : creationKind === 'video3d'
+            ? 'scripts/render_3d_animation.py'
+            : 'scripts/game_world_builder.py';
+
+    if (cleanedSingle.length > 20) {
+      files.push({
+        path: defaultPath,
+        language: inferEngineLanguageFromPath(defaultPath, engine),
+        content: cleanedSingle,
+      });
+    }
+  }
+
+  return { title, summary, setupGuide, files };
+}
+
+export function validateStudioProjectOutput(
+  engine: GameTargetEngine,
+  html: string,
+  files: StudioScriptFile[] = []
+): GameQualitySummary {
+  if (engine === 'threejs') {
+    return validatePlayableGameHtml(html);
+  }
+
+  const combined = files.map((f) => f.content).join('\n');
+  const lineCount = combined ? combined.split('\n').length : 0;
+  const hasContent = files.length > 0 && combined.trim().length > 80;
+
+  return {
+    validHtml: hasContent,
+    usesThreeJs: false,
+    hasTouchControls:
+      /UserInputService|TouchEnabled|Input\.touchCount|Touch|Joystick|Gamepad/i.test(combined),
+    hasDeltaTime:
+      /Time\.deltaTime|FixedDeltaTime|Heartbeat|RenderStepped|dt|frame_set|fps|keyframe_insert/i.test(
+        combined
+      ),
+    hasCollisionLogic:
+      /OnCollision|OnTrigger|CharacterController|Raycast|BoxCollider|Touched|Workspace|bmesh|rigidbody/i.test(
+        combined
+      ),
+    lineCount,
+  };
+}
+
+export function sanitizeGithubRepoName(rawName: string): string {
+  const cleaned = (rawName || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/\.{2,}/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  if (!cleaned || !/[a-z0-9]/.test(cleaned)) {
+    return `nexora-project-${Date.now().toString(36)}`;
+  }
+  return cleaned;
+}
+
+export function sanitizeDeployFilePath(rawPath: string): string | null {
+  const normalized = (rawPath || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .trim();
+  if (!normalized || normalized.includes('..') || normalized.startsWith('.git/')) {
+    return null;
+  }
+  const safeSegments = normalized
+    .split('/')
+    .map((seg) => seg.trim())
+    .filter((seg) => Boolean(seg && seg !== '.' && seg !== '..'));
+  if (safeSegments.length === 0) return null;
+  return safeSegments.join('/');
+}
+
+export function buildGithubPagesUrl(owner: string, repoName: string): string {
+  const safeOwner = (owner || '').trim();
+  const safeRepo = sanitizeGithubRepoName(repoName);
+  if (safeOwner && safeRepo === `${safeOwner.toLowerCase()}.github.io`) {
+    return `https://${safeOwner}.github.io/`;
+  }
+  return `https://${safeOwner}.github.io/${safeRepo}/`;
+}
+
+function escapeHtmlBasic(str: string): string {
+  return (str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function buildShowcaseIndexHtml(params: {
+  title: string;
+  summary: string;
+  engine: GameTargetEngine;
+  creationKind: StudioCreationMode;
+  files: StudioScriptFile[];
+  setupGuide?: string;
+}): string {
+  const spec = getEngineSpec(params.engine);
+  const titleSafe = escapeHtmlBasic(params.title || 'NEXORA 3D Project');
+  const summarySafe = escapeHtmlBasic(params.summary || '');
+  const setupSafe = escapeHtmlBasic(
+    params.setupGuide ||
+      `Open the scripts below inside ${spec.label} to run and customize your ${params.creationKind === 'video3d' ? '3D animation' : '3D game'}.`
+  );
+
+  const fileCards = params.files
+    .map(
+      (f, idx) => `<section class="card">
+  <div class="card-head">
+    <strong>${escapeHtmlBasic(f.path)}</strong>
+    <button onclick="copyScript(${idx})">Copy</button>
+  </div>
+  <pre><code id="code-${idx}">${escapeHtmlBasic(f.content)}</code></pre>
+</section>`
+    )
+    .join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${titleSafe}</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #090d16; color: #e2e8f0; line-height: 1.55; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 36px 20px 64px; }
+    .meta { font-size: 13px; color: #38bdf8; margin-bottom: 6px; }
+    h1 { margin: 0 0 10px; font-size: 28px; color: #ffffff; }
+    .summary { color: #94a3b8; margin: 0 0 20px; }
+    .setup { background: #101726; border: 1px solid #1e293b; border-radius: 12px; padding: 14px 16px; margin-bottom: 24px; font-size: 14px; color: #cbd5e1; }
+    .card { background: #0d1321; border: 1px solid #1e293b; border-radius: 12px; overflow: hidden; margin-bottom: 18px; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid #1e293b; background: #101726; font-size: 13px; }
+    button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    pre { margin: 0; padding: 14px; overflow-x: auto; font-size: 12.5px; color: #e2e8f0; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="meta">${escapeHtmlBasic(spec.label)} · ${params.creationKind === 'video3d' ? '3D Video / Animation' : '3D Game'}</div>
+    <h1>${titleSafe}</h1>
+    <p class="summary">${summarySafe}</p>
+    <div class="setup"><strong>Run Guide:</strong> ${setupSafe}</div>
+    ${fileCards}
+  </main>
+  <script>
+    function copyScript(idx) {
+      var el = document.getElementById('code-' + idx);
+      if (!el) return;
+      navigator.clipboard.writeText(el.textContent || '');
+    }
+  </script>
+</body>
+</html>`;
+}
+

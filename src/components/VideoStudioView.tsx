@@ -19,6 +19,9 @@ import {
   synthesizeSpeech,
 } from '../utils/apiClient';
 import {
+  saveVideoToHistory,
+} from '../utils/creationHistory';
+import {
   calculateAudioStagePercent,
   formatDurationMMSS,
   inferVideoFormatFromText,
@@ -32,6 +35,7 @@ import { ProceduralAudioEngine } from '../utils/proceduralAudioEngine';
 import { ThreeVideoEngine } from '../utils/threeVideoEngine';
 import type {
   AppLanguage,
+  GameTargetEngine,
   TtsProvider,
   VideoAnimationIntensity,
   VideoAspectRatio,
@@ -51,6 +55,8 @@ interface VideoStudioViewProps {
   voiceName: VoiceName;
   ttsProvider?: TtsProvider;
   elevenLabsVoiceId?: string;
+  initialStoryboard?: VideoStoryboard | null;
+  onOpenInEngineStudio?: (engine: GameTargetEngine, prompt: string) => void;
 }
 
 const VIDEO_TYPES: Array<{ id: VideoFormatType; label: string }> = [
@@ -369,6 +375,8 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   voiceName,
   ttsProvider = 'gemini',
   elevenLabsVoiceId,
+  initialStoryboard,
+  onOpenInEngineStudio,
 }) => {
   const [topic, setTopic] = useState('');
   const [engineMode, setEngineMode] = useState<VideoEngineMode>('nexora_cinema');
@@ -385,7 +393,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [enableVoiceover, setEnableVoiceover] = useState(true);
   const [enableMusicAndSfx, setEnableMusicAndSfx] = useState(true);
 
-  const [storyboard, setStoryboard] = useState<VideoStoryboard>(SAMPLE_STORYBOARD);
+  const [storyboard, setStoryboard] = useState<VideoStoryboard>(
+    () => initialStoryboard || SAMPLE_STORYBOARD
+  );
   const [veoVideoUrl, setVeoVideoUrl] = useState<string | null>(null);
   const [veoMimeType, setVeoMimeType] = useState<string>('video/mp4');
   const [currentTime, setCurrentTime] = useState(0);
@@ -484,6 +494,15 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       isSpeaking: isPlaying && enableVoiceover,
     });
   }, [cameraOverride, animationIntensity, style, aspectRatio, isPlaying, enableVoiceover]);
+
+  useEffect(() => {
+    if (initialStoryboard && initialStoryboard.id) {
+      clearVeoClip();
+      setStoryboard(initialStoryboard);
+      setCurrentTime(0);
+      setIsPlaying(false);
+    }
+  }, [initialStoryboard]);
 
   useEffect(() => {
     engineRef.current?.resize();
@@ -733,6 +752,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       const qualityReport = validateVideoStoryboardQuality(draftBoard);
       const nextBoard: VideoStoryboard = { ...draftBoard, qualityReport };
 
+      saveVideoToHistory(nextBoard);
       setStoryboard(nextBoard);
       setSceneAudioMap({});
       lastAudioSceneRef.current = null;
@@ -1607,9 +1627,31 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                       </span>
                     )}
                   </div>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {getFormatBadgeLabel(activeEngineType)} · {resolution} {fps}fps · {storyboard.scenes.length} scenes · {formatDurationMMSS(storyboard.totalDurationSeconds)}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {getFormatBadgeLabel(activeEngineType)} · {resolution} {fps}fps · {storyboard.scenes.length} scenes · {formatDurationMMSS(storyboard.totalDurationSeconds)}
+                    </span>
+                    {onOpenInEngineStudio && (
+                      <div className="flex items-center gap-1">
+                        {(['blender', 'unity', 'roblox'] as GameTargetEngine[]).map((eng) => (
+                          <button
+                            key={eng}
+                            type="button"
+                            onClick={() => {
+                              const summaryPrompt = `${storyboard.title}: ${storyboard.scenes
+                                .slice(0, 3)
+                                .map((s) => `${s.title} (${s.biome}, ${s.cameraShot})`)
+                                .join(' -> ')}`;
+                              onOpenInEngineStudio(eng, summaryPrompt);
+                            }}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-indigo-500/50 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                          >
+                            {eng === 'blender' ? 'Blender .py' : eng === 'unity' ? 'Unity C#' : 'Roblox Luau'}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {storyboard.scenes.map((scene: VideoScene, idx: number) => {

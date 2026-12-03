@@ -11,6 +11,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { fetchElevenLabsVoices, synthesizeSpeech } from '../utils/apiClient';
+import { saveTtsToHistory } from '../utils/creationHistory';
 import {
   cleanTextForTts,
   DEFAULT_ELEVENLABS_VOICE_ID,
@@ -203,6 +204,7 @@ export const TextToSpeechView: React.FC<TextToSpeechViewProps> = ({
         createdAt: Date.now(),
       };
 
+      saveTtsToHistory(clip);
       setActiveClip(clip);
       setClips((prev) => [clip, ...prev].slice(0, 12));
 

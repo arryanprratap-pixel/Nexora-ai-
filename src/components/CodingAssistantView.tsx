@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
-import { Code2, Loader2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Code2, Globe, Loader2 } from 'lucide-react';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { PublishGithubModal } from './PublishGithubModal';
 import { runCodingAssistant } from '../utils/apiClient';
+import { saveCodingToHistory } from '../utils/creationHistory';
+import { deriveSessionTitle } from '../utils/nexoraLogic';
 import type { AppLanguage, CodingLanguage, CodingMode } from '../types/nexora';
 
 interface CodingAssistantViewProps {
@@ -27,6 +30,15 @@ const MODES: CodingMode[] = [
   'Game Script',
 ];
 
+function extractFirstHtmlBlock(markdown: string): string {
+  const htmlFence = markdown.match(/```html\s*([\s\S]*?)```/i);
+  if (htmlFence?.[1] && /<html|<!doctype/i.test(htmlFence[1])) {
+    return htmlFence[1].trim();
+  }
+  const anyHtml = markdown.match(/(<!doctype\s+html[\s\S]*<\/html>)/i);
+  return anyHtml ? anyHtml[1].trim() : '';
+}
+
 export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
   outputLanguage,
 }) => {
@@ -37,6 +49,13 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
   const [result, setResult] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [publishOpen, setPublishOpen] = useState(false);
+
+  const detectedHtml = useMemo(() => extractFirstHtmlBlock(result), [result]);
+  const derivedTitle = useMemo(
+    () => deriveSessionTitle(prompt || existingCode || `${language} ${mode}`),
+    [prompt, existingCode, language, mode]
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,6 +71,15 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
         outputLanguage,
       });
       setResult(response);
+      saveCodingToHistory({
+        id: `code_${Date.now()}`,
+        title: deriveSessionTitle(prompt || `${language} ${mode}`),
+        language,
+        mode,
+        prompt: prompt.trim(),
+        result: response,
+        createdAt: Date.now(),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Coding request failed.');
     } finally {
@@ -67,7 +95,7 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
             AI Coding Assistant
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Generate websites, Python utilities, Roblox/Lua game scripts, debug errors, or inspect code with syntax highlighting.
+            Generate websites, Python utilities, Roblox/Lua game scripts, debug errors, or publish HTML websites directly to GitHub Pages.
           </p>
         </div>
 
@@ -182,9 +210,21 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
           </form>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#101726] lg:col-span-7">
-            <h2 className="border-b border-slate-200 pb-3 font-display text-sm font-semibold text-slate-900 dark:border-slate-800 dark:text-white">
-              Code & Technical Output
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Code & Technical Output
+              </h2>
+              {result && (
+                <button
+                  type="button"
+                  onClick={() => setPublishOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>Publish Website</span>
+                </button>
+              )}
+            </div>
             <div className="mt-4">
               {result ? (
                 <MarkdownRenderer content={result} />
@@ -203,6 +243,23 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
           </div>
         </div>
       </div>
+
+      {result && (
+        <PublishGithubModal
+          open={publishOpen}
+          onClose={() => setPublishOpen(false)}
+          title={derivedTitle}
+          description={`${language} · ${mode}`}
+          engine="threejs"
+          creationKind="game"
+          html={detectedHtml}
+          files={
+            detectedHtml
+              ? [{ path: 'index.html', language: 'html', content: detectedHtml }]
+              : [{ path: 'README.md', language: 'markdown', content: result }]
+          }
+        />
+      )}
     </div>
   );
 };

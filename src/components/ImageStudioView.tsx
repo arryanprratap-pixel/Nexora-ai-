@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { generateVectorArtwork } from '../utils/apiClient';
+import { saveImageToHistory } from '../utils/creationHistory';
 import { renderPhotoRemixCanvas } from '../utils/imageRemixRenderer';
 import {
   resolveImageExportSize,
@@ -338,6 +339,7 @@ export const ImageStudioView: React.FC = () => {
         artDirectionNotes: resolvedNotes,
         createdAt: Date.now(),
       };
+      saveImageToHistory(art);
       setCurrentArtwork(art);
       setGallery((prev) => [art, ...prev].slice(0, 8));
       setEditMode(false);

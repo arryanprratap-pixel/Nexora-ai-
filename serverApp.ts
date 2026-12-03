@@ -1,6 +1,20 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express from 'express';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  buildGithubPagesUrl,
+  buildShowcaseIndexHtml,
+  extractMultiFileProject,
+  getEngineSpec,
+  sanitizeDeployFilePath,
+  sanitizeGithubRepoName,
+} from './src/utils/nexoraLogic.ts';
+import type {
+  GameTargetEngine,
+  StudioCreationMode,
+  StudioScriptFile,
+} from './src/types/nexora.ts';
 
 const TEXT_MODEL = 'gemini-4-hydrogen';
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
@@ -2244,6 +2258,9 @@ app.post('/api/game', async (req, res) => {
     atmosphere = 'Auto',
     difficulty = 'Balanced',
     previousHtml = '',
+    previousFiles = [],
+    engine = 'threejs',
+    creationKind = 'game',
     speedMode = 'fast',
     stream = false,
   } = req.body as {
@@ -2252,13 +2269,20 @@ app.post('/api/game', async (req, res) => {
     atmosphere?: string;
     difficulty?: string;
     previousHtml?: string;
+    previousFiles?: StudioScriptFile[];
+    engine?: GameTargetEngine;
+    creationKind?: StudioCreationMode;
     speedMode?: 'fast' | 'quality';
     stream?: boolean;
   };
 
+  const targetEngine: GameTargetEngine =
+    engine === 'unity' || engine === 'roblox' || engine === 'blender' ? engine : 'threejs';
+  const targetMode: StudioCreationMode = creationKind === 'video3d' ? 'video3d' : 'game';
+
   const cleanPrompt = (prompt || '').trim();
   if (!cleanPrompt) {
-    res.status(400).json({ error: 'Please describe the 3D game or update you want to build.' });
+    res.status(400).json({ error: 'Please describe the 3D game or 3D video scene you want to build.' });
     return;
   }
 
@@ -2271,11 +2295,240 @@ app.post('/api/game', async (req, res) => {
     const ai = getGeminiClient();
     const isFastMode = speedMode !== 'quality';
     const hasCustomAtmosphere = Boolean(atmosphere && atmosphere !== 'Auto');
+    const fallbackTitle =
+      cleanPrompt.replace(/\s+/g, ' ').trim().slice(0, 46) ||
+      (targetMode === 'video3d' ? '3D Cinematic Scene' : '3D Arena Game');
 
-    const systemInstruction = `You are a Principal Three.js Graphics & 3D Game Architect building ultra-realistic, physically-based single-file HTML5 playable 3D games.
+    const modelCandidates = [TEXT_MODEL, 'gemini-3.1-flash-lite'];
+    const thinkingLevel = isFastMode ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM;
+    const timeoutMs = isFastMode ? 48000 : 85000;
+    const maxOutputTokens = isFastMode ? 12288 : 16384;
+    const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
+
+    /* ---------- NON-WEB ENGINES: UNITY C# | ROBLOX LUAU | BLENDER PYTHON ---------- */
+    if (targetEngine !== 'threejs') {
+      const engineSpec = getEngineSpec(targetEngine);
+      const isRefinement = Array.isArray(previousFiles) && previousFiles.length > 0;
+
+      const engineInstructions: Record<Exclude<GameTargetEngine, 'threejs'>, string> = {
+        unity:
+          targetMode === 'video3d'
+            ? `Target Engine: UNITY ENGINE (C# · URP / HDRP Compatible).
+Deliver complete production-ready multi-file Unity C# scripts separated STRICTLY by === FILE: Assets/Scripts/<Name>.cs === headers:
+- Assets/Scripts/SceneEnvironmentBuilder.cs (builds sculpted procedural terrain, smooth Capsule/Sphere/Cylinder/Spline meshes — NO plain primitive box characters — assigns URP PBR Metallic/Smoothness Materials, Directional + Hemisphere/Fill lighting, Fog, and Post-Processing mood)
+- Assets/Scripts/CameraRigAnimator.cs (smooth Catmull-Rom / damped multi-shot camera rail matching ${cameraView} with dolly/orbit/tracking keyframes and field-of-view transitions)
+- Assets/Scripts/CinematicDirector.cs (timeline coroutine orchestrating character/vehicle animation keyframes, particle bursts, procedural AudioSource cues, Play/Pause/Restart HUD overlay, and ScreenCapture/Recorder trigger)
+- README_UNITY.md (exact step-by-step Unity setup instructions: create Empty GameObject "NexoraDirector", attach the 3 scripts, press Play)`
+            : `Target Engine: UNITY ENGINE (C# · URP Compatible).
+Deliver complete playable multi-file Unity C# scripts separated STRICTLY by === FILE: Assets/Scripts/<Name>.cs === headers:
+- Assets/Scripts/ProceduralWorldBuilder.cs (builds procedural PBR ground/track textures, sculpted vehicles/characters using multi-part meshes, auto-matched Skybox/Fog/Directional+Fill lighting, obstacles, collectibles, and roadside props)
+- Assets/Scripts/PlayerController.cs (frame-rate independent Time.deltaTime movement, physics/CharacterController, BoxCollider/AABB trigger collisions, Desktop WASD/Arrows + Space AND OnGUI/Touch virtual controls)
+- Assets/Scripts/GameManager.cs (score, combo, speed/health HUD, procedural AudioClip sound effects, camera follow rig matching ${cameraView}, Win/Game Over & Restart loop)
+- README_UNITY.md (exact Unity setup steps to drag scripts onto an empty GameObject and hit Play immediately)`,
+        roblox:
+          targetMode === 'video3d'
+            ? `Target Engine: ROBLOX STUDIO (Strict Luau --!strict).
+Deliver complete multi-script Roblox Studio Luau files separated STRICTLY by === FILE: <Folder>/<ScriptName>.luau === headers:
+- ServerScriptService/CutsceneWorldBuilder.server.luau (auto-generates rich 3D terrain/models with PBR MaterialVariants/SmoothPlastic/Neon/Metal, auto-matched Lighting Atmosphere/Sky/Bloom/ClockTime, animated NPC/Vehicle rigs on RunService.Heartbeat, and sound cues)
+- StarterPlayer/StarterPlayerScripts/CinematicCameraDirector.client.luau (sets Camera.CameraType = Enum.CameraType.Scriptable, smooth TweenService & CFrame cubic bezier camera rails matching ${cameraView}, ScreenGui cinematic letterbox/subtitles, and Play/Replay UI controls)
+- README_ROBLOX.md (exact Roblox Studio Explorer placement instructions for ServerScriptService and StarterPlayerScripts)`
+            : `Target Engine: ROBLOX STUDIO (Strict Luau --!strict).
+Deliver complete playable multi-script Roblox Studio Luau project separated STRICTLY by === FILE: <Folder>/<ScriptName>.luau === headers:
+- ReplicatedStorage/GameConfig.luau (shared tuning for Difficulty=${difficulty}, colors, lighting preset, and constants)
+- ServerScriptService/GameWorldAndLoop.server.luau (procedural 3D arena/track/island build with sculpted multi-part Models — NO plain blocky builds — auto-matched Lighting/Atmosphere, spawning obstacles/collectibles, AABB/.Touched collision handling, RemoteEvent sync, leaderstats scoring)
+- StarterPlayer/StarterPlayerScripts/ClientController.client.luau (smooth CameraType Scriptable/Follow matching ${cameraView}, UserInputService WASD + Space + mobile Touch/ContextActionService virtual buttons, procedural Sound playback, responsive HUD & Restart)
+- README_ROBLOX.md (exact step-by-step Roblox Studio setup & Play test instructions)`,
+        blender:
+          targetMode === 'video3d'
+            ? `Target Engine: BLENDER 3D (Python bpy · Blender 4.0+ Compatible).
+Deliver complete executable Blender Python scripts separated STRICTLY by === FILE: scripts/<name>.py === headers:
+- scripts/render_3d_video.py (complete standalone script ready to run in Blender Scripting workspace or via 'blender -b -P scripts/render_3d_video.py': clears scene cleanly, builds ultra-realistic sculpted geometry with bmesh/SubdivisionSurface/Bevel/Smooth Shading — NO raw un-beveled cubes — creates procedural Principled BSDF shader node networks + procedural Nishita/ShaderNodeTexSky World lighting + Fog volume, animates characters/vehicles/elements with keyframes via fcurves/location/rotation across frames 1..240 at 30fps, configures tracked Bezier camera rail matching ${cameraView}, and sets EEVEE_NEXT/CYCLES + FFMPEG MP4 render output!)
+- README_BLENDER.md (exact instructions to paste into Blender Scripting tab -> Run Script, scrub Timeline / Spacebar to preview animation, or Render Animation CTRL+F12)`
+            : `Target Engine: BLENDER 3D (Python bpy Game Asset & World Builder + UPBGE/GLTF Pipeline).
+Deliver complete executable Blender Python scripts separated STRICTLY by === FILE: scripts/<name>.py === headers:
+- scripts/build_game_world.py (clears scene, procedurally sculpts hero model, modular track/arena environment, PBR Principled BSDF materials, COL_* AABB collision proxies, empty spawn markers, lighting rig, and automatic .glb GLTF export helper ready for Unity/Three.js/Godot)
+- scripts/game_logic_controller.py (clean Python frame-delta gameplay/animation loop & physics rig controller for UPBGE / interactive Blender viewport playback)
+- README_BLENDER.md (exact steps to run inside Blender 4.x Scripting tab and export assets or run interactively)`,
+      };
+
+      const multiSystemInstruction = `You are a Principal 3D Engine Architect specializing in ${engineSpec.label}.
+STRICT OUTPUT CONTRACT:
+1. Start immediately with these exact 3 HTML-style metadata comment tags at the top of output:
+<!-- TITLE: Short Project Name -->
+<!-- SUMMARY: 1 concise sentence summarizing gameplay or 3D scene -->
+<!-- SETUP: 1-2 sentence setup tip for running in ${engineSpec.shortLabel} -->
+2. Then output each file strictly using this exact delimiter on its own line:
+=== FILE: relative/path/to/file.ext ===
+<complete file code with ZERO markdown code fences around it and ZERO "// TODO" placeholders>
+3. ${engineInstructions[targetEngine]}
+4. Make every mesh sculpted and detailed (bevels, subdivisions, multi-part assembly, procedural PBR materials, and auto-matched lighting).`;
+
+      const multiUserPrompt = isRefinement
+        ? `Update the existing ${engineSpec.label} project per USER REQUEST: "${cleanPrompt}" (Mode=${targetMode}, Camera=${cameraView}, Difficulty=${difficulty}).
+Preserve complete working files separated strictly by === FILE: path === markers.
+
+EXISTING PROJECT FILES:
+${previousFiles
+  .map((f) => `=== FILE: ${f.path} ===\n${f.content}`)
+  .join('\n\n')
+  .slice(0, 40000)}`
+        : `Generate a complete, ultra-realistic ${engineSpec.label} ${targetMode === 'video3d' ? '3D animation / video production' : 'playable 3D game'} project (${isFastMode ? 'concise & production-clean' : 'deep cinematic showcase'}):
+CONCEPT: "${cleanPrompt}"
+CAMERA: ${cameraView} | TUNING: ${difficulty} | LIGHTING: Auto-matched to world mood
+Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ... --> and emit complete files using === FILE: path === markers.`;
+
+      const isValidMultiOutput = (raw: string) => {
+        const parsed = extractMultiFileProject(raw, targetEngine, targetMode, fallbackTitle);
+        return parsed.files.length > 0 && parsed.files.some((f) => f.content.trim().length > 80);
+      };
+
+      if (stream) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+        sseStarted = true;
+
+        let rawSuccess = '';
+        let lastErr: unknown = null;
+
+        for (const candidateModel of modelCandidates) {
+          let rawBuffer = '';
+          let sentAny = false;
+          try {
+            const genStream = await ai.models.generateContentStream({
+              model: candidateModel,
+              contents: multiUserPrompt,
+              config: {
+                abortSignal: AbortSignal.timeout(timeoutMs),
+                maxOutputTokens,
+                systemInstruction: multiSystemInstruction,
+                ...(candidateModel === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
+              },
+            });
+
+            for await (const chunk of genStream) {
+              const text = chunk.text;
+              if (text) {
+                sentAny = true;
+                rawBuffer += text;
+                sendSse({ text });
+              }
+            }
+
+            if (isValidMultiOutput(rawBuffer)) {
+              rawSuccess = rawBuffer;
+              break;
+            }
+            if (!sentAny) continue;
+          } catch (err) {
+            lastErr = err;
+            const { status } = extractErrorInfo(err);
+            if (status === 401 || status === 403) throw err;
+          }
+        }
+
+        if (!rawSuccess && openRouterKey) {
+          let rawBuffer = '';
+          try {
+            await streamOpenAICompatibleChat({
+              url: 'https://openrouter.ai/api/v1/chat/completions',
+              apiKey: openRouterKey,
+              model: 'meta-llama/llama-3.3-70b-instruct',
+              systemInstruction: multiSystemInstruction,
+              messages: [{ role: 'user', content: multiUserPrompt }],
+              extraHeaders: { 'X-Title': 'NEXORA AI' },
+              onToken: (text) => {
+                rawBuffer += text;
+                sendSse({ text });
+              },
+            });
+            if (isValidMultiOutput(rawBuffer)) {
+              rawSuccess = rawBuffer;
+              lastErr = null;
+            }
+          } catch (orErr) {
+            lastErr = orErr;
+          }
+        }
+
+        if (!rawSuccess) {
+          if (lastErr) throw lastErr;
+          sendSse({
+            error: `${engineSpec.shortLabel} generator returned incomplete scripts. Please try again.`,
+            status: 502,
+          });
+          res.end();
+          return;
+        }
+
+        const parsedProject = extractMultiFileProject(rawSuccess, targetEngine, targetMode, fallbackTitle);
+        sendSse({
+          done: true,
+          engine: targetEngine,
+          creationKind: targetMode,
+          title: parsedProject.title,
+          summary: parsedProject.summary,
+          setupGuide: parsedProject.setupGuide,
+          html: '',
+          files: parsedProject.files,
+        });
+        res.end();
+        return;
+      }
+
+      let rawSuccess = '';
+      let lastErr: unknown = null;
+      for (const candidateModel of modelCandidates) {
+        try {
+          const resp = await ai.models.generateContent({
+            model: candidateModel,
+            contents: multiUserPrompt,
+            config: {
+              abortSignal: AbortSignal.timeout(timeoutMs),
+              maxOutputTokens,
+              systemInstruction: multiSystemInstruction,
+              ...(candidateModel === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
+            },
+          });
+          const text = resp.text || '';
+          if (isValidMultiOutput(text)) {
+            rawSuccess = text;
+            break;
+          }
+        } catch (err) {
+          lastErr = err;
+          const { status } = extractErrorInfo(err);
+          if (status === 401 || status === 403) throw err;
+        }
+      }
+
+      if (!rawSuccess) {
+        if (lastErr) throw lastErr;
+        res.status(502).json({
+          error: `${engineSpec.shortLabel} generator could not produce valid scripts. Please refine your prompt.`,
+        });
+        return;
+      }
+
+      const parsedProject = extractMultiFileProject(rawSuccess, targetEngine, targetMode, fallbackTitle);
+      res.json({
+        engine: targetEngine,
+        creationKind: targetMode,
+        title: parsedProject.title,
+        summary: parsedProject.summary,
+        setupGuide: parsedProject.setupGuide,
+        html: '',
+        files: parsedProject.files,
+      });
+      return;
+    }
+
+    /* ---------- WEB ENGINE: THREE.JS SINGLE-FILE PLAYABLE GAME OR 3D ANIMATED VIDEO ---------- */
+    const systemInstruction = `You are a Principal Three.js Graphics & 3D ${targetMode === 'video3d' ? 'Cinema Director' : 'Game Architect'} building ultra-realistic, physically-based single-file HTML5 ${targetMode === 'video3d' ? '3D animated video / cutscenes' : 'playable 3D games'}.
 STRICT OUTPUT CONTRACT:
 1. Output ONLY a single complete runnable HTML5 document starting with <!DOCTYPE html> and ending with </html>. Zero prose or markdown fences.
-2. Include <title>Short Game Name</title> and <!-- SUMMARY: 1 concise sentence describing gameplay/changes --> inside <head>.
+2. Include <title>Short Project Name</title> and <!-- SUMMARY: 1 concise sentence describing ${targetMode === 'video3d' ? '3D animation scene/camera' : 'gameplay/changes'} --> inside <head>.
 3. Load Three.js strictly via this importmap in <head> (zero external image/audio/gltf URLs):
 <script type="importmap">
 {
@@ -2285,7 +2538,7 @@ STRICT OUTPUT CONTRACT:
   }
 }
 </script>
-Place your game script at the VERY END of <body> inside <script type="module"> ... </script> (CRITICAL: always type="module"!).
+Place your script at the VERY END of <body> inside <script type="module"> ... </script> (CRITICAL: always type="module"!).
 Import ONLY valid r170 modules:
   import * as THREE from 'three';
   import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -2296,77 +2549,60 @@ NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).
 4. ULTRA-REALISTIC PBR & SCULPTURAL 3D ART DIRECTION — ZERO BLOCKY GAMES:
    - COORDINATE AXIS CONTRACT: Always build +Y up, -Z forward, +X right! Set mesh.position.set(x,y,z) BEFORE calling parent.add(mesh) — NEVER pass a Vector3 into .add(). Never mutate variables declared with const.
    - ZERO BLOCKY SHAPES (BANNED: BoxGeometry anywhere in heroes, vehicles, obstacles, trees, or rocks — use ExtrudeGeometry/CylinderGeometry/CapsuleGeometry/LatheGeometry/SphereGeometry!):
-     * For Vehicles (use a root const hero = new THREE.Group(); at y=0 and add ALL sub-meshes directly to hero so wheels & cabin NEVER float!):
-       1) Side profile in XY plane:
-          const s = new THREE.Shape(); s.moveTo(-2.05,0.22); s.lineTo(2.0,0.22); s.lineTo(2.12,0.46); s.quadraticCurveTo(1.35,0.74,0.65,0.78); s.lineTo(0.1,1.16); s.lineTo(-1.12,1.14); s.lineTo(-1.88,0.72); s.lineTo(-2.12,0.52); s.closePath();
-          const bodyGeo = new THREE.ExtrudeGeometry(s, { depth:1.72, bevelEnabled:true, bevelThickness:0.12, bevelSize:0.09, bevelSegments:4 });
-          bodyGeo.center(); bodyGeo.rotateY(-Math.PI/2); // Nose points -Z forward!
-          const body = new THREE.Mesh(bodyGeo, new THREE.MeshPhysicalMaterial({ color: paintHex, metalness:0.86, roughness:0.18, clearcoat:1.0, clearcoatRoughness:0.06 }));
-          body.position.set(0, 0.68, 0); hero.add(body);
-       2) Tinted glass cockpit dome: SphereGeometry(0.76,24,16) scaled (1.0, 0.56, 1.55) at y=1.06, z=-0.05 (added to hero), MeshPhysicalMaterial({ color:0x0b1322, metalness:0.2, roughness:0.05, clearcoat:1.0, transparent:true, opacity:0.78 }).
-       3) 4 wheel assemblies added to hero at x=±0.94, y=0.36, z=±1.28: tire CylinderGeometry(0.36,0.36,0.28,24) geo.rotateZ(Math.PI/2) (#111318 roughness:0.88) + alloy rim CylinderGeometry(0.22,0.22,0.30,16) geo.rotateZ(Math.PI/2) (0xcbd5e1 metalness:0.9, roughness:0.2).
-       4) Rear wing foil (at y=1.18, z=+1.85), glowing crimson LED taillight strip (z=+2.06, y=0.66, emissive:0xff1e42, emissiveIntensity:2.5), and dual glowing front headlights (x=±0.62, z=-2.06, y=0.52, emissive:0xe0f2fe) — all added directly to hero!
-     * For Obstacles & Rivals (NO BoxGeometry!): build sculpted traffic cars, octagonal/cylindrical beveled highway barriers/cones (CylinderGeometry/LatheGeometry with glowing amber hazard beacons), or sculpted boulders (IcosahedronGeometry/DodecahedronGeometry).
-     * For World & Scenery: line BOTH sides of the track/arena every 18–24 units (x = ±10.5..±24) with glowing curved streetlamps (CylinderGeometry pole + arm + emissive bulb sphere) and sculpted conifers/palms/city towers!
+     * Build multi-part root THREE.Group assemblies at y=0 with all sub-meshes added directly to the root group so parts NEVER float.
+     * Sculpted vehicles, characters, rocks (IcosahedronGeometry/DodecahedronGeometry), trees, curved streetlamps, glowing beacons, and architectural props.
    - PHYSICALLY BASED MATERIALS, LIGHTS & REFLECTIONS (PREVENT WHITE GROUND WASHOUT):
      const pmrem = new THREE.PMREMGenerator(renderer);
      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
      scene.environmentIntensity = 0.6;
      ALWAYS add HemisphereLight(skyHex, groundHex, 0.75) AND DirectionalLight(sunHex, 1.45) positioned at (18, 28, 12)!
      CRITICAL: On ground/roads NEVER use clearcoat/MeshPhysicalMaterial — ALWAYS use MeshStandardMaterial({ map: groundTex, roughness: 0.86, metalness: 0.04, envMapIntensity: 0.25 })! Keep toneMappingExposure = 0.92.
-   - RICH DARK/ORGANIC CanvasTexture TERRAIN (VERTICAL Z-ALIGNED LANES):
-     Paint a 512x512 canvas with colorSpace = THREE.SRGBColorSpace, RepeatWrapping, repeat.set(1, 28), anisotropy: 4.
-     For roads, fill canvas with deep wet charcoal #0e131d + 3000 aggregate speckles, draw red/white curbs at x=0..22 & x=490..512 from y=0..512, solid yellow center line at x=254..258, and dashed white lane lines at x=140 and x=372 VERTICALLY along canvas Y (0 -> 512) so lane dashes run straight down -Z!
+   - RICH CanvasTexture TERRAIN with colorSpace = THREE.SRGBColorSpace, RepeatWrapping, anisotropy: 4.
 
 5. AUTO-MATCHED SKY DOME, CAMERA FRAMING & RENDERER (${isFastMode ? '~270-340' : '~340-430'} lines, zero "// TODO", never truncate):
-   - AUTO-MATCHED SKY DOME (NEVER BLACK SKY, FAR = 1000): Create PerspectiveCamera(60, innerWidth / innerHeight, 0.2, 1000). Match Sky Dome SphereGeometry(420, 32, 20) (BackSide, depthWrite:false, gradient CanvasTexture) + scene.background + Fog(horizonHex, 70, 260) strictly to the game's mood:
-     * Night/Midnight/Neon/Drift/Cyberpunk: deep starlit midnight zenith #050816 -> indigo #111b3a -> cyan-violet horizon #1e3a5f (NEVER bright sky!).
-     * Sunset/Arena/Colosseum: warm dusk #1e1b4b -> amber-gold horizon #b45309.
-     * Coastal/Day/Parkour: crisp sky #0284c7 -> soft horizon #7dd3fc.
-   - EXACT CAMERA FRAMING: Keep player hero crisp in the lower-center third looking forward down -Z: camera.position.set(hero.position.x * 0.65, hero.position.y + 3.1, hero.position.z + 7.6); camera.lookAt(hero.position.x * 0.85, hero.position.y + 0.85, hero.position.z - 18);.
+   - AUTO-MATCHED SKY DOME (NEVER BLACK SKY, FAR = 1000): Create PerspectiveCamera(60, innerWidth / innerHeight, 0.2, 1000). Match Sky Dome SphereGeometry(420, 32, 20) (BackSide, depthWrite:false, gradient CanvasTexture) + scene.background + Fog(horizonHex, 70, 260) strictly to mood.
    - RENDERER: Check software WebGL safely (const isSoftwareGl = (() => { try { const c=document.createElement('canvas'); const g=c.getContext('webgl2')||c.getContext('webgl'); if(!g) return true; const e=g.getExtension('WEBGL_debug_renderer_info'); const r=String(g.getParameter(e?e.UNMASKED_RENDERER_WEBGL:g.RENDERER)); g.getExtension('WEBGL_lose_context')?.loseContext(); return /SwiftShader|llvmpipe|softpipe|Software/i.test(r); } catch { return false; } })();). Configure WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' }), outputColorSpace = THREE.SRGBColorSpace, toneMapping = THREE.ACESFilmicToneMapping, toneMappingExposure = 0.92, shadowMap.enabled = !isSoftwareGl (PCFSoftShadowMap), setPixelRatio(isSoftwareGl ? 1 : Math.min(devicePixelRatio, 2)), renderer.setSize(window.innerWidth, window.innerHeight), and document.body.appendChild(renderer.domElement). Keep HUD/controls at z-index: 20.
 
-6. IMMEDIATE LIVE PLAYABILITY, SLEEK HUD, CONTROLS & PHYSICS:
-   - Spawn player on a clear wide path facing -Z forward with initial forward cruise speed (if racing/runner, start moving gently e.g. speed = 24), >= 45 units clearance ahead, and a 2.5s collision grace period so the game survives the first 3+ seconds without input. Never show a blocking Start screen.
-   - SLEEK DARK HUD CSS (no CSS backdrop-filter over canvas): Include top-left Score/Speed badge, top-right Mute button, bottom-left translucent circular virtual thumbstick (pointerdown/pointermove/pointerup + setPointerCapture), and bottom-right styled Action/Boost button (background:rgba(15,23,42,0.84); color:#f8fafc; border:1px solid rgba(255,255,255,0.2); border-radius:10px; padding:8px 14px; font-weight:600; cursor:pointer;) alongside WASD/Arrows/Space/R. Show Game Over overlay with Restart button ONLY on defeat.
-   - Lazy AudioContext SFX inside first gesture (use let for mutable sound variables) + THREE.Box3 AABB collisions + clamped delta-time loop (Math.min(clock.getDelta(), 0.05)) + resize & webglcontextlost handlers.`;
+6. ${
+      targetMode === 'video3d'
+        ? `CINEMATIC 3D ANIMATION & TIMELINE CONTROLS:
+   - Auto-play immediately with continuous dynamic animated actors/vehicles, weather/particle effects, and smooth multi-angle camera choreography (${cameraView} + spline tracking/orbit cuts).
+   - Provide a sleek dark bottom playback bar (z-index: 20) with Play/Pause, Restart, Camera Cut toggle, Time progress readout, and timeline scrubber (<input type="range">), plus lazy Web Audio ambient synth/SFX on user click.`
+        : `IMMEDIATE LIVE PLAYABILITY, SLEEK HUD, CONTROLS & PHYSICS:
+   - Spawn player on a clear wide path facing -Z forward with initial cruise velocity (if racing/runner), >= 45 units clearance ahead, and a 2.5s collision grace period. Never show a blocking Start screen.
+   - SLEEK DARK HUD CSS (no CSS backdrop-filter over canvas): Include top-left Score/Speed badge, top-right Mute button, bottom-left translucent circular virtual thumbstick (pointerdown/pointermove/pointerup + setPointerCapture), and bottom-right styled Action/Boost button alongside WASD/Arrows/Space/R. Show Game Over overlay with Restart button ONLY on defeat.
+   - Lazy AudioContext SFX inside first gesture + THREE.Box3 AABB collisions + clamped delta-time loop (Math.min(clock.getDelta(), 0.05)) + resize & webglcontextlost handlers.`
+    }`;
 
     const isRefinement = Boolean(previousHtml && previousHtml.trim().length > 200);
     const atmosphereInstruction = hasCustomAtmosphere
       ? `Match lighting and sky to ${atmosphere}.`
-      : 'Automatically choose a gradient Sky Dome, scene.background, Fog (70..260), key light, hemisphere fill, and practical lamps/emissives to fit the game time of day and mood naturally.';
+      : 'Automatically choose a gradient Sky Dome, scene.background, Fog (70..260), key light, hemisphere fill, and practical lamps/emissives to fit the scene mood naturally.';
     const userPrompt = isRefinement
-      ? `Modify the existing ultra-realistic Three.js 3D HTML game below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}). ${atmosphereInstruction}
-Ensure <script type="module">, document.body.appendChild(renderer.domElement), renderer.setSize(innerWidth, innerHeight), new THREE.PMREMGenerator(renderer), HemisphereLight + DirectionalLight, root THREE.Group hero with all parts added directly to hero (zero BoxGeometry anywhere, ExtrudeGeometry Shape rotated -PI/2 onto -Z), dark MeshStandardMaterial(envMapIntensity:0.25, roughness:0.86) vertical-lane CanvasTexture road/ground, auto-matched gradient Sky Dome + roadside streetlamps/scenery, camera far=1000, sleek dark HUD buttons + joystick + action button, zero JS bugs, Box3 collisions, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
+      ? `Modify the existing ultra-realistic Three.js 3D HTML ${targetMode === 'video3d' ? 'animation' : 'game'} below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}). ${atmosphereInstruction}
+Ensure <script type="module">, document.body.appendChild(renderer.domElement), renderer.setSize(innerWidth, innerHeight), new THREE.PMREMGenerator(renderer), HemisphereLight + DirectionalLight, sculpted root THREE.Group meshes (zero BoxGeometry anywhere), dark MeshStandardMaterial(envMapIntensity:0.25, roughness:0.86) ground, auto-matched gradient Sky Dome, camera far=1000, sleek dark HUD controls, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
 
-EXISTING GAME HTML:
+EXISTING HTML:
 ${previousHtml.slice(0, 42000)}`
-      : `Build a ${isFastMode ? 'richly sculpted (~270-340 lines)' : 'cinematic showcase (~340-420 lines)'}, ultra-realistic immediately playable single-file Three.js 3D game:
+      : `Build a ${isFastMode ? 'richly sculpted (~270-340 lines)' : 'cinematic showcase (~340-420 lines)'}, ultra-realistic immediately running single-file Three.js ${targetMode === 'video3d' ? '3D cinematic animated video/cutscene' : 'playable 3D game'}:
 CONCEPT: "${cleanPrompt}"
-CAMERA: ${cameraView} | LIGHTING: Auto-match to game world | DIFFICULTY: ${difficulty}
+CAMERA: ${cameraView} | LIGHTING: Auto-match to scene world | TUNING: ${difficulty}
 
 Mandatory checklist (zero BoxGeometry, zero floating parts, zero washed-out white ground):
 - <script type="module"> at end of <body>, renderer.setSize(innerWidth, innerHeight), document.body.appendChild(renderer.domElement)
-- Root const hero = new THREE.Group() at y=0 with ExtrudeGeometry body (rotated -PI/2 onto -Z, vivid paint), glass cockpit, 4 wheels (y=0.36), rear wing, headlights & taillights ALL added directly to hero
-- Non-box sculpted obstacles + glowing streetlamps/scenery lining BOTH sides of the track + HemisphereLight + DirectionalLight
-- Deep dark textured CanvasTexture ground/road (#0e131d asphalt with vertical lane dashes/curbs along Y) using MeshStandardMaterial({ roughness:0.86, envMapIntensity:0.25 }) + RoomEnvironment (scene.environmentIntensity=0.6) + ACESFilmicToneMapping (exposure 0.92)
-- Auto-matched gradient Sky Dome (r=420, camera far=1000) + scene.background + Fog(70..260) + clean chase camera framing
-- Complete HUD (top-left score/speed, top-right Mute, bottom-left pointer thumbstick, bottom-right Action/Boost button) + WASD/Arrows/Space + AudioContext SFX + Box3 AABB collisions + Math.min(clock.getDelta(), 0.05) loop
+- Sculpted multi-part hero/actors in root THREE.Group at y=0 with PBR clearcoat/metallic/roughness materials & emissive lights
+- Non-box sculpted scenery + streetlamps/props + HemisphereLight + DirectionalLight
+- Textured CanvasTexture ground/environment with MeshStandardMaterial({ roughness:0.86, envMapIntensity:0.25 }) + RoomEnvironment + ACESFilmicToneMapping (exposure 0.92)
+- Auto-matched gradient Sky Dome (r=420, camera far=1000) + scene.background + Fog(70..260)
+- Complete dark HUD controls + Math.min(clock.getDelta(), 0.05) loop + Web Audio SFX
 Start immediately with <!DOCTYPE html>.`;
 
-    const modelCandidates = [TEXT_MODEL, 'gemini-3.1-flash-lite'];
-    const thinkingLevel = isFastMode ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM;
-    const timeoutMs = isFastMode ? 48000 : 85000;
-    const maxOutputTokens = isFastMode ? 12288 : 16384;
-    const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
     const isValidGameHtml = (html: string) =>
       html.toLowerCase().includes('<html') &&
       html.toLowerCase().includes('</html>') &&
       /three/i.test(html) &&
       /requestAnimationFrame\s*\(/i.test(html) &&
       !/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(html);
-
-    const fallbackTitle = cleanPrompt.replace(/\s+/g, ' ').trim().slice(0, 46) || '3D Arena Game';
 
     if (stream) {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -2419,7 +2655,6 @@ Start immediately with <!DOCTYPE html>.`;
         }
       }
 
-      // Automatic fast OpenRouter fallback if Gemini hits temporary quota/demand errors
       if (!extractedHtml && openRouterKey) {
         let rawBuffer = '';
         try {
@@ -2448,7 +2683,7 @@ Start immediately with <!DOCTYPE html>.`;
       if (!extractedHtml) {
         if (lastErr) throw lastErr;
         sendSse({
-          error: '3D Game Engine returned incomplete HTML. Try a clearer prompt or switch to Pro detail.',
+          error: '3D Studio returned incomplete HTML. Try a clearer prompt or switch to Pro detail.',
           status: 502,
         });
         res.end();
@@ -2458,9 +2693,12 @@ Start immediately with <!DOCTYPE html>.`;
       const meta = extractServerGameMeta(extractedHtml, fallbackTitle);
       sendSse({
         done: true,
+        engine: 'threejs',
+        creationKind: targetMode,
         title: meta.title,
         summary: meta.summary,
         html: extractedHtml,
+        files: [{ path: 'index.html', language: 'html', content: extractedHtml }],
       });
       res.end();
       return;
@@ -2524,7 +2762,7 @@ Start immediately with <!DOCTYPE html>.`;
     if (!extractedHtml) {
       if (lastErr) throw lastErr;
       res.status(502).json({
-        error: '3D Game Engine could not produce valid playable HTML output. Please refine your prompt and try again.',
+        error: '3D Studio could not produce valid playable HTML output. Please refine your prompt and try again.',
       });
       return;
     }
@@ -2532,9 +2770,12 @@ Start immediately with <!DOCTYPE html>.`;
     const meta = extractServerGameMeta(extractedHtml, fallbackTitle);
 
     res.json({
+      engine: 'threejs',
+      creationKind: targetMode,
       title: meta.title,
       summary: meta.summary,
       html: extractedHtml,
+      files: [{ path: 'index.html', language: 'html', content: extractedHtml }],
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -2543,6 +2784,481 @@ Start immediately with <!DOCTYPE html>.`;
       res.end();
       return;
     }
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+/* ==================== GITHUB OAUTH & DIRECT GITHUB PAGES PUBLISHING ==================== */
+
+interface GithubSessionRecord {
+  accessToken: string;
+  login: string;
+  name: string;
+  avatarUrl: string;
+  createdAt: number;
+}
+
+const githubOauthStates = new Map<string, number>();
+const githubSessions = new Map<string, GithubSessionRecord>();
+const GH_COOKIE_NAME = 'nexora_gh_sid';
+const GH_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function getAppBaseUrl(req: express.Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && configured !== 'MY_APP_URL' && /^https?:\/\//i.test(configured)) {
+    return configured;
+  }
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function parseRequestCookies(req: express.Request): Record<string, string> {
+  const raw = req.headers.cookie || '';
+  const out: Record<string, string> = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+function resolveGithubSession(req: express.Request): { sid: string; session: GithubSessionRecord } | null {
+  const now = Date.now();
+  for (const [key, rec] of githubSessions.entries()) {
+    if (now - rec.createdAt > GH_SESSION_TTL_MS) githubSessions.delete(key);
+  }
+  const cookies = parseRequestCookies(req);
+  const bearerHeader = String(req.headers.authorization || '').trim();
+  const bearerToken = bearerHeader.toLowerCase().startsWith('bearer ')
+    ? bearerHeader.slice(7).trim()
+    : '';
+  const sid = cookies[GH_COOKIE_NAME] || bearerToken;
+  if (!sid) return null;
+  const session = githubSessions.get(sid);
+  if (!session) return null;
+  return { sid, session };
+}
+
+function getGithubOAuthCredentials() {
+  const clientId = (process.env.GITHUB_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.GITHUB_CLIENT_SECRET || '').trim();
+  return {
+    clientId,
+    clientSecret,
+    configured: Boolean(clientId && clientSecret),
+  };
+}
+
+app.get('/api/auth/github/status', (req, res) => {
+  const { configured } = getGithubOAuthCredentials();
+  const resolved = resolveGithubSession(req);
+  res.json({
+    oauthConfigured: configured,
+    connected: Boolean(resolved),
+    callbackUrl: `${getAppBaseUrl(req)}/auth/github/callback`,
+    user: resolved
+      ? {
+          login: resolved.session.login,
+          name: resolved.session.name,
+          avatarUrl: resolved.session.avatarUrl,
+        }
+      : null,
+  });
+});
+
+app.get('/api/auth/github/url', (req, res) => {
+  const { clientId, configured } = getGithubOAuthCredentials();
+  const baseUrl = getAppBaseUrl(req);
+  const callbackUrl = `${baseUrl}/auth/github/callback`;
+  if (!configured) {
+    res.json({ configured: false, url: null, callbackUrl });
+    return;
+  }
+
+  const now = Date.now();
+  for (const [k, exp] of githubOauthStates.entries()) {
+    if (exp < now) githubOauthStates.delete(k);
+  }
+  const state = crypto.randomBytes(24).toString('hex');
+  githubOauthStates.set(state, now + 10 * 60 * 1000);
+
+  const authParams = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: callbackUrl,
+    scope: 'public_repo read:user',
+    state,
+  });
+
+  res.json({
+    configured: true,
+    url: `https://github.com/login/oauth/authorize?${authParams.toString()}`,
+    callbackUrl,
+  });
+});
+
+app.get(['/auth/github/callback', '/auth/github/callback/'], async (req, res) => {
+  const sendPopupPage = (payload: Record<string, unknown>, isError = false) => {
+    const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+    res.status(isError ? 400 : 200).setHeader('Content-Type', 'text/html; charset=utf-8').send(`<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>GitHub Auth</title></head>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#090d16;color:#e2e8f0;font-family:system-ui,sans-serif;text-align:center;padding:24px;">
+  <div>
+    <p style="font-size:15px;font-weight:600;">${isError ? 'GitHub authorization failed' : 'GitHub connected successfully'}</p>
+    <p style="font-size:12px;color:#94a3b8;">You can close this window.</p>
+  </div>
+  <script>
+    (function(){
+      var data = ${safeJson};
+      try {
+        if (window.opener) {
+          window.opener.postMessage(data, '*');
+        }
+      } catch (e) {}
+      setTimeout(function(){ window.close(); }, 350);
+    })();
+  </script>
+</body>
+</html>`);
+  };
+
+  try {
+    const code = String(req.query.code || '').trim();
+    const state = String(req.query.state || '').trim();
+    const errParam = String(req.query.error_description || req.query.error || '').trim();
+
+    if (errParam) {
+      sendPopupPage({ type: 'GITHUB_OAUTH_ERROR', error: errParam }, true);
+      return;
+    }
+
+    const exp = state ? githubOauthStates.get(state) : undefined;
+    if (state) githubOauthStates.delete(state);
+    if (!code || !exp || exp < Date.now()) {
+      sendPopupPage({ type: 'GITHUB_OAUTH_ERROR', error: 'Invalid or expired OAuth state.' }, true);
+      return;
+    }
+
+    const { clientId, clientSecret, configured } = getGithubOAuthCredentials();
+    if (!configured) {
+      sendPopupPage({ type: 'GITHUB_OAUTH_ERROR', error: 'GitHub OAuth secrets are not configured on the server.' }, true);
+      return;
+    }
+
+    const callbackUrl = `${getAppBaseUrl(req)}/auth/github/callback`;
+    const tokenResp = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        redirect_uri: callbackUrl,
+      }),
+    });
+
+    const tokenJson = (await tokenResp.json().catch(() => ({}))) as {
+      access_token?: string;
+      error_description?: string;
+      error?: string;
+    };
+
+    if (!tokenResp.ok || !tokenJson.access_token) {
+      sendPopupPage(
+        {
+          type: 'GITHUB_OAUTH_ERROR',
+          error: tokenJson.error_description || tokenJson.error || 'Failed to exchange GitHub code.',
+        },
+        true
+      );
+      return;
+    }
+
+    const userResp = await fetch('https://api.github.com/user', {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${tokenJson.access_token}`,
+        'User-Agent': 'NEXORA-AI-Studio',
+      },
+    });
+    const ghUser = (await userResp.json().catch(() => ({}))) as {
+      login?: string;
+      name?: string;
+      avatar_url?: string;
+    };
+    if (!userResp.ok || !ghUser.login) {
+      sendPopupPage({ type: 'GITHUB_OAUTH_ERROR', error: 'Failed to load GitHub profile.' }, true);
+      return;
+    }
+
+    const sid = crypto.randomBytes(32).toString('hex');
+    githubSessions.set(sid, {
+      accessToken: tokenJson.access_token,
+      login: ghUser.login,
+      name: ghUser.name || ghUser.login,
+      avatarUrl: ghUser.avatar_url || '',
+      createdAt: Date.now(),
+    });
+
+    res.setHeader(
+      'Set-Cookie',
+      `${GH_COOKIE_NAME}=${encodeURIComponent(sid)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=86400`
+    );
+
+    sendPopupPage({
+      type: 'GITHUB_OAUTH_SUCCESS',
+      login: ghUser.login,
+      name: ghUser.name || ghUser.login,
+      avatarUrl: ghUser.avatar_url || '',
+      sessionToken: sid,
+    });
+  } catch (err) {
+    sendPopupPage(
+      {
+        type: 'GITHUB_OAUTH_ERROR',
+        error: err instanceof Error ? err.message : 'GitHub OAuth error.',
+      },
+      true
+    );
+  }
+});
+
+app.post('/api/auth/github/logout', (req, res) => {
+  const resolved = resolveGithubSession(req);
+  if (resolved) {
+    githubSessions.delete(resolved.sid);
+  }
+  res.setHeader(
+    'Set-Cookie',
+    `${GH_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`
+  );
+  res.json({ ok: true });
+});
+
+async function ghApiFetch(
+  token: string,
+  path: string,
+  init?: RequestInit
+): Promise<{ status: number; ok: boolean; data: Record<string, unknown> }> {
+  const resp = await fetch(`https://api.github.com${path}`, {
+    ...init,
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'User-Agent': 'NEXORA-AI-Studio',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers || {}),
+    },
+  });
+  const text = await resp.text().catch(() => '');
+  let data: Record<string, unknown> = {};
+  try {
+    data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    data = { message: text };
+  }
+  return { status: resp.status, ok: resp.ok, data };
+}
+
+app.post('/api/github/publish', async (req, res) => {
+  try {
+    const {
+      repoName = '',
+      title = 'NEXORA 3D Project',
+      description = 'Published with NEXORA AI Studio',
+      engine = 'threejs',
+      creationKind = 'game',
+      html = '',
+      files = [],
+      setupGuide = '',
+      githubToken = '',
+    } = req.body as {
+      repoName?: string;
+      title?: string;
+      description?: string;
+      engine?: GameTargetEngine;
+      creationKind?: StudioCreationMode;
+      html?: string;
+      files?: StudioScriptFile[];
+      setupGuide?: string;
+      githubToken?: string;
+    };
+
+    const resolvedSession = resolveGithubSession(req);
+    const activeToken = (resolvedSession?.session.accessToken || githubToken || '').trim();
+    if (!activeToken) {
+      res.status(401).json({
+        error: 'GitHub authentication required. Connect with GitHub OAuth or enter a GitHub Personal Access Token (repo scope).',
+      });
+      return;
+    }
+
+    const safeRepo = sanitizeGithubRepoName(repoName || title);
+    const targetEngine: GameTargetEngine =
+      engine === 'unity' || engine === 'roblox' || engine === 'blender' ? engine : 'threejs';
+    const targetMode: StudioCreationMode = creationKind === 'video3d' ? 'video3d' : 'game';
+
+    // 1. Verify GitHub token owner
+    const me = await ghApiFetch(activeToken, '/user');
+    if (!me.ok || typeof me.data.login !== 'string') {
+      res.status(401).json({
+        error:
+          (typeof me.data.message === 'string' && me.data.message) ||
+          'GitHub token is invalid or expired. Please reconnect GitHub.',
+      });
+      return;
+    }
+    const owner = me.data.login;
+
+    // 2. Ensure public repository exists
+    let defaultBranch = 'main';
+    const existingRepo = await ghApiFetch(activeToken, `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(safeRepo)}`);
+    if (!existingRepo.ok) {
+      if (existingRepo.status !== 404) {
+        res.status(existingRepo.status).json({
+          error: String(existingRepo.data.message || 'Could not inspect GitHub repository.'),
+        });
+        return;
+      }
+      const created = await ghApiFetch(activeToken, '/user/repos', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: safeRepo,
+          description: (description || title).slice(0, 220),
+          private: false,
+          auto_init: false,
+        }),
+      });
+      if (!created.ok) {
+        res.status(created.status).json({
+          error: String(created.data.message || 'Could not create GitHub repository.'),
+        });
+        return;
+      }
+      if (typeof created.data.default_branch === 'string' && created.data.default_branch) {
+        defaultBranch = created.data.default_branch;
+      }
+    } else if (typeof existingRepo.data.default_branch === 'string' && existingRepo.data.default_branch) {
+      defaultBranch = existingRepo.data.default_branch;
+    }
+
+    // 3. Build sanitized files to deploy as a live GitHub Pages site + source repository
+    const filesMap = new Map<string, string>();
+    filesMap.set('.nojekyll', '');
+
+    if (Array.isArray(files)) {
+      for (const f of files) {
+        if (!f || typeof f.path !== 'string' || typeof f.content !== 'string') continue;
+        const cleanPath = sanitizeDeployFilePath(f.path);
+        if (!cleanPath || !f.content.trim()) continue;
+        filesMap.set(cleanPath, f.content);
+      }
+    }
+
+    if (targetEngine === 'threejs' && html && html.trim().length > 80) {
+      filesMap.set('index.html', html);
+    } else if (!filesMap.has('index.html')) {
+      const showcaseHtml = buildShowcaseIndexHtml({
+        title,
+        summary: description,
+        engine: targetEngine,
+        creationKind: targetMode,
+        files: Array.from(filesMap.entries())
+          .filter(([p]) => p !== '.nojekyll')
+          .map(([p, content]) => ({
+            path: p,
+            language: 'text',
+            content,
+          })),
+        setupGuide,
+      });
+      filesMap.set('index.html', showcaseHtml);
+    }
+
+    const deployedFiles: string[] = [];
+    for (const [filePath, content] of filesMap.entries()) {
+      const encodedPath = filePath
+        .split('/')
+        .map((seg) => encodeURIComponent(seg))
+        .join('/');
+
+      let existingSha: string | undefined;
+      const checkFile = await ghApiFetch(
+        activeToken,
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(safeRepo)}/contents/${encodedPath}?ref=${encodeURIComponent(defaultBranch)}`
+      );
+      if (checkFile.ok && typeof checkFile.data.sha === 'string') {
+        existingSha = checkFile.data.sha;
+      }
+
+      const uploadRes = await ghApiFetch(
+        activeToken,
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(safeRepo)}/contents/${encodedPath}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            message: `Deploy ${filePath} from NEXORA AI Studio`,
+            content: Buffer.from(content, 'utf8').toString('base64'),
+            branch: defaultBranch,
+            ...(existingSha ? { sha: existingSha } : {}),
+          }),
+        }
+      );
+
+      if (!uploadRes.ok) {
+        res.status(uploadRes.status).json({
+          error: `Failed pushing ${filePath}: ${String(uploadRes.data.message || 'GitHub Contents API error')}`,
+        });
+        return;
+      }
+      deployedFiles.push(filePath);
+    }
+
+    // 4. Enable GitHub Pages on default branch root '/'
+    const pagesCheck = await ghApiFetch(
+      activeToken,
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(safeRepo)}/pages`
+    );
+    let pagesUrl = buildGithubPagesUrl(owner, safeRepo);
+    if (pagesCheck.ok && typeof pagesCheck.data.html_url === 'string' && pagesCheck.data.html_url) {
+      pagesUrl = pagesCheck.data.html_url;
+    } else if (pagesCheck.status === 404) {
+      const pagesEnable = await ghApiFetch(
+        activeToken,
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(safeRepo)}/pages`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            source: {
+              branch: defaultBranch,
+              path: '/',
+            },
+          }),
+        }
+      );
+      if (pagesEnable.ok && typeof pagesEnable.data.html_url === 'string' && pagesEnable.data.html_url) {
+        pagesUrl = pagesEnable.data.html_url;
+      }
+    }
+
+    res.json({
+      ok: true,
+      owner,
+      repoName: safeRepo,
+      repoUrl: `https://github.com/${owner}/${safeRepo}`,
+      pagesUrl,
+      deployedFiles,
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
     res.status(info.status).json({ error: info.message });
   }
 });

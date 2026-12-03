@@ -11,7 +11,8 @@ export type ToolId =
   | 'summarizer'
   | 'tts'
   | 'voice'
-  | 'brainstorming';
+  | 'brainstorming'
+  | 'history';
 
 export type AppLanguage = 'English' | 'Hindi' | 'Hinglish';
 
@@ -467,6 +468,16 @@ export type GameDifficulty = 'Relaxed' | 'Balanced' | 'Hardcore';
 
 export type GameSpeedMode = 'fast' | 'quality';
 
+export type GameTargetEngine = 'threejs' | 'unity' | 'roblox' | 'blender';
+
+export type StudioCreationMode = 'game' | 'video3d';
+
+export interface StudioScriptFile {
+  path: string;
+  language: string;
+  content: string;
+}
+
 export interface GamePresetSpec {
   id: string;
   title: string;
@@ -498,12 +509,41 @@ export interface GeneratedGameProject {
   title: string;
   summary: string;
   prompt: string;
+  engine?: GameTargetEngine;
+  creationKind?: StudioCreationMode;
   cameraView: GameCameraView;
   atmosphere?: GameVisualAtmosphere | 'Auto';
   difficulty: GameDifficulty;
   html: string;
+  files?: StudioScriptFile[];
+  setupGuide?: string;
   turns: GameIterationTurn[];
   quality: GameQualitySummary;
   createdAt: number;
   updatedAt: number;
 }
+
+export interface PublishedGithubSite {
+  id: string;
+  repoName: string;
+  owner: string;
+  title: string;
+  engine: GameTargetEngine;
+  creationKind: StudioCreationMode;
+  repoUrl: string;
+  pagesUrl: string;
+  sourceProjectId?: string;
+  deployedFiles: string[];
+  createdAt: number;
+}
+
+export interface SavedCodingProject {
+  id: string;
+  title: string;
+  language: CodingLanguage;
+  mode: CodingMode;
+  prompt: string;
+  result: string;
+  createdAt: number;
+}
+

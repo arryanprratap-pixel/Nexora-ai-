@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Menu, Plus, Settings } from 'lucide-react';
+import { History, Menu, Plus, Settings } from 'lucide-react';
 import { Sidebar, TOOL_ITEMS } from './components/Sidebar';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { VideoStudioView } from './components/VideoStudioView';
-import { GameStudioView } from './components/GameStudioView';
+import { GameStudioView, type StudioLaunchRequest } from './components/GameStudioView';
+import { HistoryView } from './components/HistoryView';
 import { ImageStudioView } from './components/ImageStudioView';
 import { HomeworkHelperView } from './components/HomeworkHelperView';
 import { YoutubeSeoView } from './components/YoutubeSeoView';
@@ -30,9 +31,11 @@ import {
 import type {
   ChatAttachment,
   ChatSession,
+  GameTargetEngine,
   ProviderStatus,
   ToolId,
   UserSettings,
+  VideoStoryboard,
 } from './types/nexora';
 
 const SESSIONS_STORAGE_KEY = 'nexora_sessions_v1';
@@ -82,6 +85,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  const [selectedGameProjectId, setSelectedGameProjectId] = useState<string>('');
+  const [selectedVideoBoard, setSelectedVideoBoard] = useState<VideoStoryboard | null>(null);
+  const [studioLaunchRequest, setStudioLaunchRequest] = useState<StudioLaunchRequest | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -319,6 +325,19 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setActiveTool('history')}
+              aria-label="Creation History"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                activeTool === 'history'
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-cyan-300'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">History</span>
+            </button>
+            <button
+              type="button"
               onClick={handleNewChat}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
             >
@@ -374,9 +393,40 @@ export default function App() {
               voiceName={settings.voiceName}
               ttsProvider={settings.ttsProvider}
               elevenLabsVoiceId={settings.elevenLabsVoiceId}
+              initialStoryboard={selectedVideoBoard}
+              onOpenInEngineStudio={(engine: GameTargetEngine, scenePrompt: string) => {
+                setStudioLaunchRequest({
+                  engine,
+                  creationKind: 'video3d',
+                  prompt: scenePrompt,
+                  nonce: Date.now(),
+                });
+                setActiveTool('game');
+              }}
             />
           )}
-          {activeTool === 'game' && <GameStudioView />}
+          {activeTool === 'game' && (
+            <GameStudioView
+              initialProjectId={selectedGameProjectId}
+              launchRequest={studioLaunchRequest}
+            />
+          )}
+          {activeTool === 'history' && (
+            <HistoryView
+              sessions={sessions}
+              onSelectChatSession={setActiveSessionId}
+              onOpenGameProject={(projectId) => {
+                setSelectedGameProjectId(projectId);
+                setActiveTool('game');
+              }}
+              onOpenVideoStoryboard={(board) => {
+                setSelectedVideoBoard(board);
+                setActiveTool('video');
+              }}
+              onSwitchTool={setActiveTool}
+              onDeleteChatSession={handleDeleteSession}
+            />
+          )}
           {activeTool === 'image' && <ImageStudioView />}
           {activeTool === 'coding' && (
             <CodingAssistantView outputLanguage={settings.language} />

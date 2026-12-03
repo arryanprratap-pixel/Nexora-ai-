@@ -39,7 +39,19 @@ import {
   sanitizeSvgMarkup,
   validatePlayableGameHtml,
   validateVideoStoryboardQuality,
+  getEngineSpec,
+  inferEngineLanguageFromPath,
+  extractMultiFileProject,
+  validateStudioProjectOutput,
+  sanitizeGithubRepoName,
+  sanitizeDeployFilePath,
+  buildGithubPagesUrl,
+  buildShowcaseIndexHtml,
 } from './nexoraLogic';
+import {
+  buildUnifiedHistory,
+  filterUnifiedHistory,
+} from './creationHistory';
 import {
   evaluateSafeMathExpression,
   generateNexoraChatReply,
@@ -582,5 +594,185 @@ document.getElementById('missing-box').appendChild(renderer.domElement);
   assert.ok(fixed.includes("el.tagName !== 'CANVAS'"));
   assert.ok(fixed.includes('/* nx-layer-fix */'));
 });
+
+test('getEngineSpec and inferEngineLanguageFromPath resolve Unity, Roblox, Blender, and Three.js accurately', () => {
+  assert.equal(getEngineSpec('unity').shortLabel, 'Unity C#');
+  assert.equal(getEngineSpec('roblox').supportsWebPreview, false);
+  assert.equal(getEngineSpec('blender').fileExt, 'py');
+  assert.equal(getEngineSpec('threejs').supportsWebPreview, true);
+
+  assert.equal(inferEngineLanguageFromPath('Assets/Scripts/Player.cs', 'unity'), 'csharp');
+  assert.equal(inferEngineLanguageFromPath('ServerScriptService/Main.server.luau', 'roblox'), 'lua');
+  assert.equal(inferEngineLanguageFromPath('scripts/render_scene.py', 'blender'), 'python');
+  assert.equal(inferEngineLanguageFromPath('README.md', 'unity'), 'markdown');
+});
+
+test('extractMultiFileProject parses metadata comments, multi-file blocks, fences, and single-file fallback', () => {
+  const multi = `<!-- TITLE: Cyber Drone Patrol -->
+<!-- SUMMARY: Multi-script Unity patrol simulation. -->
+<!-- SETUP: Drop into Assets/Scripts and attach DroneController to Drone prefab. -->
+=== FILE: Assets/Scripts/DroneController.cs ===
+\`\`\`csharp
+using UnityEngine;
+public class DroneController : MonoBehaviour {
+  void Update() { transform.Translate(Vector3.forward * Time.deltaTime); }
+}
+\`\`\`
+=== FILE: Assets/Scripts/HUDManager.cs ===
+using UnityEngine;
+public class HUDManager : MonoBehaviour {}`;
+
+  const parsed = extractMultiFileProject(multi, 'unity', 'game', 'Fallback');
+  assert.equal(parsed.title, 'Cyber Drone Patrol');
+  assert.equal(parsed.summary, 'Multi-script Unity patrol simulation.');
+  assert.match(parsed.setupGuide, /Assets\/Scripts/);
+  assert.equal(parsed.files.length, 2);
+  assert.equal(parsed.files[0].path, 'Assets/Scripts/DroneController.cs');
+  assert.equal(parsed.files[0].language, 'csharp');
+  assert.ok(!parsed.files[0].content.includes('```'));
+  assert.equal(parsed.files[1].path, 'Assets/Scripts/HUDManager.cs');
+
+  const blenderSingle = extractMultiFileProject(
+    '```python\nimport bpy\nbpy.ops.mesh.primitive_cube_add()\nbpy.context.scene.frame_set(1)\n```',
+    'blender',
+    'video3d',
+    'Blender Cutscene'
+  );
+  assert.equal(blenderSingle.files.length, 1);
+  assert.equal(blenderSingle.files[0].path, 'scripts/render_3d_animation.py');
+  assert.equal(blenderSingle.files[0].language, 'python');
+});
+
+test('validateStudioProjectOutput checks delta-time, collision, and touch signals for non-web engines', () => {
+  const robloxFiles = [
+    {
+      path: 'StarterPlayer/StarterPlayerScripts/Controller.client.luau',
+      language: 'lua',
+      content: `--!strict
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+RunService.Heartbeat:Connect(function(dt)
+  local hit = workspace:Raycast(Vector3.zero, Vector3.new(0, -10, 0))
+  if UserInputService.TouchEnabled then print(dt, hit) end
+end)`,
+    },
+  ];
+  const report = validateStudioProjectOutput('roblox', '', robloxFiles);
+  assert.equal(report.validHtml, true);
+  assert.equal(report.usesThreeJs, false);
+  assert.equal(report.hasTouchControls, true);
+  assert.equal(report.hasDeltaTime, true);
+  assert.equal(report.hasCollisionLogic, true);
+  assert.equal(report.lineCount, 7);
+});
+
+test('GitHub deployment helpers sanitize repo names, reject path traversal, and escape showcase HTML', () => {
+  assert.equal(sanitizeGithubRepoName('  My 3D Game!!..test  '), 'my-3d-game-test');
+  assert.match(sanitizeGithubRepoName('!!!'), /^nexora-project-/);
+
+  assert.equal(sanitizeDeployFilePath('../etc/passwd'), null);
+  assert.equal(sanitizeDeployFilePath('.git/config'), null);
+  assert.equal(sanitizeDeployFilePath('/Assets\\Scripts/Player.cs'), 'Assets/Scripts/Player.cs');
+
+  assert.equal(buildGithubPagesUrl('octocat', 'cyber-game'), 'https://octocat.github.io/cyber-game/');
+  assert.equal(buildGithubPagesUrl('octocat', 'octocat.github.io'), 'https://octocat.github.io/');
+
+  const html = buildShowcaseIndexHtml({
+    title: 'Knight <script>alert(1)</script>',
+    summary: '3D Duel & "Arena"',
+    engine: 'blender',
+    creationKind: 'video3d',
+    files: [{ path: 'scripts/main.py', language: 'python', content: 'print("<safe>")' }],
+  });
+  assert.ok(!html.includes('<script>alert(1)</script>'));
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('Blender 3D (Python bpy)'));
+  assert.ok(html.includes('&lt;safe&gt;'));
+});
+
+test('buildUnifiedHistory and filterUnifiedHistory aggregate, sort descending, and filter accurately', () => {
+  const items = buildUnifiedHistory({
+    games: [
+      {
+        id: 'g1',
+        title: 'Drift Car Unity',
+        summary: 'Unity car game',
+        prompt: 'drift',
+        cameraView: 'Chase Cam',
+        difficulty: 'Balanced',
+        html: '',
+        turns: [],
+        createdAt: 1000,
+        updatedAt: 5000,
+        engine: 'unity',
+        creationKind: 'game',
+        files: [{ path: 'Assets/Car.cs', language: 'csharp', content: 'class Car {}' }],
+        quality: {
+          validHtml: true,
+          usesThreeJs: false,
+          hasTouchControls: true,
+          hasDeltaTime: true,
+          hasCollisionLogic: true,
+          lineCount: 120,
+        },
+      },
+    ],
+    videos: [
+      {
+        id: 'v1',
+        title: 'Solar Cinema',
+        videoType: '3d_animation',
+        style: 'Realistic 3D',
+        aspectRatio: '16:9',
+        totalDurationSeconds: 60,
+        createdAt: 3000,
+        scenes: [makeMockScene({ id: 's1' })],
+      },
+    ],
+    chats: [
+      {
+        id: 'c1',
+        title: 'Python Help',
+        createdAt: 2000,
+        updatedAt: 2500,
+        messages: [{ id: 'm1', role: 'user', content: 'Hi', createdAt: 2000 }],
+      },
+      {
+        id: 'c_empty',
+        title: 'Empty Chat',
+        createdAt: 9000,
+        updatedAt: 9000,
+        messages: [],
+      },
+    ],
+    published: [
+      {
+        id: 'p1',
+        title: 'Live Drift Site',
+        owner: 'user',
+        repoName: 'drift-site',
+        repoUrl: 'https://github.com/user/drift-site',
+        pagesUrl: 'https://user.github.io/drift-site/',
+        engine: 'unity',
+        creationKind: 'game',
+        deployedFiles: ['index.html', 'Assets/Car.cs'],
+        createdAt: 8000,
+      },
+    ],
+  });
+
+  // Empty chat is excluded, remaining 4 sorted descending: p1 (8000), g1 (5000), v1 (3000), c1 (2500)
+  assert.equal(items.length, 4);
+  assert.deepEqual(
+    items.map((i) => i.rawId),
+    ['p1', 'g1', 'v1', 'c1']
+  );
+
+  assert.equal(filterUnifiedHistory(items, 'game', '').length, 1);
+  assert.equal(filterUnifiedHistory(items, 'all', 'unity').length, 1);
+  assert.equal(filterUnifiedHistory(items, 'all', 'github').length, 1);
+  assert.equal(filterUnifiedHistory(items, 'video', 'nonexistent').length, 0);
+});
+
 
 
