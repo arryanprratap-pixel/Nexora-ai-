@@ -4,9 +4,11 @@ import type {
   ChatMessage,
   ChatSession,
   ElevenLabsVoice,
+  GameCameraView,
   GamePresetSpec,
   GameQualitySummary,
   GameTargetEngine,
+  ImageEditAdjustments,
   PhotoRemixRecipe,
   ResponseStyle,
   StudioCreationMode,
@@ -2387,7 +2389,7 @@ export const GAME_ENGINE_CATALOG: Array<{
     shortLabel: 'Unity C#',
     language: 'C#',
     fileExt: 'cs',
-    supportsWebPreview: false,
+    supportsWebPreview: true,
   },
   {
     id: 'roblox',
@@ -2395,7 +2397,7 @@ export const GAME_ENGINE_CATALOG: Array<{
     shortLabel: 'Roblox Luau',
     language: 'Luau',
     fileExt: 'luau',
-    supportsWebPreview: false,
+    supportsWebPreview: true,
   },
   {
     id: 'blender',
@@ -2403,7 +2405,7 @@ export const GAME_ENGINE_CATALOG: Array<{
     shortLabel: 'Blender Python',
     language: 'Python (bpy)',
     fileExt: 'py',
-    supportsWebPreview: false,
+    supportsWebPreview: true,
   },
 ];
 
@@ -2656,4 +2658,202 @@ export function buildShowcaseIndexHtml(params: {
 </body>
 </html>`;
 }
+
+/* ==================== AUTO CAMERA & AI EDITING STUDIO HELPERS ==================== */
+
+export function inferAutoGameCamera(
+  prompt: string
+): Exclude<GameCameraView, 'Auto'> {
+  const lower = (prompt || '').toLowerCase();
+  if (
+    /\b(car|racing|race|drift|truck|bike|motorcycle|highway|rally|plane|jet|flight|spaceship|starship|boat|speedboat)\b/.test(
+      lower
+    )
+  ) {
+    return 'Chase Cam';
+  }
+  if (
+    /\b(first[- ]?person|fps|cockpit|rooftop|parkour|mirror|horror|maze|shooter|sniper|vr)\b/.test(
+      lower
+    )
+  ) {
+    return 'First-Person';
+  }
+  if (
+    /\b(isometric|top[- ]?down|strategy|tower[- ]?defense|city[- ]?builder|tycoon|rts|tactics|chess|board|diablo)\b/.test(
+      lower
+    )
+  ) {
+    return 'Isometric 3D';
+  }
+  return 'Third-Person';
+}
+
+export const DEFAULT_IMAGE_EDIT_ADJUSTMENTS: ImageEditAdjustments = {
+  brightness: 100,
+  contrast: 100,
+  saturate: 100,
+  hueRotate: 0,
+  sepia: 0,
+  blur: 0,
+  vignette: 0,
+  rotateDeg: 0,
+  flipH: false,
+  flipV: false,
+  caption: '',
+  captionPosition: 'bottom',
+};
+
+export const PHOTO_EDIT_PRESETS: Array<{
+  id: string;
+  label: string;
+  patch: Partial<ImageEditAdjustments>;
+}> = [
+  { id: 'original', label: 'Original', patch: { ...DEFAULT_IMAGE_EDIT_ADJUSTMENTS } },
+  {
+    id: 'cinema',
+    label: 'Cinema Teal',
+    patch: { brightness: 104, contrast: 122, saturate: 118, hueRotate: -8, sepia: 8, vignette: 35, blur: 0 },
+  },
+  {
+    id: 'vivid',
+    label: 'Vivid HDR',
+    patch: { brightness: 108, contrast: 118, saturate: 148, hueRotate: 4, sepia: 0, vignette: 18, blur: 0 },
+  },
+  {
+    id: 'noir',
+    label: 'Noir B&W',
+    patch: { brightness: 102, contrast: 138, saturate: 0, hueRotate: 0, sepia: 12, vignette: 52, blur: 0 },
+  },
+  {
+    id: 'vintage',
+    label: 'Warm Film',
+    patch: { brightness: 104, contrast: 110, saturate: 90, hueRotate: 8, sepia: 46, vignette: 36, blur: 0 },
+  },
+  {
+    id: 'cyber',
+    label: 'Cyber Glow',
+    patch: { brightness: 106, contrast: 126, saturate: 165, hueRotate: -22, sepia: 0, vignette: 42, blur: 0 },
+  },
+];
+
+export function buildCssFilterString(adj: Pick<ImageEditAdjustments, 'brightness' | 'contrast' | 'saturate' | 'hueRotate' | 'sepia' | 'blur'>): string {
+  const b = Math.max(20, Math.min(220, Math.round(adj.brightness)));
+  const c = Math.max(20, Math.min(220, Math.round(adj.contrast)));
+  const s = Math.max(0, Math.min(260, Math.round(adj.saturate)));
+  const h = Math.max(-180, Math.min(180, Math.round(adj.hueRotate)));
+  const sp = Math.max(0, Math.min(100, Math.round(adj.sepia)));
+  const bl = Math.max(0, Math.min(16, Number(adj.blur) || 0));
+  return `brightness(${b}%) contrast(${c}%) saturate(${s}%) hue-rotate(${h}deg) sepia(${sp}%) blur(${bl}px)`;
+}
+
+export function reorderVideoScene(
+  scenes: VideoScene[],
+  fromIdx: number,
+  toIdx: number
+): VideoScene[] {
+  if (
+    fromIdx < 0 ||
+    toIdx < 0 ||
+    fromIdx >= scenes.length ||
+    toIdx >= scenes.length ||
+    fromIdx === toIdx
+  ) {
+    return scenes;
+  }
+  const next = [...scenes];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
+export function applySceneEditPatch(
+  board: VideoStoryboard,
+  sceneId: string,
+  patch: Partial<VideoScene>
+): VideoStoryboard {
+  const nextScenes = board.scenes.map((sc) => {
+    if (sc.id !== sceneId) return sc;
+    const duration =
+      typeof patch.durationSeconds === 'number' && Number.isFinite(patch.durationSeconds)
+        ? Math.max(3, Math.min(180, Math.round(patch.durationSeconds)))
+        : sc.durationSeconds;
+    return {
+      ...sc,
+      ...patch,
+      durationSeconds: duration,
+    };
+  });
+  const totalDurationSeconds = nextScenes.reduce(
+    (sum, s) => sum + Math.max(3, s.durationSeconds),
+    0
+  );
+  const updated: VideoStoryboard = {
+    ...board,
+    scenes: nextScenes,
+    totalDurationSeconds,
+  };
+  return {
+    ...updated,
+    qualityReport: validateVideoStoryboardQuality(updated),
+  };
+}
+
+export function duplicateVideoScene(
+  board: VideoStoryboard,
+  sceneId: string
+): VideoStoryboard {
+  const idx = board.scenes.findIndex((s) => s.id === sceneId);
+  if (idx < 0) return board;
+  const orig = board.scenes[idx];
+  const clone: VideoScene = {
+    ...orig,
+    id: `scene_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: `${orig.title} (Cut)`,
+    actors: orig.actors.map((a) => ({ ...a })),
+    props: orig.props.map((p) => ({ ...p })),
+    elements: orig.elements.map((e) => ({ ...e })),
+    keyPoints: orig.keyPoints ? [...orig.keyPoints] : undefined,
+  };
+  const nextScenes = [
+    ...board.scenes.slice(0, idx + 1),
+    clone,
+    ...board.scenes.slice(idx + 1),
+  ];
+  const totalDurationSeconds = nextScenes.reduce(
+    (sum, s) => sum + Math.max(3, s.durationSeconds),
+    0
+  );
+  const updated: VideoStoryboard = {
+    ...board,
+    scenes: nextScenes,
+    totalDurationSeconds,
+  };
+  return {
+    ...updated,
+    qualityReport: validateVideoStoryboardQuality(updated),
+  };
+}
+
+export function deleteVideoScene(
+  board: VideoStoryboard,
+  sceneId: string
+): VideoStoryboard {
+  if (board.scenes.length <= 1) return board;
+  const nextScenes = board.scenes.filter((s) => s.id !== sceneId);
+  const totalDurationSeconds = nextScenes.reduce(
+    (sum, s) => sum + Math.max(3, s.durationSeconds),
+    0
+  );
+  const updated: VideoStoryboard = {
+    ...board,
+    scenes: nextScenes,
+    totalDurationSeconds,
+  };
+  return {
+    ...updated,
+    qualityReport: validateVideoStoryboardQuality(updated),
+  };
+}
+
 

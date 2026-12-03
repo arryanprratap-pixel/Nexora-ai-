@@ -1,0 +1,1087 @@
+import { inferAutoGameCamera } from './nexoraLogic';
+import type {
+  GameCameraView,
+  GameDifficulty,
+  GameTargetEngine,
+  StudioCreationMode,
+  StudioScriptFile,
+} from '../types/nexora';
+
+export type EnginePreviewBiome =
+  | 'city'
+  | 'forest'
+  | 'ocean'
+  | 'desert'
+  | 'mountain'
+  | 'arena'
+  | 'parkour'
+  | 'space';
+
+export type EnginePreviewHeroType = 'car' | 'knight' | 'astronaut' | 'explorer';
+
+export interface EngineSceneBlueprint {
+  title: string;
+  engine: GameTargetEngine;
+  engineBadge: string;
+  creationKind: StudioCreationMode;
+  biome: EnginePreviewBiome;
+  heroType: EnginePreviewHeroType;
+  cameraView: Exclude<GameCameraView, 'Auto'>;
+  difficulty: GameDifficulty;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  skyTop: string;
+  skyHorizon: string;
+  fogColor: string;
+  groundColor: string;
+  propKinds: Array<'tower' | 'pillar' | 'tree' | 'crystal' | 'arch' | 'ramp' | 'rock'>;
+  detectedEntities: string[];
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return (
+    '#' +
+    [clamp(r), clamp(g), clamp(b)]
+      .map((v) => v.toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+function colorSaturationAndLuma(hex: string): { sat: number; luma: number } {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return { sat: 0, luma: 0.5 };
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+  const sat = max === 0 ? 0 : (max - min) / max;
+  return { sat, luma };
+}
+
+export function extractColorsFromEngineScripts(files: StudioScriptFile[]): string[] {
+  const combined = files.map((f) => f.content).join('\n');
+  const found: string[] = [];
+
+  // 1. Roblox Color3.fromRGB(r, g, b)
+  for (const m of combined.matchAll(/Color3\.fromRGB\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)/gi)) {
+    found.push(rgbToHex(Number(m[1]), Number(m[2]), Number(m[3])));
+  }
+
+  // 2. Unity new Color(r, g, b) or Blender float tuples (0.xx, 0.yy, 0.zz[, a])
+  for (const m of combined.matchAll(/\(\s*(0?\.\d+|1(?:\.0+)?)\s*,\s*(0?\.\d+|1(?:\.0+)?)\s*,\s*(0?\.\d+|1(?:\.0+)?)(?:\s*,\s*(?:0?\.\d+|1(?:\.0+)?))?\s*\)/g)) {
+    found.push(rgbToHex(Number(m[1]) * 255, Number(m[2]) * 255, Number(m[3]) * 255));
+  }
+
+  // 3. Explicit hex literals #RRGGBB
+  for (const m of combined.matchAll(/#([0-9a-fA-F]{6})\b/g)) {
+    found.push(`#${m[1].toLowerCase()}`);
+  }
+
+  // Deduplicate and prefer rich non-grayscale accent colors first
+  const unique = Array.from(new Set(found)).filter((hex) => {
+    const { luma } = colorSaturationAndLuma(hex);
+    return luma > 0.08 && luma < 0.94;
+  });
+
+  unique.sort((a, b) => colorSaturationAndLuma(b).sat - colorSaturationAndLuma(a).sat);
+  return unique.slice(0, 6);
+}
+
+export function extractNamedEntitiesFromScripts(files: StudioScriptFile[]): string[] {
+  const combined = files.map((f) => f.content).join('\n');
+  const names = new Set<string>();
+
+  // Match .Name = "PartName", .name = 'Obj', new GameObject("Name")
+  for (const m of combined.matchAll(/(?:\.Name|\.name|GameObject)\s*(?:=|\()\s*['"]([A-Za-z0-9 _-]{2,28})['"]/g)) {
+    const clean = m[1].trim();
+    if (!/^(Camera|Light|Sun|World|Main|Script|LocalScript|Player)$/i.test(clean)) {
+      names.add(clean);
+    }
+  }
+
+  // Match Blender primitives or common scene objects
+  const vocab = [
+    ['car|vehicle|chassis|wheel', 'Vehicle'],
+    ['sword|blade|shield|gladiator|knight', 'Champion'],
+    ['coin|gem|crystal|orb|ring|token', 'Collectible'],
+    ['tower|skyscraper|building|pillar|column', 'Structure'],
+    ['tree|palm|pine|foliage|forest', 'Foliage'],
+    ['bridge|ramp|platform|obby|checkpoint', 'Platform'],
+    ['drone|turret|sentinel|enemy|guard', 'Sentinel'],
+    ['water|ocean|lake|river|pool', 'Water'],
+  ] as const;
+
+  for (const [pattern, label] of vocab) {
+    if (new RegExp(`\\b(${pattern})\\b`, 'i').test(combined)) {
+      names.add(label);
+    }
+  }
+
+  return Array.from(names).slice(0, 8);
+}
+
+export function extractEngineSceneBlueprint(params: {
+  engine: GameTargetEngine;
+  creationKind?: StudioCreationMode;
+  title?: string;
+  prompt?: string;
+  summary?: string;
+  cameraView?: GameCameraView;
+  difficulty?: GameDifficulty;
+  files?: StudioScriptFile[];
+}): EngineSceneBlueprint {
+  const files = params.files || [];
+  const combinedText = [
+    params.title || '',
+    params.prompt || '',
+    params.summary || '',
+    files.map((f) => f.content).join('\n').slice(0, 10000),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  let biome: EnginePreviewBiome = 'forest';
+  if (/\b(space|starship|planet|nebula|orbit|asteroid|galaxy|rocket|mars|moon)\b/.test(combinedText)) {
+    biome = 'space';
+  } else if (/\b(parkour|obby|rooftop|skyscraper|checkpoint|vault|jump pad|obstacle course)\b/.test(combinedText)) {
+    biome = 'parkour';
+  } else if (/\b(colosseum|gladiator|knight|arena|castle|sword|dungeon|medieval|medieval|combat|duel)\b/.test(combinedText)) {
+    biome = 'arena';
+  } else if (/\b(car|racing|drift|highway|cyber|neon|city|street|traffic|urban|metropolis)\b/.test(combinedText)) {
+    biome = 'city';
+  } else if (/\b(ocean|island|pirate|beach|cove|boat|sea|coastal|tropical|lagoon)\b/.test(combinedText)) {
+    biome = 'ocean';
+  } else if (/\b(desert|sand|dune|canyon|pyramid|oasis)\b/.test(combinedText)) {
+    biome = 'desert';
+  } else if (/\b(mountain|snow|alpine|peak|glacier|ice|winter)\b/.test(combinedText)) {
+    biome = 'mountain';
+  }
+
+  let heroType: EnginePreviewHeroType = 'explorer';
+  if (/\b(car|racing|drift|truck|buggy|kart|bike|vehicle|highway)\b/.test(combinedText)) {
+    heroType = 'car';
+  } else if (/\b(knight|gladiator|warrior|samurai|paladin|sword|shield)\b/.test(combinedText)) {
+    heroType = 'knight';
+  } else if (biome === 'space' || /\b(astronaut|cosmonaut|spaceman|sci-fi suit)\b/.test(combinedText)) {
+    heroType = 'astronaut';
+  }
+
+  const scriptColors = extractColorsFromEngineScripts(files);
+  const themeDefaults: Record<
+    EnginePreviewBiome,
+    {
+      primary: string;
+      secondary: string;
+      accent: string;
+      skyTop: string;
+      skyHorizon: string;
+      fog: string;
+      ground: string;
+      props: EngineSceneBlueprint['propKinds'];
+    }
+  > = {
+    city: {
+      primary: '#e11d48',
+      secondary: '#1e293b',
+      accent: '#22d3ee',
+      skyTop: '#070b1a',
+      skyHorizon: '#1e1b4b',
+      fog: '#141736',
+      ground: '#181f2c',
+      props: ['tower', 'arch', 'crystal', 'ramp'],
+    },
+    arena: {
+      primary: '#d97706',
+      secondary: '#475569',
+      accent: '#f59e0b',
+      skyTop: '#1e3a5f',
+      skyHorizon: '#f59e0b',
+      fog: '#9a6b42',
+      ground: '#b48a5a',
+      props: ['pillar', 'arch', 'crystal', 'rock'],
+    },
+    parkour: {
+      primary: '#38bdf8',
+      secondary: '#0f172a',
+      accent: '#a855f7',
+      skyTop: '#0b1124',
+      skyHorizon: '#312e81',
+      fog: '#1e2246',
+      ground: '#1e293b',
+      props: ['tower', 'ramp', 'arch', 'crystal'],
+    },
+    ocean: {
+      primary: '#f97316',
+      secondary: '#0284c7',
+      accent: '#10b981',
+      skyTop: '#0284c7',
+      skyHorizon: '#bae6fd',
+      fog: '#7dd3fc',
+      ground: '#e2c286',
+      props: ['tree', 'rock', 'crystal', 'arch'],
+    },
+    desert: {
+      primary: '#ea580c',
+      secondary: '#92400e',
+      accent: '#fbbf24',
+      skyTop: '#0369a1',
+      skyHorizon: '#fdba74',
+      fog: '#e5a96d',
+      ground: '#d99b52',
+      props: ['rock', 'pillar', 'arch', 'crystal'],
+    },
+    mountain: {
+      primary: '#ef4444',
+      secondary: '#334155',
+      accent: '#38bdf8',
+      skyTop: '#1d4ed8',
+      skyHorizon: '#e0f2fe',
+      fog: '#cbd5e1',
+      ground: '#94a3b8',
+      props: ['tree', 'rock', 'pillar', 'crystal'],
+    },
+    space: {
+      primary: '#38bdf8',
+      secondary: '#475569',
+      accent: '#c084fc',
+      skyTop: '#030611',
+      skyHorizon: '#1e1b4b',
+      fog: '#090d1f',
+      ground: '#1e2436',
+      props: ['rock', 'arch', 'crystal', 'tower'],
+    },
+    forest: {
+      primary: '#2563eb',
+      secondary: '#15803d',
+      accent: '#fbbf24',
+      skyTop: '#0284c7',
+      skyHorizon: '#bae6fd',
+      fog: '#9dd6ec',
+      ground: '#3f7d3a',
+      props: ['tree', 'rock', 'crystal', 'arch'],
+    },
+  };
+
+  const theme = themeDefaults[biome];
+  const cameraView =
+    params.cameraView && params.cameraView !== 'Auto'
+      ? params.cameraView
+      : inferAutoGameCamera(params.prompt || params.title || '');
+
+  const engineBadge =
+    params.engine === 'roblox'
+      ? 'Roblox Luau · Live 3D View'
+      : params.engine === 'blender'
+        ? 'Blender Python · Live 3D View'
+        : params.engine === 'unity'
+          ? 'Unity C# · Live 3D View'
+          : 'Three.js Web · Live 3D View';
+
+  return {
+    title: (params.title || 'NEXORA 3D Build').slice(0, 64),
+    engine: params.engine,
+    engineBadge,
+    creationKind: params.creationKind === 'video3d' ? 'video3d' : 'game',
+    biome,
+    heroType,
+    cameraView,
+    difficulty: params.difficulty || 'Balanced',
+    primaryColor: scriptColors[0] || theme.primary,
+    secondaryColor: scriptColors[1] || theme.secondary,
+    accentColor: scriptColors[2] || theme.accent,
+    skyTop: theme.skyTop,
+    skyHorizon: theme.skyHorizon,
+    fogColor: theme.fog,
+    groundColor: theme.ground,
+    propKinds: theme.props,
+    detectedEntities: extractNamedEntitiesFromScripts(files),
+  };
+}
+
+function escapeHtmlSafe(text: string): string {
+  return (text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function buildEngineWebPreviewHtml(params: {
+  engine: GameTargetEngine;
+  creationKind?: StudioCreationMode;
+  title?: string;
+  prompt?: string;
+  summary?: string;
+  cameraView?: GameCameraView;
+  difficulty?: GameDifficulty;
+  files?: StudioScriptFile[];
+}): string {
+  const bp = extractEngineSceneBlueprint(params);
+  const safeJsonConfig = JSON.stringify(bp).replace(/</g, '\\u003c');
+  const safeTitle = escapeHtmlSafe(bp.title);
+  const isVideoMode = bp.creationKind === 'video3d';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>${safeTitle}</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #070b14; font-family: system-ui, -apple-system, sans-serif; color: #f8fafc; }
+    canvas { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+    .hud-top { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; z-index: 20; pointer-events: none; }
+    .hud-card { pointer-events: auto; background: rgba(9, 13, 24, 0.86); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 12px; padding: 8px 12px; }
+    .badge { font-size: 11px; font-weight: 600; color: #38bdf8; letter-spacing: 0.02em; }
+    .title { font-size: 13px; font-weight: 700; color: #ffffff; margin-top: 2px; }
+    .stats { display: flex; align-items: center; gap: 14px; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .btn { pointer-events: auto; cursor: pointer; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(15, 23, 42, 0.92); color: #f8fafc; border-radius: 10px; padding: 7px 12px; font-size: 12px; font-weight: 600; }
+    .btn:hover { background: rgba(30, 41, 59, 0.95); }
+    .btn-primary { background: linear-gradient(135deg, #2563eb, #06b6d4); border-color: transparent; }
+    .controls-bar { position: fixed; bottom: 16px; left: 16px; right: 16px; display: flex; align-items: flex-end; justify-content: space-between; z-index: 20; pointer-events: none; }
+    .thumbstick { pointer-events: auto; width: 112px; height: 112px; border-radius: 50%; background: rgba(15, 23, 42, 0.65); border: 2px solid rgba(56, 189, 248, 0.45); position: relative; touch-action: none; }
+    .thumb-knob { width: 44px; height: 44px; border-radius: 50%; background: rgba(56, 189, 248, 0.92); position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); }
+    .action-cluster { pointer-events: auto; display: flex; gap: 10px; align-items: center; }
+    .action-btn { width: 72px; height: 72px; border-radius: 50%; border: 2px solid rgba(34, 211, 238, 0.65); background: rgba(14, 116, 144, 0.85); color: #ffffff; font-size: 12px; font-weight: 700; cursor: pointer; touch-action: none; }
+    .action-btn:active { transform: scale(0.95); }
+    .cinema-dock { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; background: rgba(9, 13, 24, 0.88); border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 14px; padding: 8px 14px; z-index: 20; }
+    .hint { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: rgba(9, 13, 24, 0.78); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 10px; padding: 6px 12px; font-size: 11px; color: #cbd5e1; z-index: 19; pointer-events: none; white-space: nowrap; }
+    @media (max-width: 720px) { .hint { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="hud-top">
+    <div class="hud-card">
+      <div class="badge">${escapeHtmlSafe(bp.engineBadge)} · Auto ${escapeHtmlSafe(bp.cameraView)}</div>
+      <div class="title">${safeTitle}</div>
+    </div>
+    <div class="hud-card stats">
+      ${
+        isVideoMode
+          ? '<span id="hud-shot">Shot: Establishing Orbit</span><span id="hud-time">00:00</span>'
+          : '<span>Score: <strong id="hud-score">0</strong></span><span>Speed: <strong id="hud-speed">0</strong></span>'
+      }
+      <button type="button" id="mute-button" class="btn">Sound Off</button>
+    </div>
+  </div>
+
+  ${
+    isVideoMode
+      ? `<div class="cinema-dock">
+          <button type="button" id="vid-toggle" class="btn btn-primary">Pause</button>
+          <button type="button" id="vid-cam" class="btn">Next Camera</button>
+          <button type="button" id="vid-reset" class="btn">Restart</button>
+        </div>`
+      : `<div class="hint">WASD / Arrows: Move · Space: ${bp.heroType === 'car' ? 'Turbo Boost' : 'Jump / Action'} · Drag: Look</div>
+        <div class="controls-bar">
+          <div id="thumbstick" class="thumbstick" aria-label="Virtual movement joystick">
+            <div id="thumb-knob" class="thumb-knob"></div>
+          </div>
+          <div class="action-cluster">
+            <button type="button" id="action-button" class="action-btn">${bp.heroType === 'car' ? 'BOOST' : 'JUMP'}</button>
+          </div>
+        </div>`
+  }
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    const CFG = ${safeJsonConfig};
+    const IS_VIDEO = CFG.creationKind === 'video3d';
+
+    const isSoftwareGl = (() => {
+      try {
+        const gl = document.createElement('canvas').getContext('webgl2');
+        if (!gl) return true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param) || '');
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    const renderer = new THREE.WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(CFG.fogColor, CFG.biome === 'space' ? 0.008 : 0.013);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // Procedural multi-stop sky dome
+    const skyCanvas = document.createElement('canvas');
+    skyCanvas.width = 16;
+    skyCanvas.height = 256;
+    const sCtx = skyCanvas.getContext('2d');
+    if (sCtx) {
+      const grad = sCtx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0, CFG.skyTop);
+      grad.addColorStop(0.58, CFG.skyHorizon);
+      grad.addColorStop(1, CFG.fogColor);
+      sCtx.fillStyle = grad;
+      sCtx.fillRect(0, 0, 16, 256);
+    }
+    const skyTex = new THREE.CanvasTexture(skyCanvas);
+    skyTex.colorSpace = THREE.SRGBColorSpace;
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(180, 24, 16),
+      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false })
+    );
+    scene.add(skyDome);
+
+    // Three-point warm/cool studio & outdoor lighting
+    const hemiLight = new THREE.HemisphereLight(CFG.skyHorizon, CFG.groundColor, 1.15);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight('#fff4df', 2.35);
+    keyLight.position.set(22, 34, 18);
+    if (!isSoftwareGl) {
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.camera.left = -45;
+      keyLight.shadow.camera.right = 45;
+      keyLight.shadow.camera.top = 45;
+      keyLight.shadow.camera.bottom = -45;
+      keyLight.shadow.bias = -0.0005;
+      keyLight.shadow.normalBias = 0.02;
+    }
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(CFG.accentColor, 1.0);
+    rimLight.position.set(-18, 12, -24);
+    scene.add(rimLight);
+
+    // Procedural ground surface CanvasTexture
+    const tileCanvas = document.createElement('canvas');
+    tileCanvas.width = 512;
+    tileCanvas.height = 512;
+    const gCtx = tileCanvas.getContext('2d');
+    if (gCtx) {
+      gCtx.fillStyle = CFG.groundColor;
+      gCtx.fillRect(0, 0, 512, 512);
+      gCtx.strokeStyle = 'rgba(255,255,255,0.08)';
+      gCtx.lineWidth = 3;
+      for (let i = 0; i <= 512; i += 64) {
+        gCtx.beginPath();
+        gCtx.moveTo(i, 0);
+        gCtx.lineTo(i, 512);
+        gCtx.stroke();
+        gCtx.beginPath();
+        gCtx.moveTo(0, i);
+        gCtx.lineTo(512, i);
+        gCtx.stroke();
+      }
+      if (CFG.biome === 'city' || CFG.biome === 'parkour') {
+        gCtx.fillStyle = CFG.accentColor;
+        gCtx.globalAlpha = 0.22;
+        gCtx.fillRect(250, 0, 12, 512);
+      }
+    }
+    const groundTex = new THREE.CanvasTexture(tileCanvas);
+    groundTex.colorSpace = THREE.SRGBColorSpace;
+    groundTex.wrapS = THREE.RepeatWrapping;
+    groundTex.wrapT = THREE.RepeatWrapping;
+    groundTex.repeat.set(22, 22);
+    groundTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: groundTex,
+      roughness: CFG.biome === 'ocean' ? 0.32 : 0.82,
+      metalness: CFG.biome === 'city' ? 0.15 : 0.05,
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(240, 240, 24, 24), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    if (CFG.biome === 'ocean') {
+      const waterMat = new THREE.MeshPhysicalMaterial({
+        color: '#0ea5e9',
+        roughness: 0.12,
+        metalness: 0.1,
+        clearcoat: 0.9,
+        transparent: true,
+        opacity: 0.86,
+      });
+      const ocean = new THREE.Mesh(new THREE.RingGeometry(24, 150, 48), waterMat);
+      ocean.rotation.x = -Math.PI / 2;
+      ocean.position.y = 0.03;
+      scene.add(ocean);
+    }
+
+    // Build sculpted multi-part hero group (6-10 PBR components, grounded pivot at y=0)
+    function createHeroGroup() {
+      const group = new THREE.Group();
+      const bodyMat = new THREE.MeshPhysicalMaterial({
+        color: CFG.primaryColor,
+        roughness: 0.22,
+        metalness: CFG.heroType === 'car' || CFG.heroType === 'knight' ? 0.72 : 0.18,
+        clearcoat: CFG.heroType === 'car' ? 0.92 : 0.35,
+      });
+      const trimMat = new THREE.MeshStandardMaterial({ color: CFG.secondaryColor, roughness: 0.55, metalness: 0.35 });
+      const glowMat = new THREE.MeshStandardMaterial({
+        color: CFG.accentColor,
+        emissive: CFG.accentColor,
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+      });
+
+      if (CFG.heroType === 'car') {
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.52, 3.6), bodyMat);
+        chassis.position.y = 0.52;
+        chassis.castShadow = true;
+        group.add(chassis);
+
+        const cabin = new THREE.Mesh(
+          new THREE.BoxGeometry(1.38, 0.48, 1.75),
+          new THREE.MeshPhysicalMaterial({ color: '#0f172a', roughness: 0.08, metalness: 0.2, clearcoat: 1.0 })
+        );
+        cabin.position.set(0, 0.96, -0.15);
+        cabin.castShadow = true;
+        group.add(cabin);
+
+        const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.08, 0.38), trimMat);
+        spoiler.position.set(0, 1.02, 1.62);
+        group.add(spoiler);
+
+        const headL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.08), glowMat);
+        headL.position.set(-0.54, 0.56, -1.8);
+        const headR = headL.clone();
+        headR.position.x = 0.54;
+        group.add(headL, headR);
+
+        const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 20);
+        wheelGeo.rotateZ(Math.PI / 2);
+        const wheelMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.85, metalness: 0.15 });
+        [
+          [-0.92, 0.36, -1.1],
+          [0.92, 0.36, -1.1],
+          [-0.92, 0.36, 1.1],
+          [0.92, 0.36, 1.1],
+        ].forEach(([wx, wy, wz]) => {
+          const w = new THREE.Mesh(wheelGeo, wheelMat);
+          w.position.set(wx, wy, wz);
+          w.castShadow = true;
+          group.add(w);
+        });
+      } else {
+        const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.72, 8, 16), bodyMat);
+        torso.position.y = 1.25;
+        torso.castShadow = true;
+        group.add(torso);
+
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), trimMat);
+        head.position.y = 2.02;
+        head.castShadow = true;
+        group.add(head);
+
+        const visor = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.24), glowMat);
+        visor.position.set(0, 2.04, -0.24);
+        group.add(visor);
+
+        const pack = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.62, 0.32), trimMat);
+        pack.position.set(0, 1.32, 0.42);
+        group.add(pack);
+
+        const legGeo = new THREE.CapsuleGeometry(0.15, 0.55, 6, 12);
+        const leftLeg = new THREE.Mesh(legGeo, trimMat);
+        leftLeg.position.set(-0.22, 0.48, 0);
+        leftLeg.name = 'leftLeg';
+        const rightLeg = new THREE.Mesh(legGeo, trimMat);
+        rightLeg.position.set(0.22, 0.48, 0);
+        rightLeg.name = 'rightLeg';
+        group.add(leftLeg, rightLeg);
+
+        const armGeo = new THREE.CapsuleGeometry(0.12, 0.5, 6, 12);
+        const leftArm = new THREE.Mesh(armGeo, bodyMat);
+        leftArm.position.set(-0.58, 1.35, 0);
+        leftArm.name = 'leftArm';
+        const rightArm = new THREE.Mesh(armGeo, bodyMat);
+        rightArm.position.set(0.58, 1.35, 0);
+        rightArm.name = 'rightArm';
+        group.add(leftArm, rightArm);
+
+        if (CFG.heroType === 'knight') {
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, 0.14), glowMat);
+          blade.position.set(0.68, 1.45, -0.45);
+          blade.rotation.x = Math.PI / 4;
+          group.add(blade);
+        }
+      }
+      return group;
+    }
+
+    const hero = createHeroGroup();
+    scene.add(hero);
+
+    // Sculpted environmental obstacles/landmarks & glowing collectibles
+    const obstacles = [];
+    const pickups = [];
+    const obstacleMat = new THREE.MeshStandardMaterial({ color: CFG.secondaryColor, roughness: 0.48, metalness: 0.35 });
+    const crystalMat = new THREE.MeshPhysicalMaterial({
+      color: CFG.accentColor,
+      emissive: CFG.accentColor,
+      emissiveIntensity: 0.75,
+      roughness: 0.15,
+      metalness: 0.3,
+      clearcoat: 1.0,
+    });
+
+    function createLandmarkProp(idx, x, z) {
+      const g = new THREE.Group();
+      const kind = CFG.propKinds[idx % CFG.propKinds.length];
+      if (kind === 'tree') {
+        const trunk = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.24, 0.38, 2.4, 12),
+          new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.88 })
+        );
+        trunk.position.y = 1.2;
+        const crown = new THREE.Mesh(
+          new THREE.ConeGeometry(1.55, 3.1, 14),
+          new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.72 })
+        );
+        crown.position.y = 3.2;
+        crown.castShadow = true;
+        g.add(trunk, crown);
+      } else if (kind === 'arch') {
+        const leftP = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 3.8, 12), obstacleMat);
+        leftP.position.set(-1.6, 1.9, 0);
+        const rightP = leftP.clone();
+        rightP.position.x = 1.6;
+        const topBeam = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.55, 0.75), crystalMat);
+        topBeam.position.set(0, 3.9, 0);
+        g.add(leftP, rightP, topBeam);
+      } else if (kind === 'tower') {
+        const h = 4 + (idx % 4) * 2.2;
+        const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, h, 2.6), obstacleMat);
+        base.position.y = h / 2;
+        base.castShadow = true;
+        const band = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.28, 2.72), crystalMat);
+        band.position.y = h - 0.6;
+        g.add(base, band);
+      } else if (kind === 'ramp') {
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.45, 5.2), obstacleMat);
+        deck.position.y = 0.8;
+        deck.rotation.x = -0.22;
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.14, 5.25), crystalMat);
+        trim.position.y = 1.02;
+        trim.rotation.x = -0.22;
+        g.add(deck, trim);
+      } else {
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.75, 3.4, 14), obstacleMat);
+        p.position.y = 1.7;
+        p.castShadow = true;
+        const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), crystalMat);
+        cap.position.y = 4.0;
+        g.add(p, cap);
+      }
+      g.position.set(x, 0, z);
+      scene.add(g);
+      return { mesh: g, box: new THREE.Box3(), isPassable: kind === 'arch' || kind === 'ramp' };
+    }
+
+    for (let i = 0; i < 18; i++) {
+      const angle = (i / 18) * Math.PI * 2;
+      const radius = 12 + (i % 3) * 9;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      obstacles.push(createLandmarkProp(i, x, z));
+    }
+
+    const pickupGeo = new THREE.OctahedronGeometry(0.55, 0);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + 0.25;
+      const r = 8 + (i % 2) * 8;
+      const m = new THREE.Mesh(pickupGeo, crystalMat);
+      m.position.set(Math.cos(a) * r, 1.35, Math.sin(a) * r);
+      scene.add(m);
+      pickups.push({ mesh: m, baseY: 1.35, phase: i * 0.7, active: true, respawn: 0 });
+    }
+
+    // Instanced subtle ground markers / pebbles for depth
+    const pebbleCount = 60;
+    const pebbleInst = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(0.28, 0),
+      new THREE.MeshStandardMaterial({ color: CFG.accentColor, roughness: 0.5 }),
+      pebbleCount
+    );
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < pebbleCount; i++) {
+      const a = i * 2.39996;
+      const r = 6 + (i / pebbleCount) * 42;
+      dummy.position.set(Math.cos(a) * r, 0.14, Math.sin(a) * r);
+      dummy.scale.setScalar(0.6 + (i % 5) * 0.22);
+      dummy.updateMatrix();
+      pebbleInst.setMatrixAt(i, dummy.matrix);
+    }
+    pebbleInst.computeBoundingSphere();
+    scene.add(pebbleInst);
+
+    // Procedural Web Audio SFX (zero external files)
+    let audioCtx = null;
+    let soundEnabled = false;
+    const muteBtn = document.getElementById('mute-button');
+    function playTone(freq, dur, type = 'triangle') {
+      if (!soundEnabled) return;
+      try {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AC();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch {}
+    }
+    muteBtn?.addEventListener('click', () => {
+      soundEnabled = !soundEnabled;
+      muteBtn.textContent = soundEnabled ? 'Sound On' : 'Sound Off';
+      if (soundEnabled) playTone(520, 0.12);
+    });
+
+    // Camera setup respecting auto perspective (positioned cleanly outside hero before Frame 1)
+    const camera = new THREE.PerspectiveCamera(
+      CFG.cameraView === 'First-Person' ? 72 : 56,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      400
+    );
+    if (IS_VIDEO) {
+      hero.position.set(10.5, 0, 0);
+      camera.position.set(15.2, 5.2, 9.8);
+      camera.lookAt(10.5, 1.3, 0);
+    } else if (CFG.cameraView === 'First-Person') {
+      hero.visible = false;
+      camera.position.set(0, 1.85, 0);
+      camera.lookAt(0, 1.5, -8);
+    } else if (CFG.cameraView === 'Isometric 3D') {
+      camera.position.set(12, 13, 12);
+      camera.lookAt(0, 1.0, 0);
+    } else {
+      const startDist = CFG.cameraView === 'Chase Cam' ? 7.8 : 6.4;
+      camera.position.set(0, 3.5, startDist);
+      camera.lookAt(0, 1.25, 0);
+    }
+
+    const inputState = { forward: 0, strafe: 0, jump: false, yaw: 0, pitch: 0.28 };
+    const keys = new Set();
+    window.addEventListener('keydown', (e) => {
+      keys.add(e.code);
+      if (e.code === 'Space') {
+        inputState.jump = true;
+      }
+    });
+    window.addEventListener('keyup', (e) => keys.delete(e.code));
+
+    // Touch thumbstick & drag orbit look
+    const stick = document.getElementById('thumbstick');
+    const knob = document.getElementById('thumb-knob');
+    const actionBtn = document.getElementById('action-button');
+    let stickPid = null;
+    let joyX = 0;
+    let joyY = 0;
+    if (stick && knob) {
+      stick.addEventListener('pointerdown', (e) => {
+        stickPid = e.pointerId;
+        stick.setPointerCapture?.(e.pointerId);
+      });
+      stick.addEventListener('pointermove', (e) => {
+        if (stickPid !== e.pointerId) return;
+        const rect = stick.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const dx = e.clientX - cx;
+        const dy = e.clientY - cy;
+        const maxR = rect.width * 0.36;
+        const dist = Math.hypot(dx, dy) || 1;
+        const clamped = Math.min(dist, maxR);
+        joyX = (dx / dist) * (clamped / maxR);
+        joyY = (dy / dist) * (clamped / maxR);
+        knob.style.transform = \`translate(calc(-50% + \${joyX * maxR}px), calc(-50% + \${joyY * maxR}px))\`;
+      });
+      const resetStick = () => {
+        stickPid = null;
+        joyX = 0;
+        joyY = 0;
+        knob.style.transform = 'translate(-50%, -50%)';
+      };
+      stick.addEventListener('pointerup', resetStick);
+      stick.addEventListener('pointercancel', resetStick);
+    }
+    actionBtn?.addEventListener('pointerdown', () => {
+      inputState.jump = true;
+    });
+
+    let dragLook = false;
+    let prevPtrX = 0;
+    let prevPtrY = 0;
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      dragLook = true;
+      prevPtrX = e.clientX;
+      prevPtrY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragLook) return;
+      inputState.yaw -= (e.clientX - prevPtrX) * 0.0055;
+      inputState.pitch = THREE.MathUtils.clamp(inputState.pitch + (e.clientY - prevPtrY) * 0.004, 0.05, 1.05);
+      prevPtrX = e.clientX;
+      prevPtrY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => { dragLook = false; });
+
+    // Cinema video mode controls
+    let vidPaused = false;
+    let vidShotIndex = 0;
+    const SHOTS = ['Establishing Orbit', 'Low-Angle Tracking', 'Aerial Flyover', 'Hero Showcase'];
+    document.getElementById('vid-toggle')?.addEventListener('click', (e) => {
+      vidPaused = !vidPaused;
+      e.currentTarget.textContent = vidPaused ? 'Play' : 'Pause';
+    });
+    document.getElementById('vid-cam')?.addEventListener('click', () => {
+      vidShotIndex = (vidShotIndex + 1) % SHOTS.length;
+    });
+    document.getElementById('vid-reset')?.addEventListener('click', () => {
+      simTime = 0;
+      vidShotIndex = 0;
+      vidPaused = false;
+      const tgl = document.getElementById('vid-toggle');
+      if (tgl) tgl.textContent = 'Pause';
+    });
+
+    // Reusable math helpers (zero per-frame GC)
+    const _heroBox = new THREE.Box3();
+    const _camGoal = new THREE.Vector3();
+    const _lookGoal = new THREE.Vector3();
+    const _moveVec = new THREE.Vector3();
+
+    const scoreEl = document.getElementById('hud-score');
+    const speedEl = document.getElementById('hud-speed');
+    const shotEl = document.getElementById('hud-shot');
+    const timeEl = document.getElementById('hud-time');
+
+    const clock = new THREE.Clock();
+    let score = 0;
+    let simTime = 0;
+    let velY = 0;
+    let speed = 0;
+    let heroYaw = 0;
+    const maxSpeed = CFG.difficulty === 'Hardcore' ? 18 : CFG.difficulty === 'Relaxed' ? 11 : 14;
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function afterDraw(cb) {
+      try {
+        const gl = renderer.getContext();
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          const st = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+          if (st === gl.UNSIGNALED) {
+            setTimeout(poll, 5);
+          } else {
+            if (sync) gl.deleteSync(sync);
+            setTimeout(cb, 80);
+          }
+        };
+        setTimeout(poll, 5);
+      } catch {
+        setTimeout(cb, 80);
+      }
+    }
+
+    function stepSimulation(dt) {
+      if (IS_VIDEO) {
+        if (!vidPaused) simTime += dt;
+        const r = 10.5;
+        const angle = simTime * 0.42;
+        hero.position.set(Math.cos(angle) * r, 0, Math.sin(angle) * r);
+        hero.rotation.y = -angle;
+
+        const shot = Math.floor(simTime / 6 + vidShotIndex) % SHOTS.length;
+        if (shotEl) shotEl.textContent = 'Shot: ' + SHOTS[shot];
+        if (timeEl) {
+          const m = String(Math.floor(simTime / 60)).padStart(2, '0');
+          const s = String(Math.floor(simTime % 60)).padStart(2, '0');
+          timeEl.textContent = m + ':' + s;
+        }
+
+        if (shot === 0) {
+          _camGoal.set(hero.position.x + Math.cos(angle + 1.1) * 11, 5.2, hero.position.z + Math.sin(angle + 1.1) * 11);
+        } else if (shot === 1) {
+          _camGoal.set(hero.position.x - Math.sin(angle) * 6.5, 1.8, hero.position.z + Math.cos(angle) * 6.5);
+        } else if (shot === 2) {
+          _camGoal.set(hero.position.x * 0.4, 15.5, hero.position.z * 0.4 + 14);
+        } else {
+          _camGoal.set(hero.position.x + 5.2, 3.0, hero.position.z + 5.2);
+        }
+        _lookGoal.set(hero.position.x, 1.3, hero.position.z);
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoal.x, 4.5, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoal.y, 4.5, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoal.z, 4.5, dt);
+        camera.lookAt(_lookGoal);
+        return;
+      }
+
+      const fwdKey = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const strKey = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      const fwd = THREE.MathUtils.clamp(fwdKey - joyY, -1, 1);
+      const str = THREE.MathUtils.clamp(strKey + joyX, -1, 1);
+
+      if (Math.abs(fwd) > 0.05 || Math.abs(str) > 0.05) {
+        const targetYaw = inputState.yaw + Math.atan2(-str, -fwd);
+        heroYaw = Math.atan2(Math.sin(targetYaw), Math.cos(targetYaw));
+        hero.rotation.y = heroYaw;
+        speed = THREE.MathUtils.damp(speed, maxSpeed * Math.min(1, Math.hypot(fwd, str)), 6, dt);
+      } else {
+        speed = THREE.MathUtils.damp(speed, 0, 7, dt);
+      }
+
+      if (inputState.jump && hero.position.y <= 0.02) {
+        velY = CFG.heroType === 'car' ? 6.5 : 8.8;
+        if (CFG.heroType === 'car') speed = Math.min(maxSpeed * 1.45, speed + 7);
+        playTone(420, 0.16);
+      }
+      inputState.jump = false;
+
+      velY -= 21 * dt;
+      hero.position.y += velY * dt;
+      if (hero.position.y < 0) {
+        hero.position.y = 0;
+        velY = 0;
+      }
+
+      _moveVec.set(-Math.sin(heroYaw), 0, -Math.cos(heroYaw)).multiplyScalar(speed * dt);
+      const prevX = hero.position.x;
+      const prevZ = hero.position.z;
+      hero.position.x = THREE.MathUtils.clamp(hero.position.x + _moveVec.x, -48, 48);
+      hero.position.z = THREE.MathUtils.clamp(hero.position.z + _moveVec.z, -48, 48);
+
+      // Walk/stride animation on humanoid limbs
+      const stride = performance.now() * 0.01;
+      const legL = hero.getObjectByName('leftLeg');
+      const legR = hero.getObjectByName('rightLeg');
+      const armL = hero.getObjectByName('leftArm');
+      const armR = hero.getObjectByName('rightArm');
+      if (legL && legR) {
+        const amp = Math.min(0.65, speed * 0.05);
+        legL.rotation.x = Math.sin(stride) * amp;
+        legR.rotation.x = -Math.sin(stride) * amp;
+        if (armL && armR) {
+          armL.rotation.x = -Math.sin(stride) * amp * 0.8;
+          armR.rotation.x = Math.sin(stride) * amp * 0.8;
+        }
+      }
+
+      // AABB obstacle collision
+      _heroBox.setFromObject(hero);
+      for (const ob of obstacles) {
+        if (ob.isPassable) continue;
+        ob.box.setFromObject(ob.mesh);
+        if (_heroBox.intersectsBox(ob.box)) {
+          hero.position.x = prevX;
+          hero.position.z = prevZ;
+          speed *= 0.25;
+          playTone(160, 0.14, 'sawtooth');
+          break;
+        }
+      }
+
+      // AABB collectible pickups
+      for (const pk of pickups) {
+        if (!pk.active) {
+          pk.respawn -= dt;
+          if (pk.respawn <= 0) {
+            pk.active = true;
+            pk.mesh.visible = true;
+          }
+          continue;
+        }
+        pk.mesh.rotation.y += dt * 2.2;
+        pk.mesh.position.y = pk.baseY + Math.sin(performance.now() * 0.003 + pk.phase) * 0.28;
+        if (hero.position.distanceTo(pk.mesh.position) < 2.2) {
+          pk.active = false;
+          pk.mesh.visible = false;
+          pk.respawn = 5.5;
+          score += 100;
+          if (scoreEl) scoreEl.textContent = String(score);
+          playTone(680, 0.18, 'sine');
+        }
+      }
+
+      if (speedEl) speedEl.textContent = String(Math.round(speed * 6));
+
+      // Auto perspective camera follow
+      const camYaw = inputState.yaw;
+      if (CFG.cameraView === 'First-Person') {
+        _camGoal.set(hero.position.x, hero.position.y + 1.85, hero.position.z);
+        _lookGoal.set(hero.position.x - Math.sin(camYaw) * 8, hero.position.y + 1.5, hero.position.z - Math.cos(camYaw) * 8);
+      } else if (CFG.cameraView === 'Isometric 3D') {
+        _camGoal.set(hero.position.x + 12, hero.position.y + 13, hero.position.z + 12);
+        _lookGoal.set(hero.position.x, hero.position.y + 1.0, hero.position.z);
+      } else {
+        const dist = CFG.cameraView === 'Chase Cam' ? 7.8 : 6.4;
+        _camGoal.set(
+          hero.position.x + Math.sin(camYaw) * dist,
+          hero.position.y + 2.6 + inputState.pitch * 3.2,
+          hero.position.z + Math.cos(camYaw) * dist
+        );
+        _lookGoal.set(hero.position.x, hero.position.y + 1.25, hero.position.z);
+      }
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoal.x, 8, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoal.y, 8, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoal.z, 8, dt);
+      camera.lookAt(_lookGoal);
+    }
+
+    function tick() {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      stepSimulation(dt);
+      renderer.render(scene, camera);
+      if (isSoftwareGl) afterDraw(tick);
+      else requestAnimationFrame(tick);
+    }
+
+    if (!isSoftwareGl) renderer.compile(scene, camera);
+    tick();
+  </script>
+</body>
+</html>`;
+}

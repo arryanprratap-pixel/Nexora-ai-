@@ -327,7 +327,7 @@ function createSkyDomeTexture(topHex: string, horizonHex: string): THREE.CanvasT
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
   grad.addColorStop(0, topHex);
-  grad.addColorStop(0.58, horizonHex);
+  grad.addColorStop(0.45, horizonHex);
   grad.addColorStop(1, horizonHex);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 16, 256);
@@ -352,11 +352,20 @@ function createContactShadowTexture(): THREE.CanvasTexture {
 
 function buildActorGroup(spec: VideoActorSpec, shadowTex: THREE.CanvasTexture): ActorRig {
   const group = new THREE.Group();
-  const primaryMat = new THREE.MeshStandardMaterial({
-    color: spec.color || '#2563EB',
-    roughness: 0.48,
-    metalness: spec.role === 'robot' || spec.role === 'car' || spec.role === 'rocket' ? 0.65 : 0.12,
-  });
+  const primaryMat =
+    spec.role === 'car'
+      ? new THREE.MeshPhysicalMaterial({
+          color: spec.color || '#2563EB',
+          roughness: 0.24,
+          metalness: 0.72,
+          clearcoat: 0.82,
+          clearcoatRoughness: 0.14,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: spec.color || '#2563EB',
+          roughness: 0.45,
+          metalness: spec.role === 'robot' || spec.role === 'rocket' ? 0.68 : 0.14,
+        });
   const accentMat = new THREE.MeshStandardMaterial({
     color: spec.accentColor || '#F59E0B',
     roughness: 0.25,
@@ -1131,6 +1140,7 @@ export class ThreeVideoEngine {
   private camera: THREE.PerspectiveCamera;
   private worldGroup: THREE.Group;
   private keyLight: THREE.DirectionalLight;
+  private rimLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private shadowTex: THREE.CanvasTexture;
   private skyMesh: THREE.Mesh;
@@ -1227,6 +1237,10 @@ export class ThreeVideoEngine {
       this.keyLight.shadow.normalBias = 0.02;
     }
     this.scene.add(this.keyLight);
+
+    this.rimLight = new THREE.DirectionalLight(0x93c5fd, 0.78);
+    this.rimLight.position.set(-14, 11, -15);
+    this.scene.add(this.rimLight);
 
     this.skyMesh = new THREE.Mesh(
       new THREE.SphereGeometry(88, 20, 14),
@@ -1346,27 +1360,43 @@ export class ThreeVideoEngine {
     const frame = resolveTimelineFrame(storyboard, timeSeconds);
     if (!frame) return;
 
-    // Scene chapter badge + subtitle bar burned into WebM frame
+    // Scene chapter badge + keyPoints + subtitle bar + bottom timeline bar burned into WebM frame
     exportCtx.save();
-    exportCtx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+    exportCtx.fillStyle = 'rgba(9, 13, 22, 0.78)';
     exportCtx.beginPath();
-    exportCtx.roundRect(22, 20, Math.min(width - 44, 420), 38, 10);
+    exportCtx.roundRect(22, 20, Math.min(width - 44, 460), 40, 10);
     exportCtx.fill();
     exportCtx.font = '600 14px "Plus Jakarta Sans", sans-serif';
     exportCtx.fillStyle = '#F8FAFC';
-    exportCtx.fillText(frame.scene.title, 36, 44);
+    exportCtx.fillText(frame.scene.title, 36, 45);
+
+    if (frame.scene.keyPoints && frame.scene.keyPoints.length > 0) {
+      exportCtx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+      exportCtx.beginPath();
+      exportCtx.roundRect(22, 68, Math.min(width - 44, 340), 28, 8);
+      exportCtx.fill();
+      exportCtx.font = '500 12px "DM Sans", sans-serif';
+      exportCtx.fillStyle = '#38BDF8';
+      exportCtx.fillText(frame.scene.keyPoints[0].slice(0, 48), 34, 86);
+    }
 
     const subText = frame.scene.subtitle || frame.scene.narration;
     if (subText) {
-      exportCtx.fillStyle = 'rgba(9, 13, 22, 0.8)';
+      exportCtx.fillStyle = 'rgba(9, 13, 22, 0.82)';
       exportCtx.beginPath();
-      exportCtx.roundRect(36, height - 78, width - 72, 52, 12);
+      exportCtx.roundRect(36, height - 82, width - 72, 52, 12);
       exportCtx.fill();
       exportCtx.font = '500 16px "DM Sans", sans-serif';
       exportCtx.fillStyle = '#F1F5F9';
       exportCtx.textAlign = 'center';
-      exportCtx.fillText(subText.slice(0, 88), width / 2, height - 46);
+      exportCtx.fillText(subText.slice(0, 88), width / 2, height - 50);
     }
+
+    // Crisp cinema timeline scrubber progress strip at bottom edge
+    exportCtx.fillStyle = 'rgba(15, 23, 42, 0.7)';
+    exportCtx.fillRect(0, height - 4, width, 4);
+    exportCtx.fillStyle = '#22D3EE';
+    exportCtx.fillRect(0, height - 4, Math.max(4, Math.round(width * frame.globalProgress)), 4);
     exportCtx.restore();
   }
 
@@ -1523,6 +1553,17 @@ export class ThreeVideoEngine {
     this.keyLight.intensity = palette.sunIntensity;
     this.baseSunIntensity = palette.sunIntensity;
     this.baseSunColor = palette.sunColor;
+
+    if (sceneSpec.biome === 'cyber_arena' || sceneSpec.mood === 'night_neon') {
+      this.rimLight.color.setHex(0x38bdf8);
+      this.rimLight.intensity = 1.15;
+    } else if (sceneSpec.mood === 'golden_hour') {
+      this.rimLight.color.setHex(0xfdba74);
+      this.rimLight.intensity = 0.95;
+    } else {
+      this.rimLight.color.setHex(0x93c5fd);
+      this.rimLight.intensity = 0.78;
+    }
 
     // Ground terrain mesh displaced using shared groundHeightAt(biome, x, z)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -1856,6 +1897,7 @@ export class ThreeVideoEngine {
         phase: i * 0.65,
       });
     }
+    inst.computeBoundingSphere();
     this.worldGroup.add(inst);
     this.particlesMesh = inst;
 
@@ -2158,21 +2200,25 @@ export class ThreeVideoEngine {
     _camGoal.set(camGoal.camX, camGoal.camY, camGoal.camZ);
     _lookGoal.set(camGoal.lookX, camGoal.lookY, camGoal.lookZ);
 
-    if (Math.abs(this.camera.fov - camGoal.fov) > 0.25) {
-      this.camera.fov = camGoal.fov;
+    const safeDt = Math.max(0.016, dt);
+    if (Math.abs(this.camera.fov - camGoal.fov) > 0.15) {
+      this.camera.fov = snapCamera
+        ? camGoal.fov
+        : THREE.MathUtils.damp(this.camera.fov, camGoal.fov, 6.2, safeDt);
       this.camera.updateProjectionMatrix();
     }
 
-    const alpha = 1 - Math.exp(-4.8 * Math.max(0.016, dt));
     if (snapCamera) {
       this.camPos.copy(_camGoal);
       this.camLook.copy(_lookGoal);
-    } else if (dt >= 0.03) {
-      this.camPos.lerp(_camGoal, Math.min(1, alpha * 3));
-      this.camLook.lerp(_lookGoal, Math.min(1, alpha * 3));
     } else {
-      this.camPos.lerp(_camGoal, alpha);
-      this.camLook.lerp(_lookGoal, alpha);
+      const lambda = dt >= 0.03 ? 9.5 : 5.2;
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _camGoal.x, lambda, safeDt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _camGoal.y, lambda, safeDt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _camGoal.z, lambda, safeDt);
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _lookGoal.x, lambda, safeDt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _lookGoal.y, lambda, safeDt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _lookGoal.z, lambda, safeDt);
     }
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);

@@ -2,6 +2,7 @@ export type ToolId =
   | 'chat'
   | 'video'
   | 'game'
+  | 'prisma3d'
   | 'image'
   | 'coding'
   | 'homework'
@@ -12,6 +13,7 @@ export type ToolId =
   | 'tts'
   | 'voice'
   | 'brainstorming'
+  | 'editor'
   | 'history';
 
 export type AppLanguage = 'English' | 'Hindi' | 'Hinglish';
@@ -452,6 +454,7 @@ export interface BrainstormResult {
 }
 
 export type GameCameraView =
+  | 'Auto'
   | 'Third-Person'
   | 'Chase Cam'
   | 'First-Person'
@@ -545,5 +548,33 @@ export interface SavedCodingProject {
   prompt: string;
   result: string;
   createdAt: number;
+}
+
+export type EditorMode = 'nle' | 'photo' | 'video' | 'code';
+
+export interface ImageEditAdjustments {
+  brightness: number;
+  contrast: number;
+  saturate: number;
+  hueRotate: number;
+  sepia: number;
+  blur: number;
+  vignette: number;
+  rotateDeg: number;
+  flipH: boolean;
+  flipV: boolean;
+  caption: string;
+  captionPosition: 'top' | 'bottom';
+}
+
+export interface EditorLaunchPayload {
+  mode: EditorMode;
+  nonce: number;
+  title?: string;
+  imageUrl?: string;
+  storyboard?: VideoStoryboard;
+  code?: string;
+  language?: string;
+  engine?: GameTargetEngine;
 }
 

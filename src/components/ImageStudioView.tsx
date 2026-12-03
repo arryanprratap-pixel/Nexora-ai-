@@ -4,6 +4,7 @@ import {
   Image as ImageIcon,
   ImagePlus,
   Loader2,
+  SlidersHorizontal,
   Sparkles,
   Upload,
   Wand2,
@@ -135,7 +136,11 @@ async function readAndResizeImageFile(file: File): Promise<ReferenceImageInput> 
   };
 }
 
-export const ImageStudioView: React.FC = () => {
+interface ImageStudioViewProps {
+  onOpenInEditor?: (payload: { title: string; imageUrl: string }) => void;
+}
+
+export const ImageStudioView: React.FC<ImageStudioViewProps> = ({ onOpenInEditor }) => {
   const [prompt, setPrompt] = useState('');
   const [mode, setMode] = useState<ImageGenerationMode>('vector');
   const [style, setStyle] = useState(IMAGE_STYLES[0]);
@@ -719,6 +724,28 @@ export const ImageStudioView: React.FC = () => {
                         <ImagePlus className="h-3.5 w-3.5 text-cyan-500" />
                         <span>Use as Reference</span>
                       </button>
+                      {onOpenInEditor && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const url =
+                              currentArtwork.imageUrl ||
+                              (currentArtwork.svgMarkup
+                                ? await rasterizeSvgToPng(
+                                    currentArtwork.svgMarkup,
+                                    currentArtwork.aspectRatio
+                                  )
+                                : '');
+                            if (url) {
+                              onOpenInEditor({ title: currentArtwork.title, imageUrl: url });
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-500 dark:text-cyan-400" />
+                          <span>Edit</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={handleDownloadPng}

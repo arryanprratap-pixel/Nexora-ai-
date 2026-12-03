@@ -389,10 +389,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 />
               </div>
               <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl text-balance">
-                What can I help you with today?
+                Hey! What are you curious about today?
               </h1>
               <p className="mt-2 max-w-xl text-sm text-slate-600 dark:text-slate-400">
-                Ask anything in English, Hindi, or Hinglish. Attach images or code, or launch a studio tool from the sidebar.
+                Chat freely with unlimited credits in English, Hindi, or Hinglish — ask anything!
               </p>
 
               <div className="mt-8 grid w-full gap-3 sm:grid-cols-2">

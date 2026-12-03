@@ -428,6 +428,43 @@ export async function streamThreeJsGame(
   return finalResult;
 }
 
+export async function generateAiCaptions(params: {
+  audioBase64?: string;
+  audioMimeType?: string;
+  topicOrScript?: string;
+  durationSeconds?: number;
+  language?: string;
+}): Promise<{
+  transcript: string;
+  captions: Array<{ startSec: number; endSec: number; text: string }>;
+}> {
+  const response = await fetch('/api/captions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const rawText = await response.text().catch(() => '');
+  let data: Record<string, unknown> = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+  } catch {
+    data = {};
+  }
+  if (!response.ok) {
+    const errMsg =
+      (typeof data.error === 'string' && data.error) ||
+      (typeof data.message === 'string' && data.message) ||
+      rawText;
+    throw new Error(formatApiErrorMessage(response.status, errMsg));
+  }
+  return {
+    transcript: typeof data.transcript === 'string' ? data.transcript : '',
+    captions: Array.isArray(data.captions)
+      ? (data.captions as Array<{ startSec: number; endSec: number; text: string }>)
+      : [],
+  };
+}
+
 export interface GithubStatusResponse {
   oauthConfigured: boolean;
   connected: boolean;

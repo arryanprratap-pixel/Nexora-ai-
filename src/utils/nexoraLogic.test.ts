@@ -47,7 +47,17 @@ import {
   sanitizeDeployFilePath,
   buildGithubPagesUrl,
   buildShowcaseIndexHtml,
+  inferAutoGameCamera,
+  buildCssFilterString,
+  reorderVideoScene,
+  applySceneEditPatch,
+  duplicateVideoScene,
+  deleteVideoScene,
 } from './nexoraLogic';
+import {
+  buildEngineWebPreviewHtml,
+  extractEngineSceneBlueprint,
+} from './enginePreviewBuilder';
 import {
   buildUnifiedHistory,
   filterUnifiedHistory,
@@ -56,6 +66,21 @@ import {
   evaluateSafeMathExpression,
   generateNexoraChatReply,
 } from './nexoraChatbot';
+import {
+  generateBlenderPythonFromScene,
+  getPrismaPresetNodes,
+  interpolatePrismaTransform,
+  upsertPrismaKeyframe,
+} from './prismaStudioLogic';
+import {
+  calculateAudioGainAtTime,
+  createDefaultNleProject,
+  exportCaptionsToSrt,
+  resolveVideoClipAtTime,
+  splitAudioAtTime,
+  splitClipAtTime,
+  splitScriptIntoTimedCaptions,
+} from './videoNleLogic';
 import type { VideoScene, VideoStoryboard } from '../types/nexora';
 
 function makeMockScene(overrides: Partial<VideoScene> = {}): VideoScene {
@@ -597,8 +622,9 @@ document.getElementById('missing-box').appendChild(renderer.domElement);
 
 test('getEngineSpec and inferEngineLanguageFromPath resolve Unity, Roblox, Blender, and Three.js accurately', () => {
   assert.equal(getEngineSpec('unity').shortLabel, 'Unity C#');
-  assert.equal(getEngineSpec('roblox').supportsWebPreview, false);
+  assert.equal(getEngineSpec('roblox').supportsWebPreview, true);
   assert.equal(getEngineSpec('blender').fileExt, 'py');
+  assert.equal(getEngineSpec('blender').supportsWebPreview, true);
   assert.equal(getEngineSpec('threejs').supportsWebPreview, true);
 
   assert.equal(inferEngineLanguageFromPath('Assets/Scripts/Player.cs', 'unity'), 'csharp');
@@ -774,5 +800,225 @@ test('buildUnifiedHistory and filterUnifiedHistory aggregate, sort descending, a
   assert.equal(filterUnifiedHistory(items, 'video', 'nonexistent').length, 0);
 });
 
+test('inferAutoGameCamera selects optimal 3D perspective automatically without user settings', () => {
+  assert.equal(inferAutoGameCamera('Ultra-realistic wet asphalt street racing supercar drift'), 'Chase Cam');
+  assert.equal(inferAutoGameCamera('First-person rooftop parkour runner across skyscrapers'), 'First-Person');
+  assert.equal(inferAutoGameCamera('Isometric city-builder strategy defense arena'), 'Isometric 3D');
+  assert.equal(inferAutoGameCamera('Medieval colosseum knight sword survival adventure'), 'Third-Person');
+});
 
+test('buildCssFilterString formats bounded CSS filter values cleanly', () => {
+  const filter = buildCssFilterString({
+    brightness: 112,
+    contrast: 125,
+    saturate: 140,
+    hueRotate: -12,
+    sepia: 15,
+    blur: 2,
+  });
+  assert.equal(filter, 'brightness(112%) contrast(125%) saturate(140%) hue-rotate(-12deg) sepia(15%) blur(2px)');
+});
+
+test('video storyboard editor helpers reorder, patch, duplicate, and delete scenes immutably', () => {
+  const board: VideoStoryboard = {
+    id: 'vb_edit',
+    title: 'Editable Story',
+    videoType: '3d_animation',
+    style: 'Realistic 3D',
+    aspectRatio: '16:9',
+    totalDurationSeconds: 20,
+    createdAt: 1000,
+    scenes: [
+      makeMockScene({
+        id: 'sc_a',
+        title: 'Opening',
+        durationSeconds: 10,
+        actors: [{ id: 'a1', role: 'human', color: '#2563EB', accentColor: '#F59E0B', action: 'walk', startPos: [-4, 0], endPos: [4, 0], scale: 1 }],
+      }),
+      makeMockScene({
+        id: 'sc_b',
+        title: 'Finale',
+        durationSeconds: 10,
+        actors: [{ id: 'a1', role: 'human', color: '#2563EB', accentColor: '#F59E0B', action: 'run', startPos: [-5, 1], endPos: [5, -1], scale: 1 }],
+      }),
+    ],
+  };
+
+  const reordered = reorderVideoScene(board.scenes, 0, 1);
+  assert.deepEqual(reordered.map((s) => s.id), ['sc_b', 'sc_a']);
+
+  const patched = applySceneEditPatch(board, 'sc_a', { title: 'Intro Updated', durationSeconds: 25, biome: 'city' });
+  assert.equal(patched.totalDurationSeconds, 35);
+  assert.equal(patched.scenes[0].title, 'Intro Updated');
+  assert.equal(patched.scenes[0].biome, 'city');
+
+  const duplicated = duplicateVideoScene(patched, 'sc_a');
+  assert.equal(duplicated.scenes.length, 3);
+  assert.equal(duplicated.totalDurationSeconds, 60);
+  assert.match(duplicated.scenes[1].title, /\(Cut\)$/);
+
+  const deleted = deleteVideoScene(duplicated, duplicated.scenes[1].id);
+  assert.equal(deleted.scenes.length, 2);
+  assert.equal(deleted.totalDurationSeconds, 35);
+});
+
+test('buildEngineWebPreviewHtml compiles live interactive 3D scenes for Roblox Luau and Blender Python builds', () => {
+  const robloxFiles = [
+    {
+      path: 'ServerScriptService/NeonDrift.server.luau',
+      language: 'lua',
+      content: `local car = Instance.new("Part")
+car.Name = "ApexCar"
+car.Color = Color3.fromRGB(255, 64, 129)`,
+    },
+  ];
+  const robloxBp = extractEngineSceneBlueprint({
+    engine: 'roblox',
+    creationKind: 'game',
+    title: 'Roblox Neon Highway',
+    prompt: 'midnight drift racing car',
+    files: robloxFiles,
+  });
+  assert.equal(robloxBp.biome, 'city');
+  assert.equal(robloxBp.heroType, 'car');
+  assert.equal(robloxBp.primaryColor, '#ff4081');
+
+  const robloxHtml = buildEngineWebPreviewHtml({
+    engine: 'roblox',
+    creationKind: 'game',
+    title: 'Roblox Neon Highway',
+    prompt: 'midnight drift racing car',
+    files: robloxFiles,
+  });
+  const robloxReport = validatePlayableGameHtml(robloxHtml);
+  assert.equal(robloxReport.validHtml, true);
+  assert.equal(robloxReport.usesThreeJs, true);
+  assert.equal(robloxReport.hasTouchControls, true);
+  assert.equal(robloxReport.hasDeltaTime, true);
+  assert.equal(robloxReport.hasCollisionLogic, true);
+  assert.ok(!robloxHtml.includes('backdrop-filter'));
+
+  const blenderVideoHtml = buildEngineWebPreviewHtml({
+    engine: 'blender',
+    creationKind: 'video3d',
+    title: 'Blender Colosseum Cutscene',
+    prompt: 'gladiator knight arena cutscene',
+    files: [
+      {
+        path: 'scripts/render_3d_video.py',
+        language: 'python',
+        content: 'import bpy\nbpy.ops.mesh.primitive_cylinder_add()\nmat.diffuse_color = (0.85, 0.55, 0.12, 1.0)',
+      },
+    ],
+  });
+  const blenderReport = validatePlayableGameHtml(blenderVideoHtml);
+  assert.equal(blenderReport.validHtml, true);
+  assert.equal(blenderReport.usesThreeJs, true);
+  assert.ok(blenderVideoHtml.includes('Blender Python · Live 3D View'));
+  assert.ok(blenderVideoHtml.includes('Shot: Establishing Orbit'));
+});
+
+test('nexoraChatbot answers general questions & casual chat warmly without instructional menus', () => {
+  const skyReply = generateNexoraChatReply({
+    messages: [{ id: 'c1', role: 'user', content: 'Why is the sky blue?', createdAt: 1 }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.match(skyReply, /Rayleigh scattering/i);
+  assert.ok(!skyReply.includes('Break Down or Summarize'));
+
+  const greetingReply = generateNexoraChatReply({
+    messages: [{ id: 'c2', role: 'user', content: 'Hey buddy how are you?', createdAt: 2 }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.ok(!greetingReply.includes('Solve Calculations'));
+  assert.ok(!greetingReply.includes('Break Down'));
+
+  const openQuestion = generateNexoraChatReply({
+    messages: [{ id: 'c3', role: 'user', content: 'Tell me about samurai armor history', createdAt: 3 }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.ok(!openQuestion.includes('Break Down or Summarize'));
+  assert.ok(!openQuestion.includes('Tell me the specific detail, numbers, or code'));
+  assert.match(openQuestion, /samurai armor history/i);
+
+  const blackHoleReply = generateNexoraChatReply({
+    messages: [{ id: 'c4', role: 'user', content: 'How do black holes work?', createdAt: 4 }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.match(blackHoleReply, /event horizon/i);
+});
+
+test('prismaStudioLogic builds 3D presets, interpolates keyframes, and exports valid Blender Python bpy scripts', () => {
+  const carNodes = getPrismaPresetNodes('sport_racer');
+  assert.ok(carNodes.length >= 6);
+  const chassis = carNodes[0];
+  const poseMid = interpolatePrismaTransform(chassis, 1.5);
+  assert.ok(poseMid.rotation[1] > 0 && poseMid.rotation[1] < 12);
+
+  const withKf = upsertPrismaKeyframe(carNodes[1], 2.5);
+  assert.equal(withKf.keyframes.length, 1);
+
+  const bpyCode = generateBlenderPythonFromScene(carNodes, 'Test Sport Car', 'studio');
+  assert.ok(bpyCode.includes('import bpy'));
+  assert.ok(bpyCode.includes('Principled BSDF'));
+  assert.ok(bpyCode.includes('keyframe_insert'));
+});
+
+test('videoNleLogic splits video & audio clips accurately, resolves playback time, and formats SRT captions', () => {
+  const proj = createDefaultNleProject();
+  assert.equal(proj.clips.length, 2);
+
+  // Split first 5s clip at 2.2s
+  const splitClips = splitClipAtTime(proj.clips, 'clip_init_1', 2.2);
+  assert.equal(splitClips.length, 3);
+  assert.equal(splitClips[0].trimEndSec, 2.2);
+  assert.equal(splitClips[1].trimStartSec, 2.2);
+  assert.equal(splitClips[1].trimEndSec, 5);
+
+  // Resolve playback frame inside second split clip with 2x speed
+  const fastClip = { ...splitClips[1], speed: 2 };
+  const resolved = resolveVideoClipAtTime([splitClips[0], fastClip], 2.9);
+  assert.ok(resolved);
+  assert.equal(resolved.clipIndex, 1);
+  // 2.9 - 2.2 = 0.7s elapsed * 2x = 1.4s + trimStart (2.2s) = 3.6s source time
+  assert.ok(Math.abs(resolved.sourceTimeSec - 3.6) < 0.05);
+
+  // Split audio track and check fade envelope gain
+  const sampleAudio = {
+    id: 'aud_1',
+    name: 'Beat',
+    kind: 'music' as const,
+    audioUrl: 'blob:test',
+    startSec: 1,
+    trimStartSec: 0,
+    durationSec: 6,
+    sourceDurationSec: 6,
+    volume: 1.0,
+    fadeInSec: 1.0,
+    fadeOutSec: 1.0,
+    muted: false,
+    waveform: [0.4, 0.8, 0.6, 0.9, 0.5, 0.7],
+  };
+  assert.equal(calculateAudioGainAtTime(sampleAudio, 0.5), 0);
+  assert.ok(Math.abs(calculateAudioGainAtTime(sampleAudio, 1.5) - 0.5) < 0.01);
+  assert.equal(calculateAudioGainAtTime(sampleAudio, 4.0), 1.0);
+  assert.ok(Math.abs(calculateAudioGainAtTime(sampleAudio, 6.5) - 0.5) < 0.01);
+
+  const splitAudio = splitAudioAtTime([sampleAudio], 'aud_1', 4.0);
+  assert.equal(splitAudio.length, 2);
+  assert.equal(splitAudio[0].durationSec, 3);
+  assert.equal(splitAudio[1].startSec, 4);
+  assert.equal(splitAudio[1].trimStartSec, 3);
+
+  // Script -> timed captions + SRT export
+  const cues = splitScriptIntoTimedCaptions('First quick scene Second dynamic cut Third epic outro', 0, 9, 3, 'karaoke');
+  assert.equal(cues.length, 3);
+  const srt = exportCaptionsToSrt(cues);
+  assert.ok(srt.includes('00:00:00,000 --> 00:00:03,000'));
+  assert.ok(srt.includes('First quick scene'));
+});
 

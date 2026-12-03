@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   BookOpen,
+  Box,
   Code2,
   Film,
   Gamepad2,
@@ -12,6 +13,7 @@ import {
   Mic,
   Plus,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   FileText,
   Trash2,
@@ -32,6 +34,8 @@ export const TOOL_ITEMS: ToolNavItem[] = [
   { id: 'chat', label: 'AI Chat', icon: MessageSquare },
   { id: 'video', label: 'Animated Video Studio', icon: Film },
   { id: 'game', label: 'AI 3D Game Studio', icon: Gamepad2 },
+  { id: 'prisma3d', label: 'Prisma / Blender 3D', icon: Box },
+  { id: 'editor', label: 'AI Editing Studio', icon: SlidersHorizontal },
   { id: 'history', label: 'Creation History', icon: History },
   { id: 'image', label: 'AI Image Generator', icon: ImageIcon },
   { id: 'coding', label: 'AI Coding Assistant', icon: Code2 },

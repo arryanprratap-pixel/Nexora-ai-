@@ -7,6 +7,7 @@ import {
   buildShowcaseIndexHtml,
   extractMultiFileProject,
   getEngineSpec,
+  inferAutoGameCamera,
   sanitizeDeployFilePath,
   sanitizeGithubRepoName,
 } from './src/utils/nexoraLogic.ts';
@@ -1498,9 +1499,9 @@ app.post('/api/video/storyboard', async (req, res) => {
     const cameraRule =
       cameraOverride && cameraOverride !== 'auto'
         ? `3. Use "${cameraOverride}" for cameraShot across scenes to honor the user's requested camera direction.`
-        : '3. Vary dynamic "cameraShot" across scenes for genuine cinematography: choose from "dolly-in", "tracking", "orbit", "low-angle", "aerial", "first-person", "handheld", or "zoom-sweep". Never repeat the same shot twice in a row.';
+        : '3. Vary dynamic "cameraShot" across scenes for genuine cinema pacing: open with "establish-orbit", cut to "tracking" or "low-angle" during peak action, use "dolly-in" for dramatic beats, and finish with "aerial" or "zoom-sweep". Never repeat the same shot twice in a row.';
 
-    const prompt = `Direct a continuous ${durationSeconds}-second (${Math.round((durationSeconds / 60) * 10) / 10} minute) animated video about: "${cleanTopic}".
+    const prompt = `Direct a continuous, visually vivid ${durationSeconds}-second (${Math.round((durationSeconds / 60) * 10) / 10} minute) animated video about: "${cleanTopic}".
 ${formatDirective}
 Direction Style: ${style}
 Animation Intensity: ${animationIntensity}
@@ -1508,25 +1509,26 @@ Aspect Ratio: ${aspectRatio}
 Language for title, narration, keyPoints, and subtitles: ${language}
 
 CRITICAL SITUATIONAL & CONTINUITY RULES:
-1. Choose the world "biome" for EACH scene dynamically to match the exact situation of the story:
+1. Choose the world "biome" for EACH scene dynamically to match the exact situation of the story (and transition biomes naturally if the story moves locations):
    - Allowed biomes: "forest" (parks, meadows, villages, sports fields, nature), "city" (streets, racing cars, buildings, vlogs), "classroom" (school, math, science, homework), "indoor_studio" (coding, YouTube, podcast, music, stage, home), "ocean" (beach, island, sea, pirates, boats), "desert" (dunes, pyramids, safari), "mountain" (snow peaks, valley, winter), "fantasy_kingdom" (castles, magic, dragons, wizards), "cyber_arena" (esports, robots, sci-fi arena), "space" (ONLY if the prompt explicitly asks about planets, stars, rockets, astronauts, or outer space!).
    - NEVER use "space" as a default for everyday stories, comedy, sports, cars, coding, school, or animals!
 2. Choose scene "mood": "daylight", "golden_hour", "night_neon", "stormy", "cozy", or "dramatic".
    Also choose "weather": "clear", "rain", "snow", "embers", or "wind" fitting the biome and mood.
 ${cameraRule}
-4. CHARACTER CONSISTENCY & REAL MOTION:
+4. CHARACTER CONSISTENCY, CHOREOGRAPHY & EXPRESSIONS:
    - Keep the main hero actor (same "role", same "color", same "accentColor") consistent across every scene in the story so viewers follow one unified protagonist.
+   - Stage 2 to 3 actively moving "actors" per scene with dynamic interacting choreography (e.g., hero + companion/rival/vehicle/bird/drone crossing paths or moving together across the terrain).
    - Create ${sceneCount} progressive scenes (~${perScene}s each, summing to ${durationSeconds}s) that advance the story smoothly:
-   - Keep narration to 1-2 vivid spoken sentences (~14-24 words) and subtitle under 78 characters.
-   - Include "keyPoints": 2 to 3 crisp, informative 3-to-6 word bullet takeaways for each scene.
-   - Each scene MUST include 1 to 3 actively moving "actors" with:
+   - Keep narration vivid, expressive, and cinematic (1-2 crisp spoken sentences ~15-26 words) and subtitle under 78 characters.
+   - Include "keyPoints": 2 to 3 punchy 3-to-6 word visual callouts per scene.
+   - Each actor MUST include:
      - role: one of "human", "student", "wizard", "robot", "cat", "dog", "car", "drone", "bird", "dragon", "rocket"
-     - action: one of "walk", "run", "jump", "fly", "drive", "cast-spell", "dance", "wave", "talk" (avoid static "idle")
-     - expression: one of "neutral", "happy", "excited", "focused", "surprised"
-     - startPos: [x, z] where x is -8..8, z is -6..6
-     - endPos: [x, z] at least 4 units away from startPos so every actor travels across the scene!
-     - color & accentColor (vivid hex colors), scale (0.85..1.35)
-   - Each scene MUST include 4 to 7 environment "props":
+     - action: one of "walk", "run", "jump", "fly", "drive", "cast-spell", "dance", "wave", "talk" (never static "idle")
+     - expression: one of "neutral", "happy", "excited", "focused", "surprised" matching the emotional beat
+     - startPos: [x, z] where x is -9..9, z is -6..6
+     - endPos: [x, z] at least 5 units away from startPos so every actor travels visibly across the camera frame!
+     - color & accentColor (contrasting vivid hex colors), scale (0.9..1.35)
+   - Each scene MUST include 5 to 7 environment "props" grounded cleanly around the stage:
      - kind: one of "tree", "pine", "house", "building", "desk", "bookshelf", "mountain", "rock", "boat", "streetlamp", "stage", "portal", "chest", "flower", "fountain", "goalpost", "ball"
      - x (-12..12), z (-12..10), scale (0.8..1.8), hex color.`;
 
@@ -2054,6 +2056,154 @@ app.post('/api/transcribe', async (req, res) => {
   }
 });
 
+// 9b. AI Auto Closed-Captions (CC) Generator from uploaded audio OR video topic/script
+app.post('/api/captions', async (req, res) => {
+  try {
+    const ai = getGeminiClient();
+    const apiKey = process.env.GEMINI_API_KEY!;
+    const {
+      audioBase64 = '',
+      audioMimeType = 'audio/webm',
+      topicOrScript = '',
+      durationSeconds = 10,
+      language = 'English',
+    } = req.body as {
+      audioBase64?: string;
+      audioMimeType?: string;
+      topicOrScript?: string;
+      durationSeconds?: number;
+      language?: string;
+    };
+
+    const safeDuration = Math.max(2, Math.min(300, Number(durationSeconds) || 10));
+    let sourceText = (topicOrScript || '').trim();
+
+    if (audioBase64 && audioBase64.trim()) {
+      const transcribeContents = {
+        parts: [
+          {
+            inlineData: {
+              mimeType: audioMimeType || 'audio/webm',
+              data: audioBase64.trim(),
+            },
+          },
+          {
+            text: `Transcribe all spoken words from this audio accurately in ${language} so they can be formatted into closed captions. Return only the spoken words.`,
+          },
+        ],
+      };
+
+      const attempts: Array<{ model: string; apiVersion?: string }> = [
+        { model: TRANSCRIBE_MODEL, apiVersion: 'v1alpha' },
+        { model: TRANSCRIBE_MODEL },
+        { model: TEXT_MODEL },
+        { model: 'gemini-3.1-flash-lite' },
+      ];
+
+      let lastErr: unknown = null;
+      for (const attempt of attempts) {
+        try {
+          const client = attempt.apiVersion
+            ? new GoogleGenAI({
+                apiKey,
+                apiVersion: attempt.apiVersion,
+                httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+              })
+            : ai;
+          const resp = await withRetry(
+            () =>
+              client.models.generateContent({
+                model: attempt.model,
+                contents: transcribeContents,
+              }),
+            1
+          );
+          const transcribed = (resp.text || '').trim();
+          if (transcribed) {
+            sourceText = transcribed;
+          }
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          const { status } = extractErrorInfo(err);
+          if (status === 401 || status === 403) {
+            throw err;
+          }
+        }
+      }
+
+      if (lastErr && !sourceText) {
+        throw lastErr;
+      }
+    }
+
+    if (!sourceText) {
+      res.status(400).json({ error: 'Provide either an audio/voiceover track or a script/topic to generate AI CC.' });
+      return;
+    }
+
+    const schema = {
+      type: Type.OBJECT,
+      properties: {
+        captions: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              startSec: { type: Type.NUMBER },
+              endSec: { type: Type.NUMBER },
+              text: { type: Type.STRING },
+            },
+            required: ['startSec', 'endSec', 'text'],
+          },
+        },
+      },
+      required: ['captions'],
+    };
+
+    const promptText = audioBase64
+      ? `Split the following transcribed spoken audio into snappy, readable short-form video closed captions (3 to 7 words per cue) spanning 0s to ${safeDuration.toFixed(1)}s. Keep timestamps strictly ascending and within [0, ${safeDuration.toFixed(1)}]. Language: ${language}.\n\nTranscript:\n${sourceText}`
+      : `Create natural, punchy timed closed captions (3 to 7 words per cue) in ${language} spanning 0s to ${safeDuration.toFixed(1)}s based on the following script or video topic. If it is already a spoken script, break it accurately without skipping lines; if it is a topic, write natural voiceover caption cues.\n\nInput:\n${sourceText}`;
+
+    const ccResponse = await generateContentWithFallback((modelName) =>
+      ai.models.generateContent({
+        model: modelName,
+        contents: promptText,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+        },
+      })
+    );
+
+    const parsed = JSON.parse(ccResponse.text || '{"captions":[]}') as {
+      captions?: Array<{ startSec?: number; endSec?: number; text?: string }>;
+    };
+
+    const cleanCaptions = (Array.isArray(parsed.captions) ? parsed.captions : [])
+      .map((item, idx, arr) => {
+        const start = Math.max(0, Math.min(safeDuration - 0.3, Number(item.startSec) || (idx * safeDuration) / Math.max(1, arr.length)));
+        const rawEnd = Number(item.endSec) || start + safeDuration / Math.max(1, arr.length);
+        const end = Math.max(start + 0.35, Math.min(safeDuration, rawEnd));
+        return {
+          startSec: Number(start.toFixed(2)),
+          endSec: Number(end.toFixed(2)),
+          text: String(item.text || '').trim(),
+        };
+      })
+      .filter((c) => c.text.length > 0);
+
+    res.json({
+      transcript: sourceText,
+      captions: cleanCaptions,
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
 // 10. Genuine Pixel Video Generation (Veo / gemini-omni-1.2-flash via Interactions API — requires billing-enabled API key)
 app.post('/api/video/veo', async (req, res) => {
   try {
@@ -2254,7 +2404,7 @@ function extractServerGameMeta(
 app.post('/api/game', async (req, res) => {
   const {
     prompt = '',
-    cameraView = 'Third-Person',
+    cameraView: rawCameraView = 'Auto',
     atmosphere = 'Auto',
     difficulty = 'Balanced',
     previousHtml = '',
@@ -2285,6 +2435,11 @@ app.post('/api/game', async (req, res) => {
     res.status(400).json({ error: 'Please describe the 3D game or 3D video scene you want to build.' });
     return;
   }
+
+  const cameraView =
+    !rawCameraView || rawCameraView === 'Auto'
+      ? inferAutoGameCamera(cleanPrompt)
+      : rawCameraView;
 
   let sseStarted = false;
   const sendSse = (payload: Record<string, unknown>) => {
@@ -2343,20 +2498,21 @@ Deliver complete playable multi-script Roblox Studio Luau project separated STRI
             ? `Target Engine: BLENDER 3D (Python bpy · Blender 4.0+ Compatible).
 Deliver complete executable Blender Python scripts separated STRICTLY by === FILE: scripts/<name>.py === headers:
 - scripts/render_3d_video.py (complete standalone script ready to run in Blender Scripting workspace or via 'blender -b -P scripts/render_3d_video.py': clears scene cleanly, builds ultra-realistic sculpted geometry with bmesh/SubdivisionSurface/Bevel/Smooth Shading — NO raw un-beveled cubes — creates procedural Principled BSDF shader node networks + procedural Nishita/ShaderNodeTexSky World lighting + Fog volume, animates characters/vehicles/elements with keyframes via fcurves/location/rotation across frames 1..240 at 30fps, configures tracked Bezier camera rail matching ${cameraView}, and sets EEVEE_NEXT/CYCLES + FFMPEG MP4 render output!)
-- README_BLENDER.md (exact instructions to paste into Blender Scripting tab -> Run Script, scrub Timeline / Spacebar to preview animation, or Render Animation CTRL+F12)`
+- README_BLENDER.md (optional local Blender 4.x Scripting reference note)
+- Ready to preview live inside NEXORA's Preview tab without any external copy-pasting or publishing.`
             : `Target Engine: BLENDER 3D (Python bpy Game Asset & World Builder + UPBGE/GLTF Pipeline).
 Deliver complete executable Blender Python scripts separated STRICTLY by === FILE: scripts/<name>.py === headers:
 - scripts/build_game_world.py (clears scene, procedurally sculpts hero model, modular track/arena environment, PBR Principled BSDF materials, COL_* AABB collision proxies, empty spawn markers, lighting rig, and automatic .glb GLTF export helper ready for Unity/Three.js/Godot)
 - scripts/game_logic_controller.py (clean Python frame-delta gameplay/animation loop & physics rig controller for UPBGE / interactive Blender viewport playback)
-- README_BLENDER.md (exact steps to run inside Blender 4.x Scripting tab and export assets or run interactively)`,
+- README_BLENDER.md (optional Blender 4.x reference notes)`,
       };
 
       const multiSystemInstruction = `You are a Principal 3D Engine Architect specializing in ${engineSpec.label}.
 STRICT OUTPUT CONTRACT:
 1. Start immediately with these exact 3 HTML-style metadata comment tags at the top of output:
 <!-- TITLE: Short Project Name -->
-<!-- SUMMARY: 1 concise sentence summarizing gameplay or 3D scene -->
-<!-- SETUP: 1-2 sentence setup tip for running in ${engineSpec.shortLabel} -->
+<!-- SUMMARY: 1 concise sentence describing the 3D gameplay, characters, lighting mood, or camera motion (NEVER tell the user to paste code or publish to GitHub to view it) -->
+<!-- SETUP: 1 concise sentence summarizing scene architecture -->
 2. Then output each file strictly using this exact delimiter on its own line:
 === FILE: relative/path/to/file.ext ===
 <complete file code with ZERO markdown code fences around it and ZERO "// TODO" placeholders>

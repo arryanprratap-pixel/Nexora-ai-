@@ -4,6 +4,8 @@ import { Sidebar, TOOL_ITEMS } from './components/Sidebar';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { VideoStudioView } from './components/VideoStudioView';
 import { GameStudioView, type StudioLaunchRequest } from './components/GameStudioView';
+import { PrismaStudioView } from './components/PrismaStudioView';
+import { EditorStudioView } from './components/EditorStudioView';
 import { HistoryView } from './components/HistoryView';
 import { ImageStudioView } from './components/ImageStudioView';
 import { HomeworkHelperView } from './components/HomeworkHelperView';
@@ -31,6 +33,7 @@ import {
 import type {
   ChatAttachment,
   ChatSession,
+  EditorLaunchPayload,
   GameTargetEngine,
   ProviderStatus,
   ToolId,
@@ -88,6 +91,7 @@ export default function App() {
   const [selectedGameProjectId, setSelectedGameProjectId] = useState<string>('');
   const [selectedVideoBoard, setSelectedVideoBoard] = useState<VideoStoryboard | null>(null);
   const [studioLaunchRequest, setStudioLaunchRequest] = useState<StudioLaunchRequest | null>(null);
+  const [editorLaunchPayload, setEditorLaunchPayload] = useState<EditorLaunchPayload | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -403,12 +407,41 @@ export default function App() {
                 });
                 setActiveTool('game');
               }}
+              onEditStoryboard={(board) => {
+                setEditorLaunchPayload({
+                  mode: 'video',
+                  storyboard: board,
+                  nonce: Date.now(),
+                });
+                setActiveTool('editor');
+              }}
             />
           )}
           {activeTool === 'game' && (
             <GameStudioView
               initialProjectId={selectedGameProjectId}
               launchRequest={studioLaunchRequest}
+              onOpenInEditor={({ title, code, language, engine }) => {
+                setEditorLaunchPayload({
+                  mode: 'code',
+                  title,
+                  code,
+                  language,
+                  engine,
+                  nonce: Date.now(),
+                });
+                setActiveTool('editor');
+              }}
+            />
+          )}
+          {activeTool === 'prisma3d' && <PrismaStudioView />}
+          {activeTool === 'editor' && (
+            <EditorStudioView
+              launchPayload={editorLaunchPayload}
+              onApplyVideoStoryboard={(board) => {
+                setSelectedVideoBoard(board);
+                setActiveTool('video');
+              }}
             />
           )}
           {activeTool === 'history' && (
@@ -423,11 +456,30 @@ export default function App() {
                 setSelectedVideoBoard(board);
                 setActiveTool('video');
               }}
+              onEditInStudio={(payload) => {
+                setEditorLaunchPayload({
+                  ...payload,
+                  nonce: Date.now(),
+                });
+                setActiveTool('editor');
+              }}
               onSwitchTool={setActiveTool}
               onDeleteChatSession={handleDeleteSession}
             />
           )}
-          {activeTool === 'image' && <ImageStudioView />}
+          {activeTool === 'image' && (
+            <ImageStudioView
+              onOpenInEditor={({ title, imageUrl }) => {
+                setEditorLaunchPayload({
+                  mode: 'photo',
+                  title,
+                  imageUrl,
+                  nonce: Date.now(),
+                });
+                setActiveTool('editor');
+              }}
+            />
+          )}
           {activeTool === 'coding' && (
             <CodingAssistantView outputLanguage={settings.language} />
           )}

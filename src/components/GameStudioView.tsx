@@ -24,10 +24,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { streamThreeJsGame } from '../utils/apiClient';
+import { buildEngineWebPreviewHtml } from '../utils/enginePreviewBuilder';
 import {
   GAME_ENGINE_CATALOG,
   GAME_STUDIO_PRESETS,
   getEngineSpec,
+  inferAutoGameCamera,
   injectPreviewSafetyWrapper,
   validatePlayableGameHtml,
   validateStudioProjectOutput,
@@ -44,13 +46,6 @@ import type {
 } from '../types/nexora';
 
 const GAMES_STORAGE_KEY = 'nexora_games_v1';
-
-const CAMERA_VIEWS: GameCameraView[] = [
-  'Third-Person',
-  'Chase Cam',
-  'First-Person',
-  'Isometric 3D',
-];
 
 const DIFFICULTIES: GameDifficulty[] = ['Relaxed', 'Balanced', 'Hardcore'];
 
@@ -78,6 +73,12 @@ export interface StudioLaunchRequest {
 interface GameStudioViewProps {
   initialProjectId?: string;
   launchRequest?: StudioLaunchRequest | null;
+  onOpenInEditor?: (payload: {
+    title: string;
+    code: string;
+    language?: string;
+    engine?: GameTargetEngine;
+  }) => void;
 }
 
 function loadSavedGames(): GeneratedGameProject[] {
@@ -133,6 +134,7 @@ type StudioPane = 'builder' | 'preview' | 'code';
 export const GameStudioView: React.FC<GameStudioViewProps> = ({
   initialProjectId,
   launchRequest,
+  onOpenInEditor,
 }) => {
   const [projects, setProjects] = useState<GeneratedGameProject[]>(loadSavedGames);
   const [activeProjectId, setActiveProjectId] = useState<string>(
@@ -148,7 +150,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     const first = loadSavedGames().find((p) => p.id === (initialProjectId || '')) || loadSavedGames()[0];
     return first?.creationKind || 'game';
   });
-  const [cameraView, setCameraView] = useState<GameCameraView>('Third-Person');
   const [difficulty, setDifficulty] = useState<GameDifficulty>('Balanced');
   const [speedMode, setSpeedMode] = useState<GameSpeedMode>('fast');
 
@@ -181,7 +182,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       setActiveProjectId(found.id);
       setTargetEngine(found.engine || 'threejs');
       setCreationKind(found.creationKind || 'game');
-      setCameraView(found.cameraView);
       setDifficulty(found.difficulty);
       setSelectedFileIndex(0);
       setShowSavedDrawer(false);
@@ -212,13 +212,24 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
   const activeFile = projectFiles[selectedFileIndex] || projectFiles[0] || null;
 
-  const safePreviewHtml = useMemo(
-    () =>
-      activeProject && (activeProject.engine || 'threejs') === 'threejs'
-        ? injectPreviewSafetyWrapper(activeProject.html)
-        : '',
-    [activeProject]
-  );
+  const safePreviewHtml = useMemo(() => {
+    if (!activeProject) return '';
+    const projEngine = activeProject.engine || 'threejs';
+    if (projEngine === 'threejs') {
+      return injectPreviewSafetyWrapper(activeProject.html);
+    }
+    const synthesized = buildEngineWebPreviewHtml({
+      engine: projEngine,
+      creationKind: activeProject.creationKind,
+      title: activeProject.title,
+      prompt: activeProject.prompt,
+      summary: activeProject.summary,
+      cameraView: activeProject.cameraView,
+      difficulty: activeProject.difficulty,
+      files: projectFiles,
+    });
+    return injectPreviewSafetyWrapper(synthesized);
+  }, [activeProject, projectFiles]);
 
   useEffect(() => {
     try {
@@ -267,14 +278,18 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
     const chosenEngine = overrideSpec?.eng ?? targetEngine;
     const chosenMode = overrideSpec?.mode ?? creationKind;
-    const targetCam = overrideSpec?.cam ?? cameraView;
-    const targetDiff = overrideSpec?.diff ?? difficulty;
     const isFresh =
       overrideSpec?.startFresh ||
       !activeProject ||
       (activeProject.engine || 'threejs') !== chosenEngine ||
       (activeProject.creationKind || 'game') !== chosenMode;
     const baseProject = isFresh ? null : activeProject;
+    const targetCam =
+      overrideSpec?.cam ??
+      (baseProject?.cameraView && baseProject.cameraView !== 'Auto'
+        ? baseProject.cameraView
+        : inferAutoGameCamera(rawPrompt));
+    const targetDiff = overrideSpec?.diff ?? difficulty;
 
     setError(null);
     setIsBuilding(true);
@@ -411,7 +426,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   }, [launchRequest]);
 
   const handleLaunchPreset = (preset: GamePresetSpec) => {
-    setCameraView(preset.cameraView);
     setDifficulty(preset.difficulty);
     handleBuild({
       promptText: preset.prompt,
@@ -498,7 +512,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const hasCodeOrProject = Boolean(activeProject || (isBuilding && streamingCode));
   const currentEngine = activeProject?.engine || targetEngine;
   const currentMode = activeProject?.creationKind || creationKind;
-  const supportsWebPreview = currentEngine === 'threejs';
+  const supportsWebPreview = Boolean(activeProject);
   const quickChips =
     creationKind === 'video3d' ? QUICK_REFINEMENTS_VIDEO : QUICK_REFINEMENTS_GAME;
 
@@ -733,9 +747,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       {/* SINGLE PANE CONTENT */}
       {studioPane === 'builder' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {/* Spec Selector Strip (Multi-Engine + Game / 3D Video + Auto-Matched Lighting) */}
+          {/* Spec Selector Strip (Multi-Engine + Game / 3D Video · Auto Camera & Lighting) */}
           <div className="border-b border-slate-200/80 bg-white/70 px-4 py-2.5 dark:border-slate-800/80 dark:bg-[#0D1321]/70 sm:px-6">
-            <div className="mx-auto grid max-w-4xl grid-cols-2 gap-2 sm:grid-cols-5">
+            <div className="mx-auto grid max-w-4xl grid-cols-2 gap-2 sm:grid-cols-4">
               <div>
                 <label
                   htmlFor="game-mode"
@@ -775,26 +789,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               </div>
               <div>
                 <label
-                  htmlFor="game-camera"
-                  className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
-                >
-                  Camera
-                </label>
-                <select
-                  id="game-camera"
-                  value={cameraView}
-                  onChange={(e) => setCameraView(e.target.value as GameCameraView)}
-                  className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                >
-                  {CAMERA_VIEWS.map((cam) => (
-                    <option key={cam} value={cam}>
-                      {cam}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label
                   htmlFor="game-difficulty"
                   className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
                 >
@@ -813,7 +807,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                   ))}
                 </select>
               </div>
-              <div className="col-span-2 sm:col-span-1">
+              <div>
                 <label
                   htmlFor="game-speed"
                   className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
@@ -876,7 +870,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                                 setActiveProjectId(proj.id);
                                 setTargetEngine(proj.engine || 'threejs');
                                 setCreationKind(proj.creationKind || 'game');
-                                setCameraView(proj.cameraView);
                                 setDifficulty(proj.difficulty);
                                 setSelectedFileIndex(0);
                                 setShowSavedDrawer(false);
@@ -914,7 +907,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                         : `Build Ultra-Realistic 3D Games in ${getEngineSpec(targetEngine).shortLabel}`}
                     </h1>
                     <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400 sm:text-sm">
-                      Generate sculpted 3D games or cinematic 3D animations for Three.js Web, Unity C#, Roblox Studio Luau, or Blender Python — then publish live to GitHub Pages.
+                      Generate sculpted 3D games or cinematic 3D animations for Three.js Web, Roblox Studio Luau, Blender Python, or Unity C# — preview live right here in your browser.
                     </p>
                   </div>
 
@@ -936,7 +929,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           </span>
                         </div>
                         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                          {getEngineSpec(targetEngine).shortLabel} · {preset.cameraView} · Auto Lighting
+                          {getEngineSpec(targetEngine).shortLabel} · Auto Camera & Lighting
                         </p>
                       </button>
                     ))}
@@ -976,7 +969,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:opacity-95 whitespace-nowrap"
                         >
                           <Play className="h-3.5 w-3.5 fill-current" />
-                          <span>{supportsWebPreview ? 'Open Preview' : 'Engine Guide'}</span>
+                          <span>Open Preview</span>
                         </button>
                         <button
                           type="button"
@@ -986,6 +979,23 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           <Code2 className="h-3.5 w-3.5" />
                           <span>View Code</span>
                         </button>
+                        {onOpenInEditor && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenInEditor({
+                                title: activeProject.title,
+                                code: activeFile?.content || activeProject.html || '',
+                                language: activeFile?.language || 'html',
+                                engine: currentEngine,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                          >
+                            <Sparkles className="h-3.5 w-3.5 text-cyan-500" />
+                            <span>Edit Code</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setPublishOpen(true)}
@@ -1155,109 +1165,28 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       {studioPane === 'preview' && (
         <div className="relative min-h-0 flex-1 overflow-auto bg-[#05080f]">
           {activeProject ? (
-            supportsWebPreview ? (
-              deviceMode === 'mobile' && !isFullscreen ? (
-                <div className="flex h-full w-full items-center justify-center bg-slate-200 p-4 dark:bg-[#080C14]">
-                  <div className="h-[min(800px,100%)] w-[390px] max-w-full overflow-hidden rounded-[28px] border-[6px] border-slate-800 bg-[#09111f] shadow-2xl">
-                    <iframe
-                      key={`${activeProject.id}-mobile-${restartCounter}`}
-                      title={`${activeProject.title} Mobile Preview`}
-                      srcDoc={safePreviewHtml}
-                      sandbox="allow-scripts allow-pointer-lock"
-                      allow="fullscreen; gamepad"
-                      className="h-full w-full border-0 bg-[#09111f]"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <iframe
-                  key={`${activeProject.id}-desktop-${restartCounter}`}
-                  title={activeProject.title}
-                  srcDoc={safePreviewHtml}
-                  sandbox="allow-scripts allow-pointer-lock"
-                  allow="fullscreen; gamepad"
-                  className="h-full w-full border-0 bg-[#09111f]"
-                />
-              )
-            ) : (
-              /* Native Desktop Engine Blueprint & Run Guide for Unity / Roblox / Blender */
-              <div className="mx-auto max-w-3xl space-y-5 p-6 text-slate-200">
-                <div className="border-b border-slate-800 pb-4">
-                  <p className="text-xs font-medium text-cyan-400">
-                    {activeEngineSpec.label} · {currentMode === 'video3d' ? '3D Video / Animation' : '3D Game'}
-                  </p>
-                  <h2 className="mt-1 font-display text-xl font-bold text-white">
-                    {activeProject.title}
-                  </h2>
-                  <p className="mt-1.5 text-sm text-slate-400">
-                    {activeProject.summary}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-800 bg-[#0D1321] p-4">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    How to Run in {activeEngineSpec.shortLabel}
-                  </h3>
-                  <p className="mt-2 text-sm leading-relaxed text-slate-200">
-                    {activeProject.setupGuide ||
-                      `Import the generated ${activeEngineSpec.language} files below into ${activeEngineSpec.label}, attach/place them in your scene, and press Play/Run Script.`}
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    Generated Project Files ({projectFiles.length})
-                  </h3>
-                  <div className="divide-y divide-slate-800 overflow-hidden rounded-xl border border-slate-800 bg-[#0D1321]">
-                    {projectFiles.map((file, idx) => (
-                      <button
-                        key={file.path}
-                        type="button"
-                        onClick={() => {
-                          setSelectedFileIndex(idx);
-                          setStudioPane('code');
-                        }}
-                        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-xs hover:bg-slate-800/60"
-                      >
-                        <span className="flex items-center gap-2 font-mono text-slate-100 truncate">
-                          <FileCode2 className="h-4 w-4 text-cyan-400 shrink-0" />
-                          <span className="truncate">{file.path}</span>
-                        </span>
-                        <span className="text-slate-400 tabular-nums shrink-0">
-                          {file.content.split('\n').length} lines · Inspect
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setStudioPane('code')}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-                  >
-                    <Code2 className="h-3.5 w-3.5" />
-                    <span>Inspect All Scripts</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadProject}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Download Active Script</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPublishOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
-                  >
-                    <Globe className="h-3.5 w-3.5" />
-                    <span>Publish Showcase & Code on GitHub Pages</span>
-                  </button>
+            deviceMode === 'mobile' && !isFullscreen ? (
+              <div className="flex h-full w-full items-center justify-center bg-slate-200 p-4 dark:bg-[#080C14]">
+                <div className="h-[min(800px,100%)] w-[390px] max-w-full overflow-hidden rounded-[28px] border-[6px] border-slate-800 bg-[#09111f] shadow-2xl">
+                  <iframe
+                    key={`${activeProject.id}-mobile-${restartCounter}`}
+                    title={`${activeProject.title} Mobile Preview`}
+                    srcDoc={safePreviewHtml}
+                    sandbox="allow-scripts allow-pointer-lock"
+                    allow="fullscreen; gamepad"
+                    className="h-full w-full border-0 bg-[#09111f]"
+                  />
                 </div>
               </div>
+            ) : (
+              <iframe
+                key={`${activeProject.id}-desktop-${restartCounter}`}
+                title={activeProject.title}
+                srcDoc={safePreviewHtml}
+                sandbox="allow-scripts allow-pointer-lock"
+                allow="fullscreen; gamepad"
+                className="h-full w-full border-0 bg-[#09111f]"
+              />
             )
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center text-slate-300">

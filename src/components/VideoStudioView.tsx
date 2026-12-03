@@ -9,6 +9,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Volume2,
   VolumeX,
@@ -57,7 +58,31 @@ interface VideoStudioViewProps {
   elevenLabsVoiceId?: string;
   initialStoryboard?: VideoStoryboard | null;
   onOpenInEngineStudio?: (engine: GameTargetEngine, prompt: string) => void;
+  onEditStoryboard?: (storyboard: VideoStoryboard) => void;
 }
+
+const VIDEO_STARTER_CHIPS: Array<{ label: string; prompt: string; style: VideoVisualStyle }> = [
+  {
+    label: 'Cyberpunk Rain Chase',
+    prompt: 'A neon sports car and scouting drone chase through a rain-slicked futuristic city highway at midnight',
+    style: 'Cinematic 3D',
+  },
+  {
+    label: 'Dragon Kingdom Quest',
+    prompt: 'A wizard casts glowing spells beside an ancient castle while a crimson dragon soars above emerald hills',
+    style: 'Realistic 3D',
+  },
+  {
+    label: 'How Black Holes Work',
+    prompt: 'Explain how black holes form and bend starlight step by step with visual astronomy chapters',
+    style: 'Educational 3D',
+  },
+  {
+    label: 'Tropical Pirate Cove',
+    prompt: 'An island explorer discovers golden treasure near crashing ocean waves as seabirds glide overhead',
+    style: '3D Cartoon / Pixar',
+  },
+];
 
 const VIDEO_TYPES: Array<{ id: VideoFormatType; label: string }> = [
   { id: 'auto', label: 'Auto' },
@@ -377,6 +402,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   elevenLabsVoiceId,
   initialStoryboard,
   onOpenInEngineStudio,
+  onEditStoryboard,
 }) => {
   const [topic, setTopic] = useState('');
   const [engineMode, setEngineMode] = useState<VideoEngineMode>('nexora_cinema');
@@ -1093,6 +1119,21 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                 placeholder="e.g., A young detective races through rainy neon streets tracking a glowing drone..."
                 className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
               />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {VIDEO_STARTER_CHIPS.map((starter) => (
+                  <button
+                    key={starter.label}
+                    type="button"
+                    onClick={() => {
+                      setTopic(starter.prompt);
+                      setStyle(starter.style);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-indigo-500/50 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    {starter.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {engineMode === 'nexora_cinema' && (
@@ -1631,6 +1672,16 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                       {getFormatBadgeLabel(activeEngineType)} · {resolution} {fps}fps · {storyboard.scenes.length} scenes · {formatDurationMMSS(storyboard.totalDurationSeconds)}
                     </span>
+                    {onEditStoryboard && (
+                      <button
+                        type="button"
+                        onClick={() => onEditStoryboard(storyboard)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-cyan-300 whitespace-nowrap"
+                      >
+                        <SlidersHorizontal className="h-3 w-3" />
+                        <span>Edit Storyboard</span>
+                      </button>
+                    )}
                     {onOpenInEngineStudio && (
                       <div className="flex items-center gap-1">
                         {(['blender', 'unity', 'roblox'] as GameTargetEngine[]).map((eng) => (
@@ -1677,7 +1728,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                             {scene.title}
                           </span>
                           <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                            {scene.cameraShot} · {scene.durationSeconds}s
+                            {scene.biome.replace('_', ' ')} · {scene.cameraShot} · {scene.durationSeconds}s
                           </span>
                         </div>
                         <p className="mt-1 line-clamp-2 text-xs text-slate-600 dark:text-slate-400">

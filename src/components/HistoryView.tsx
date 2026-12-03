@@ -23,6 +23,8 @@ import {
 } from '../utils/creationHistory';
 import type {
   ChatSession,
+  EditorLaunchPayload,
+  GeneratedArtwork,
   GeneratedGameProject,
   PublishedGithubSite,
   SavedCodingProject,
@@ -35,6 +37,7 @@ interface HistoryViewProps {
   onSelectChatSession: (id: string) => void;
   onOpenGameProject: (projectId: string) => void;
   onOpenVideoStoryboard: (board: VideoStoryboard) => void;
+  onEditInStudio?: (payload: Omit<EditorLaunchPayload, 'nonce'>) => void;
   onSwitchTool: (tool: ToolId) => void;
   onDeleteChatSession: (id: string) => void;
 }
@@ -89,6 +92,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onSelectChatSession,
   onOpenGameProject,
   onOpenVideoStoryboard,
+  onEditInStudio,
   onSwitchTool,
   onDeleteChatSession,
 }) => {
@@ -347,6 +351,48 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     >
                       Open
                     </button>
+                    {onEditInStudio &&
+                      (item.category === 'video' ||
+                        item.category === 'game' ||
+                        item.category === 'coding' ||
+                        (item.category === 'image' && Boolean((item.payload as GeneratedArtwork).imageUrl))) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (item.category === 'video') {
+                              onEditInStudio({
+                                mode: 'video',
+                                storyboard: item.payload as VideoStoryboard,
+                              });
+                            } else if (item.category === 'game') {
+                              const g = item.payload as GeneratedGameProject;
+                              onEditInStudio({
+                                mode: 'code',
+                                title: g.title,
+                                engine: g.engine || 'threejs',
+                                code: g.html || g.files?.[0]?.content || '',
+                              });
+                            } else if (item.category === 'coding') {
+                              const c = item.payload as SavedCodingProject;
+                              onEditInStudio({
+                                mode: 'code',
+                                title: c.title,
+                                code: c.result,
+                              });
+                            } else if (item.category === 'image') {
+                              const img = item.payload as GeneratedArtwork;
+                              onEditInStudio({
+                                mode: 'photo',
+                                title: img.title,
+                                imageUrl: img.imageUrl,
+                              });
+                            }
+                          }}
+                          className="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-500/20 dark:text-cyan-300 whitespace-nowrap"
+                        >
+                          Edit
+                        </button>
+                      )}
                     {(item.category === 'game' ||
                       item.category === 'coding' ||
                       item.category === 'published' ||

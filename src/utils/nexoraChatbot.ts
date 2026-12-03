@@ -183,45 +183,38 @@ function trySolveMathQuestion(text: string, lang: AppLanguage): string | null {
   if (pctMatch) {
     const pct = Number(pctMatch[1]);
     const base = Number(pctMatch[2]);
-    const ans = Math.round(((pct / 100) * base) * 1e6) / 1e6;
+    const ans = Math.round((pct / 100) * base * 1e6) / 1e6;
     if (lang === 'Hinglish') {
-      return `**Step-by-step Answer:**\n1. Formula: \`(${pct} / 100) × ${base}\`\n2. Calculation: \`${pct / 100} × ${base} = ${ans}\`\n\n**Final Answer:** **${ans}**`;
+      return `Bilkul! \`${pct}%\` of \`${base}\` = **${ans}**\n\n- Formula: \`(${pct} / 100) × ${base} = ${ans}\``;
     }
-    return `**Step-by-Step Solution:**\n1. Convert percentage to decimal: \`${pct}% = ${pct / 100}\`\n2. Multiply by ${base}: \`${pct / 100} × ${base} = ${ans}\`\n\n**Answer:** **${ans}**`;
+    return `Here you go — \`${pct}%\` of \`${base}\` is **${ans}**!\n\n- Quick math: \`${pct / 100} × ${base} = ${ans}\``;
   }
 
   // 2. Unit conversions
   const unitMatch = text.match(
-    /(\-?\d+(?:\.\d+)?)\s*(km|kilometers?|mi|miles?|kg|kilograms?|lbs?|pounds?|c|celsius|f|fahrenheit)\s+(?:to|in|into)\s+(km|kilometers?|mi|miles?|kg|kilograms?|lbs?|pounds?|c|celsius|f|fahrenheit)/i
+    /(-?\d+(?:\.\d+)?)\s*(km|kilometers?|mi|miles?|kg|kilograms?|lbs?|pounds?|c|celsius|f|fahrenheit|cm|m|meters?|feet|ft|inches?|in)\s+(?:to|in|into)\s+(km|kilometers?|mi|miles?|kg|kilograms?|lbs?|pounds?|c|celsius|f|fahrenheit|cm|m|meters?|feet|ft|inches?|in)/i
   );
   if (unitMatch) {
     const val = Number(unitMatch[1]);
     const from = unitMatch[2].toLowerCase();
     const to = unitMatch[3].toLowerCase();
     let converted: number | null = null;
-    let formula = '';
-    if (from.startsWith('km') && to.startsWith('mi')) {
-      converted = val * 0.621371;
-      formula = `${val} × 0.621371`;
-    } else if (from.startsWith('mi') && to.startsWith('km')) {
-      converted = val * 1.60934;
-      formula = `${val} × 1.60934`;
-    } else if (from.startsWith('kg') && (to.startsWith('lb') || to.startsWith('pound'))) {
-      converted = val * 2.20462;
-      formula = `${val} × 2.20462`;
-    } else if ((from.startsWith('lb') || from.startsWith('pound')) && to.startsWith('kg')) {
-      converted = val / 2.20462;
-      formula = `${val} ÷ 2.20462`;
-    } else if (from.startsWith('c') && to.startsWith('f')) {
-      converted = (val * 9) / 5 + 32;
-      formula = `(${val} × 9/5) + 32`;
-    } else if (from.startsWith('f') && to.startsWith('c')) {
-      converted = ((val - 32) * 5) / 9;
-      formula = `(${val} - 32) × 5/9`;
-    }
+    if (from.startsWith('km') && to.startsWith('mi')) converted = val * 0.621371;
+    else if (from.startsWith('mi') && to.startsWith('km')) converted = val * 1.60934;
+    else if (from.startsWith('kg') && (to.startsWith('lb') || to.startsWith('pound'))) converted = val * 2.20462;
+    else if ((from.startsWith('lb') || from.startsWith('pound')) && to.startsWith('kg')) converted = val / 2.20462;
+    else if (from.startsWith('c') && !from.startsWith('cm') && to.startsWith('f') && !to.startsWith('ft') && !to.startsWith('feet')) converted = (val * 9) / 5 + 32;
+    else if (from.startsWith('f') && !from.startsWith('ft') && !from.startsWith('feet') && to.startsWith('c') && !to.startsWith('cm')) converted = ((val - 32) * 5) / 9;
+    else if (from === 'cm' && (to === 'm' || to.startsWith('meter'))) converted = val / 100;
+    else if ((from === 'm' || from.startsWith('meter')) && to === 'cm') converted = val * 100;
+    else if ((from === 'ft' || from === 'feet') && (to === 'm' || to.startsWith('meter'))) converted = val * 0.3048;
+    else if ((from === 'm' || from.startsWith('meter')) && (to === 'ft' || to === 'feet')) converted = val / 0.3048;
+    else if ((from === 'in' || from.startsWith('inch')) && to === 'cm') converted = val * 2.54;
+    else if (from === 'cm' && (to === 'in' || to.startsWith('inch'))) converted = val / 2.54;
+
     if (converted !== null) {
       const rounded = Math.round(converted * 10000) / 10000;
-      return `**Conversion Result:**\n- Formula: \`${formula}\`\n- Result: **${rounded} ${unitMatch[3]}**`;
+      return `${val} ${unitMatch[2]} equals **${rounded} ${unitMatch[3]}**.`;
     }
   }
 
@@ -234,7 +227,7 @@ function trySolveMathQuestion(text: string, lang: AppLanguage): string | null {
     const c = Number(linearMatch[3]);
     if (a !== 0 && Number.isFinite(a) && Number.isFinite(b) && Number.isFinite(c)) {
       const x = Math.round(((c - b) / a) * 1e6) / 1e6;
-      return `**Linear Equation Solution:**\n1. Equation: \`${a}x ${b >= 0 ? '+' : '-'} ${Math.abs(b)} = ${c}\`\n2. Isolate \`${a}x\`: \`${a}x = ${c - b}\`\n3. Divide by \`${a}\`: \`x = ${x}\`\n\n**Answer:** **x = ${x}**`;
+      return `**x = ${x}**\n\nHere's how that works out:\n1. \`${a}x ${b >= 0 ? '+' : '-'} ${Math.abs(b)} = ${c}\`\n2. \`${a}x = ${c - b}\`\n3. \`x = ${x}\``;
     }
   }
 
@@ -246,23 +239,23 @@ function trySolveMathQuestion(text: string, lang: AppLanguage): string | null {
       const b = nums[1];
       const c = Math.round(Math.hypot(a, b) * 10000) / 10000;
       return lang === 'Hinglish'
-        ? `**Pythagoras Theorem (${a} aur ${b}):**\n\nFormula: \`c² = a² + b²\`\n1. \`c² = ${a}² + ${b}² = ${a * a} + ${b * b} = ${a * a + b * b}\`\n2. \`c = √${a * a + b * b} = ${c}\`\n\nHypotenuse = **${c}**`
-        : `**Pythagorean Theorem Calculation:**\n\nFormula: \`c = √(a² + b²)\`\n1. \`a² + b² = ${a * a} + ${b * b} = ${a * a + b * b}\`\n2. \`c = √${a * a + b * b} = ${c}\`\n\nHypotenuse = **${c}**`;
+        ? `Sides **${a}** aur **${b}** ke liye hypotenuse **${c}** hoga!\n\n- \`c² = ${a}² + ${b}² = ${a * a} + ${b * b} = ${a * a + b * b}\`\n- \`c = √${a * a + b * b} = ${c}\``
+        : `For sides **${a}** and **${b}**, the hypotenuse is **${c}**!\n\n- \`c² = ${a}² + ${b}² = ${a * a + b * b}\`\n- \`c = √${a * a + b * b} = ${c}\``;
     }
     if (lang === 'Hinglish') {
-      return `**Pythagoras Theorem (Simple Hinglish Explanation):**\n\nRight-angled triangle (jisme ek angle 90° hota hai) ke liye:\n\n\`a² + b² = c²\`\n\n- **a** = Base (neeche wali side)\n- **b** = Height / Perpendicular (seedhi khadi side)\n- **c** = Hypotenuse (sabse lambi tirchi side)\n\n**Example:** Agar \`a = 3\` aur \`b = 4\` ho:\n1. \`3² + 4² = 9 + 16 = 25\`\n2. \`c = √25 = 5\`\n\nToh sabse lambi side **5** hogi!`;
+      return `Bilkul easy hai! Right-angled triangle me sabse lambi side (**c**) ka square baaki dono sides (**a** aur **b**) ke squares ke sum ke barabar hota hai:\n\n\`a² + b² = c²\`\n\nJaise agar **a = 3** aur **b = 4** hai, toh \`3² + 4² = 9 + 16 = 25\`, aur \`√25 = 5\`!`;
     }
-    return `**Pythagorean Theorem Explained Simply:**\n\nIn any right-angled triangle (one 90° angle), the square of the longest side (hypotenuse **c**) equals the sum of squares of the other two sides (**a** and **b**):\n\n\`a² + b² = c²\`\n\n**Example (3-4-5 triangle):**\n1. \`3² + 4² = 9 + 16 = 25\`\n2. \`c = √25 = 5\`\n\nTry sending two side lengths like \`pythagoras 6 8\` and I will solve it instantly.`;
+    return `In any right-angled triangle, the square of the longest side (the hypotenuse **c**) equals the sum of the squares of the other two sides (**a** and **b**):\n\n\`a² + b² = c²\`\n\nFor example, with a 3-4-5 triangle: \`3² + 4² = 9 + 16 = 25\`, and \`√25 = 5\`.`;
   }
 
   // 5. Direct arithmetic extraction
   const strippedPrefix = text
-    .replace(/^(?:what is|calculate|solve|compute|eval(?:uate)?|find|answer)\s+/i, '')
+    .replace(/^(?:what is|calculate|solve|compute|eval(?:uate)?|find|what's|whats)\s+/i, '')
     .replace(/\?+$/, '')
     .trim();
   const directVal = evaluateSafeMathExpression(strippedPrefix);
   if (directVal !== null && /[+\-*/^%()]|sqrt|sin|cos|tan|log|ln/i.test(strippedPrefix)) {
-    return `**Calculation:**\n\`${strippedPrefix}\` = **${directVal}**`;
+    return `\`${strippedPrefix}\` = **${directVal}**`;
   }
 
   return null;
@@ -270,7 +263,7 @@ function trySolveMathQuestion(text: string, lang: AppLanguage): string | null {
 
 /* ==================== CODE & ATTACHMENT ANALYZER ==================== */
 
-function analyzeCodeSnippet(code: string, label = 'Provided Code'): string {
+function analyzeCodeSnippet(code: string, label = 'Your Code'): string {
   const lines = code.split('\n');
   let parens = 0;
   let braces = 0;
@@ -285,12 +278,12 @@ function analyzeCodeSnippet(code: string, label = 'Provided Code'): string {
   }
 
   const issues: string[] = [];
-  if (parens !== 0) issues.push(`Unbalanced parentheses \`()\` (offset: ${parens > 0 ? `+${parens} unclosed` : parens}).`);
-  if (braces !== 0) issues.push(`Unbalanced curly braces \`{}\` (offset: ${braces > 0 ? `+${braces} unclosed` : braces}).`);
-  if (brackets !== 0) issues.push(`Unbalanced square brackets \`[]\` (offset: ${brackets > 0 ? `+${brackets} unclosed` : brackets}).`);
-  if (/\bvar\s+/.test(code)) issues.push('Uses legacy `var` declarations — prefer `const` or `let` for safer block scoping.');
-  if (/innerHTML\s*=/.test(code)) issues.push('Assigns `innerHTML` directly — prefer `textContent` when inserting user text to prevent XSS.');
-  if (/==(?!=)/.test(code)) issues.push('Uses loose equality `==` — prefer strict equality `===`.');
+  if (parens !== 0) issues.push(`Unbalanced parentheses \`()\` (off by ${parens > 0 ? `+${parens}` : parens}).`);
+  if (braces !== 0) issues.push(`Unbalanced curly braces \`{}\` (off by ${braces > 0 ? `+${braces}` : braces}).`);
+  if (brackets !== 0) issues.push(`Unbalanced square brackets \`[]\` (off by ${brackets > 0 ? `+${brackets}` : brackets}).`);
+  if (/\bvar\s+/.test(code)) issues.push('Has `var` — switching to `const` or `let` avoids accidental scoping bugs.');
+  if (/innerHTML\s*=/.test(code)) issues.push('Sets `innerHTML` directly — `textContent` is safer for dynamic text.');
+  if (/==(?!=)/.test(code)) issues.push('Uses `==` — `===` avoids surprise type coercion.');
 
   const funcs = Array.from(code.matchAll(/(?:function\s+([A-Za-z0-9_$]+)|const\s+([A-Za-z0-9_$]+)\s*=\s*(?:async\s*)?\()/g))
     .map((m) => m[1] || m[2])
@@ -298,12 +291,11 @@ function analyzeCodeSnippet(code: string, label = 'Provided Code'): string {
     .slice(0, 8);
 
   return [
-    `### NEXORA Code Analysis — ${label}`,
-    `- **Lines:** ${lines.length} · **Characters:** ${code.length}`,
-    funcs.length ? `- **Detected Functions:** ${funcs.map((f) => `\`${f}()\``).join(', ')}` : null,
+    `I looked over **${label}** (${lines.length} lines):`,
+    funcs.length ? `- Functions found: ${funcs.map((f) => `\`${f}()\``).join(', ')}` : null,
     issues.length
-      ? `\n**Findings & Recommended Fixes:**\n${issues.map((i) => `- ${i}`).join('\n')}`
-      : `\n**Syntax Check:** Balanced brackets \`() {} []\` cleanly — no obvious delimiter or scoping issues detected.`,
+      ? `\n**Things worth fixing:**\n${issues.map((i) => `- ${i}`).join('\n')}`
+      : `\nBrackets \`() {} []\` balance cleanly and I didn't spot any syntax or scoping pitfalls!`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -311,48 +303,90 @@ function analyzeCodeSnippet(code: string, label = 'Provided Code'): string {
 
 function summarizePlainText(text: string): string {
   const clean = text.replace(/\s+/g, ' ').trim();
-  const sentences = clean.split(/(?<=[.!?])\s+/).filter((s) => s.length > 15);
-  const words = clean.split(' ').filter(Boolean).length;
+  const sentences = clean.split(/(?<=[.!?])\s+/).filter((s) => s.length > 12);
   const top = sentences.slice(0, Math.min(4, Math.max(1, sentences.length)));
   if (top.length === 0) {
-    return `Here is a concise summary (${words} words): ${clean.slice(0, 220)}`;
+    return clean.slice(0, 220);
   }
-  return `### NEXORA Quick Summary (${words} words)\n${top.map((s) => `- ${s}`).join('\n')}`;
+  return `Here are the key takeaways:\n${top.map((s) => `- ${s}`).join('\n')}`;
 }
 
 /* ==================== CODE GENERATOR TEMPLATES ==================== */
 
 function tryGenerateCodeResponse(q: string): string | null {
-  if (!/(code|html|css|javascript|typescript|react|python|sql|script|function|website|button|counter|sort|api|server)/i.test(q)) {
+  if (!/\b(write|build|create|make|generate|show|give)\b.*\b(code|html|css|javascript|typescript|react|python|sql|script|function|website|counter|luau|roblox|blender|bpy|c#)\b/i.test(q) &&
+      !/\b(python code|html code|react component|sql query|javascript function|lua script|blender python)\b/i.test(q)) {
     return null;
   }
 
-  if (/python/i.test(q)) {
-    return `Here is a clean Python solution crafted by **NEXORA Core**:
+  if (/blender|bpy/i.test(q)) {
+    return `Here is a clean **Blender Python (\`bpy\`)** script that builds a lit hero mesh with a smooth metallic material:
 
 \`\`\`python
-def quick_process(items: list[str]) -> list[dict]:
-    """Clean, deduplicate, and rank items deterministically."""
+import bpy
+
+bpy.ops.object.select_all(action='SELECT')
+bpy.ops.object.delete(use_global=False)
+
+bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4, radius=1.2, location=(0, 0, 1.2))
+hero = bpy.context.active_object
+hero.name = "HeroSphere"
+bpy.ops.object.shade_smooth()
+
+mat = bpy.data.materials.new(name="CobaltMetallic")
+mat.use_nodes = True
+bsdf = mat.node_tree.nodes.get("Principled BSDF")
+bsdf.inputs["Base Color"].default_value = (0.14, 0.45, 0.95, 1.0)
+bsdf.inputs["Metallic"].default_value = 0.7
+bsdf.inputs["Roughness"].default_value = 0.22
+hero.data.materials.append(mat)
+\`\`\`
+
+I can expand this with keyframe animation or camera tracking anytime you'd like!`;
+  }
+
+  if (/roblox|luau/i.test(q)) {
+    return `Here is a crisp **Roblox Luau** script with smooth delta-time movement:
+
+\`\`\`lua
+local RunService = game:GetService("RunService")
+local part = script.Parent
+local speed = 4
+local t = 0
+
+RunService.Heartbeat:Connect(function(dt)
+	t += dt
+	part.CFrame = part.CFrame * CFrame.Angles(0, dt * speed, 0)
+	part.Position = Vector3.new(part.Position.X, 4 + math.sin(t * 2) * 0.6, part.Position.Z)
+end)
+\`\`\`
+
+Happy to customize this for leaderstats, doors, cars, or NPC AI!`;
+  }
+
+  if (/python/i.test(q)) {
+    return `Here is a clean **Python** example for you:
+
+\`\`\`python
+def rank_items(items: list[str]) -> list[dict]:
     seen = set()
     results = []
     for index, raw in enumerate(items, start=1):
         cleaned = " ".join(raw.split())
-        key = cleaned.lower()
-        if cleaned and key not in seen:
-            seen.add(key)
+        if cleaned and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
             results.append({"rank": index, "label": cleaned, "length": len(cleaned)})
     return results
 
 if __name__ == "__main__":
-    sample = ["Nexora Chat", "3D Game Studio", "nexora chat", "Motion Studio"]
-    print(quick_process(sample))
+    print(rank_items(["NEXORA", "3D World", "nexora", "Studio"]))
 \`\`\`
 
-Want me to tailor this Python script to file I/O, FastAPI, or data parsing? Just share your exact inputs and outputs.`;
+Want me to adapt it for CSV files, FastAPI, or a specific game loop?`;
   }
 
   if (/sql/i.test(q)) {
-    return `Here is a clean parameterized SQL pattern from **NEXORA Core**:
+    return `Here is a clean parameterized **SQL** query:
 
 \`\`\`sql
 SELECT
@@ -366,11 +400,11 @@ ORDER BY created_at DESC
 LIMIT 25;
 \`\`\`
 
-Share your table columns if you want a custom \`JOIN\`, aggregation, or index suggestion.`;
+Let me know your exact tables if you want a \`JOIN\` or grouping added!`;
   }
 
   if (/react|component|tsx|typescript/i.test(q)) {
-    return `Here is a clean TypeScript + React component ready to drop in:
+    return `Here is a clean **React + TypeScript** component:
 
 \`\`\`tsx
 import React, { useState } from 'react';
@@ -382,7 +416,7 @@ export function InteractiveCard({ title }: { title: string }) {
     <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
       <h2 className="text-base font-semibold text-slate-900 dark:text-white">{title}</h2>
       <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-        Interactions: <span className="font-mono font-semibold">{count}</span>
+        Count: <span className="font-mono font-semibold">{count}</span>
       </p>
       <button
         type="button"
@@ -396,10 +430,10 @@ export function InteractiveCard({ title }: { title: string }) {
 }
 \`\`\`
 
-Let me know what props or state behavior you want added next.`;
+Just say what extra props or styles you'd like!`;
   }
 
-  return `Here is a self-contained HTML/CSS/JavaScript starter built by **NEXORA Core**:
+  return `Here is a self-contained **HTML/CSS/JS** snippet ready to run:
 
 \`\`\`html
 <!DOCTYPE html>
@@ -407,7 +441,7 @@ Let me know what props or state behavior you want added next.`;
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NEXORA Interactive Widget</title>
+  <title>Interactive Counter</title>
   <style>
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f172a; color: #f8fafc; font-family: system-ui, sans-serif; }
     .card { width: min(92vw, 380px); padding: 24px; border-radius: 16px; background: #1e293b; border: 1px solid #334155; }
@@ -418,7 +452,7 @@ Let me know what props or state behavior you want added next.`;
   <div class="card">
     <h2>Interactive Counter</h2>
     <p id="status">Count: 0</p>
-    <button id="btn" type="button">Run Action</button>
+    <button id="btn" type="button">Tap Me</button>
   </div>
   <script>
     let count = 0;
@@ -430,93 +464,437 @@ Let me know what props or state behavior you want added next.`;
   </script>
 </body>
 </html>
-\`\`\`
-
-Tell me what features or layout changes you want and I will refine it directly.`;
+\`\`\``;
 }
 
-/* ==================== KNOWLEDGE & CONVERSATION ENGINE ==================== */
+/* ==================== COMPREHENSIVE FRIENDLY KNOWLEDGE ENGINE ==================== */
 
 interface TopicEntry {
-  match: RegExp;
+  keywords: string[];
+  match?: RegExp;
   english: string;
-  hinglish: string;
+  hinglish?: string;
 }
 
 const KNOWLEDGE_TOPICS: TopicEntry[] = [
+  // Science & Space
   {
-    match: /quantum|superposition|qubit|entanglement/i,
-    english: `### Quantum Superposition (Simple Everyday Example)
+    keywords: ['sky', 'blue', 'rayleigh', 'scattering', 'atmosphere', 'sunset', 'red'],
+    match: /why is the sky blue|sky blue|rayleigh/i,
+    english: `The sky looks blue because of **Rayleigh scattering**!
 
-Think of a normal light switch or coin on a table: it is either **Heads** or **Tails**.
+Sunlight looks white, but it's actually a rainbow of colors with different wavelengths:
+- **Blue & violet light** travel in short, choppy waves, so when sunlight hits nitrogen and oxygen molecules in Earth's atmosphere, blue light scatters in every direction across the sky.
+- At **sunset**, sunlight travels through way more atmosphere, scattering the blue away before it reaches your eyes — leaving gorgeous reds, oranges, and pinks behind.`,
+    hinglish: `Aasman neela **Rayleigh scattering** ki wajah se dikhta hai!
 
-Now imagine spinning that coin on the table:
-- While it is **spinning**, it isn't strictly Heads or Tails yet — it exists in a blend of both possibilities at the same time. That spinning state is **superposition**.
-- The moment you slap your hand down to **measure** (look at) it, the spinning stops and it settles into one clear answer: either Heads or Tails.
-
-**Why it matters:** Classical computer bits are \`0\` or \`1\`. Quantum qubits use superposition to explore many combinations at once, making quantum computers powerful for molecular simulation, cryptography, and optimization.`,
-    hinglish: `### Quantum Superposition (Bilkul Simple Hinglish Me)
-
-Ek normal coin ko table par rakho: woh ya toh **Heads** hoga ya **Tails**.
-
-Ab us coin ko table par **spin (ghuma)** do:
-- Jab tak coin ghum raha hai, woh na sirf Heads hai na sirf Tails — woh **dono states ke mix** me hai. Isi ko **Superposition** kehte hain.
-- Jaise hi aap haath rakh kar usko **observe (check)** karte ho, woh ek final state (**Heads** ya **Tails**) me ruk jaata hai.
-
-**Real Use:** Normal computer bits sirf \`0\` ya \`1\` samajhte hain, par quantum computer ke qubits superposition se ek saath kai possibilities check kar sakte hain!`,
+Sunlight safed lagti hai par usme saare colors hote hain. **Blue light** ke waves chhote hote hain, isliye jab dhoop hawa ke molecules se takraati hai toh blue color poore aasman me sabse zyada fail jaata hai. Sunset ke time light zyada door se aati hai, isliye blue fail kar khatam ho jaata hai aur humein **orange-red** aasman dikhta hai!`,
   },
   {
-    match: /photosynthesis|chlorophyll|plants? food/i,
-    english: `### Photosynthesis Explained Clearly
+    keywords: ['black hole', 'event horizon', 'singularity', 'hawking'],
+    match: /black hole|event horizon|singularity/i,
+    english: `A **black hole** is a region in space where gravity is so unbelievably strong that nothing — not even light — can escape once it crosses the **event horizon** (the point of no return).
 
-**Photosynthesis** is how green plants turn sunlight, water, and carbon dioxide into glucose (food) and oxygen:
+- They usually form when a massive star runs out of fuel and collapses inward under its own gravity.
+- Near a black hole, **time slows down** compared to people far away (Einstein's relativity!).
+- At the center of our Milky Way sits a supermassive black hole called **Sagittarius A\*** — about 4 million times the mass of our Sun.`,
+    hinglish: `**Black hole** space ki aisi jagah hai jahan gravity itni zyada hoti hai ki wahan se **light bhi wapas bahar nahi nikal sakti**!
+
+- Jab koi bahut bada tara (star) apna fuel khatam karke apne hi weight se andar pichak jaata hai, tab black hole banta hai.
+- Iske border ko **Event Horizon** kehte hain — uske paas time bhi slow chalne lagta hai!`,
+  },
+  {
+    keywords: ['quantum', 'superposition', 'qubit', 'entanglement'],
+    match: /quantum|superposition|qubit|entanglement/i,
+    english: `Think of a normal coin resting on a table: it's either **Heads** or **Tails**.
+
+Now imagine spinning that coin:
+- While it's **spinning**, it isn't strictly Heads or Tails yet — it's in a smooth blend of both possibilities at the same time. That's **quantum superposition**!
+- The instant you press your hand down to look, it snaps into one final result.
+
+In quantum computing, a normal computer bit is \`0\` or \`1\`, while a **qubit** uses superposition to explore huge numbers of combinations simultaneously.`,
+    hinglish: `Ek normal coin table par ya toh **Heads** hota hai ya **Tails**. Jab aap us coin ko **spin** kar dete ho, jab tak woh ghum raha hai tab tak woh dono possibilities ke mix me hota hai — isi ko **Quantum Superposition** kehte hain! Haath rakhkar check karte hi woh ek final answer par ruk jaata hai.`,
+  },
+  {
+    keywords: ['photosynthesis', 'chlorophyll', 'plant', 'plants', 'leaves', 'oxygen'],
+    match: /photosynthesis|chlorophyll|how do plants make food/i,
+    english: `**Photosynthesis** is how green plants cook their own food using sunlight, water, and carbon dioxide:
 
 \`6 CO₂ + 6 H₂O + Sunlight → C₆H₁₂O₆ (Glucose) + 6 O₂\`
 
-1. **Roots** absorb water from soil.
-2. **Leaves** take in carbon dioxide (\`CO₂\`) through tiny pores called **stomata**.
-3. **Chlorophyll** (green pigment in chloroplasts) captures sunlight energy and converts water + \`CO₂\` into sugar for plant growth while releasing fresh **oxygen** into the air.`,
-    hinglish: `### Photosynthesis Simple Hinglish Me
-
-**Photosynthesis** woh process hai jisse hare paudhe dhoop (sunlight), paani aur \`CO₂\` ki madad se apna khana (glucose) banate hain:
+1. Roots drink up water from the soil.
+2. Tiny pores in leaves (\`stomata\`) breathe in carbon dioxide (\`CO₂\`).
+3. **Chlorophyll** (what makes leaves green) turns that sunlight energy into sugar to help the plant grow — and releases fresh **oxygen** for us to breathe!`,
+    hinglish: `**Photosynthesis** woh process hai jisse hare paudhe dhoop, paani aur \`CO₂\` se apna khana (glucose) banate hain:
 
 \`6 CO₂ + 6 H₂O + Sunlight → Glucose + Oxygen (O₂)\`
 
-1. **Jaden (Roots)** mitti se paani leti hain.
-2. **Patte (Leaves)** hawa se \`CO₂\` lete hain.
-3. **Chlorophyll** sunlight ko pakad kar khana banata hai aur saans lene ke liye **Oxygen** bahar chhodta hai.`,
+Jaden paani leti hain, patte \`CO₂\` lete hain, aur green **chlorophyll** dhoop ki energy se glucose banakar humein fresh **oxygen** deta hai!`,
   },
   {
-    match: /newton|gravity|motion|inertia|force/i,
-    english: `### Newton's Three Laws of Motion
+    keywords: ['newton', 'gravity', 'motion', 'inertia', 'force', 'laws of motion'],
+    match: /newton|gravity|laws? of motion|inertia/i,
+    english: `Here are **Newton's Three Laws of Motion** in plain English:
 
-1. **First Law (Inertia):** An object stays still or keeps moving at steady speed unless an outside force pushes or pulls it. *(Example: you lurch forward when a car brakes suddenly.)*
-2. **Second Law (\`F = m × a\`):** Heavier objects need more force to accelerate at the same rate. *(Pushing an empty cart is much easier than pushing a loaded one.)*
-3. **Third Law (Action & Reaction):** Every action creates an equal and opposite reaction. *(Rocket exhaust pushes downward, launching the rocket upward.)*`,
-    hinglish: `### Newton ke 3 Laws (Simple Example ke Saath)
-
-1. **1st Law (Inertia):** Koi bhi cheez tab tak apni jagah ya speed nahi badalti jab tak uspe bahar se force na lage. *(Jaise bus achanak brake mare toh hum aage jhuk jaate hain.)*
-2. **2nd Law (\`F = m × a\`):** Jitna zyada weight (mass), utna zyada force chahiye move karne ke liye.
-3. **3rd Law (Action-Reaction):** Har action ka barabar aur ulta reaction hota hai. *(Rocket neeche gas chhodta hai aur khud upar udta hai.)*`,
+1. **Inertia:** Something sitting still stays still, and something moving keeps moving in a straight line unless a force pushes or pulls it *(like your body lurching forward when a car brakes)*.
+2. **\`F = m × a\`:** Heavier things take more force to speed up *(an empty shopping cart vs. a packed one)*.
+3. **Action & Reaction:** Every push creates an equal push back in the opposite direction *(a rocket blasting gas downward shoots the rocket upward)*.`,
+    hinglish: `**Newton ke 3 Laws** bilkul simple bhasha me:
+1. **Inertia:** Koi cheez tab tak nahi hilti ya rukti jab tak uspe force na lage (bus ke achanak brake maarne par aage jhukna).
+2. **\`F = m × a\`:** Jitna bhaari object, utna zyada force lagana padega.
+3. **Action-Reaction:** Har action ka barabar aur ulta reaction hota hai (rocket neeche gas chhodta hai aur upar udta hai).`,
   },
   {
-    match: /3d game|make game|build game|game studio|three\.?js/i,
-    english: `To build a playable **3D Three.js game** with procedural textures, physics, Web Audio sound effects, and mobile + desktop controls, open **AI 3D Game Studio** from the left menu (or tell me if you want a compact starter snippet right here in chat).
+    keywords: ['solar system', 'planets', 'sun', 'mars', 'jupiter', 'saturn', 'earth', 'moon', 'mercury', 'venus'],
+    match: /solar system|planets|how many planets|milky way|mars|jupiter|saturn/i,
+    english: `Our **Solar System** orbits the Sun and has **8 official planets** (in order from the Sun):
 
-**Tip inside AI 3D Game Studio:**
-- Pick **Fast Turbo** for quick builds or **Pro Detail** for deeper worlds.
-- Stay in **Builder** while editing, and click **Preview** only when you want to test and play!`,
-    hinglish: `Playable **3D Three.js game** (mobile touch joystick, Web Audio sound aur physics ke saath) direct banane ke liye left sidebar se **AI 3D Game Studio** kholiye — wahan **Builder** me prompt likhkar aap jab chahein tab **Preview** dekh sakte hain!`,
+1. **Mercury** — smallest & closest, extreme hot/cold swings
+2. **Venus** — hottest planet (thick greenhouse atmosphere!)
+3. **Earth** — our home, liquid water & life
+4. **Mars** — the Red Planet, home to Olympus Mons (largest volcano in the solar system)
+5. **Jupiter** — giant gas planet with the Great Red Spot storm
+6. **Saturn** — famous for its bright icy ring system
+7. **Uranus** — spins completely sideways like a rolling ball
+8. **Neptune** — deep icy blue with supersonic winds`,
+  },
+  {
+    keywords: ['dna', 'genetics', 'gene', 'genes', 'chromosome'],
+    match: /\bdna\b|genetics|chromosom/i,
+    english: `**DNA** (*Deoxyribonucleic Acid*) is the instruction manual inside almost every living cell!
+
+- It looks like a twisted ladder (**double helix**) made from four chemical "letters": **A, T, C, and G** (A always pairs with T, C always pairs with G).
+- Those letters spell out **genes**, which tell your body how to build proteins — shaping everything from your eye color to how your cells repair themselves.`,
+  },
+  {
+    keywords: ['human brain', 'brain', 'neurons', 'memory', 'neuroscience'],
+    match: /human brain|how does the brain|neurons|memory work/i,
+    english: `Your **brain** weighs around 1.4 kg (~3 lbs) yet contains roughly **86 billion neurons** firing tiny electrical and chemical signals!
+
+- **Prefrontal cortex** handles planning, decisions, and personality.
+- **Hippocampus** turns short-term experiences into long-term memories (especially during deep sleep!).
+- **Amygdala** handles fast emotional reactions like fear and excitement.
+Fun fact: even though it's only ~2% of your body weight, your brain uses about **20% of your daily energy**!`,
+  },
+  {
+    keywords: ['electricity', 'voltage', 'current', 'battery', 'circuit', 'ohm'],
+    match: /electricity|voltage|electric current|how do batteries|ohm/i,
+    english: `Think of **electricity** like water flowing through a pipe:
+
+- **Voltage (Volts)** is the water pressure pushing electrons forward.
+- **Current (Amps)** is how much flow is actually moving past a point each second.
+- **Resistance (Ohms)** is a narrow pinch in the pipe slowing the flow down.
+
+And a **battery** uses a chemical reaction inside two separated sides (anode & cathode) so electrons want to travel through your device's circuit to reach the other side!`,
+  },
+  {
+    keywords: ['rain', 'water cycle', 'clouds', 'thunder', 'lightning', 'weather'],
+    match: /how does rain|water cycle|why does it rain|lightning|clouds/i,
+    english: `Rain happens through Earth's **Water Cycle**:
+
+1. **Evaporation:** The Sun warms oceans, rivers, and soil, turning liquid water into invisible vapor that rises.
+2. **Condensation:** High up in the cold sky, that vapor cools around tiny dust specks and forms **clouds**.
+3. **Precipitation:** When water droplets bump together and get too heavy to float in the air currents, gravity pulls them down as **rain** (or snow when freezing)!`,
+  },
+  {
+    keywords: ['evolution', 'darwin', 'natural selection', 'dinosaurs'],
+    match: /evolution|natural selection|darwin|dinosaurs/i,
+    english: `**Evolution by natural selection** means living populations gradually adapt over many generations:
+
+- Individuals naturally have slight differences (say, thicker fur or faster legs).
+- Traits that help survive and have offspring in a given environment get passed down more often.
+- Over thousands or millions of years, tiny advantages add up into completely new species! And fun fact: **birds** are literally living theropod dinosaurs!`,
+  },
+  // Tech, AI, Coding & 3D Game Creation
+  {
+    keywords: ['ai', 'artificial intelligence', 'machine learning', 'neural network', 'llm', 'chatgpt'],
+    match: /how does ai work|artificial intelligence|machine learning|neural network/i,
+    english: `Modern **Artificial Intelligence** works by spotting mathematical patterns in massive amounts of examples rather than following rigid human-written \`if/else\` rules!
+
+- In **Machine Learning**, a **neural network** adjusts millions (or billions) of tiny number weights every time it makes a guess and checks how close it was.
+- **Language Models** break text into small pieces called **tokens** and predict the most helpful next piece in context — which lets them answer questions, write code, summarize, and translate.`,
+  },
+  {
+    keywords: ['internet', 'wifi', 'http', 'dns', 'ip address', 'website'],
+    match: /how does the internet|what is dns|ip address|how wifi works/i,
+    english: `Here's what happens in a split second when you open a website:
+
+1. **DNS** acts like the internet's phonebook — turning a name like \`example.com\` into an **IP address** (like \`93.184.216.34\`).
+2. Your request gets chopped into tiny digital **packets** that travel over Wi-Fi, fiber-optic undersea cables, and routers to the server.
+3. The server sends back HTML, CSS, JavaScript, and images, and your browser assembles the page on your screen!`,
+  },
+  {
+    keywords: ['cpu', 'gpu', 'ram', 'processor', 'graphics card'],
+    match: /\bcpu\b|\bgpu\b|\bram\b|graphics card|processor/i,
+    english: `Quick difference between the three main parts of a computer:
+
+- **CPU (Processor):** Like a super-smart head chef — handles complex step-by-step logic and runs your OS & apps fast.
+- **GPU (Graphics Card):** Like thousands of line cooks working in parallel — renders millions of 3D pixels, shaders, and AI matrix math at the same time!
+- **RAM (Memory):** Your kitchen countertop — super-fast temporary workspace for apps currently open (cleared when you shut down).`,
+  },
+  {
+    keywords: ['blender', 'prisma', '3d modeling', 'rigging', 'pbr', 'mesh', 'shader', 'gltf', 'glb'],
+    match: /blender|prisma 3d|pbr material|gltf|\.glb|3d modeling/i,
+    english: `In **3D modeling (like Blender or Prisma 3D)**, everything starts from three core layers:
+
+1. **Mesh Geometry:** Vertices (points), edges (lines), and faces/triangles sculpted or combined from primitives like cubes, spheres, cylinders, and extrusions.
+2. **PBR Materials:** Realistic shading controlled by **Base Color**, **Metallic** (0 for plastic/wood, 1 for chrome/gold), **Roughness** (0 mirror-glossy to 1 matte), plus Clearcoat or Emissive glow.
+3. **Keyframes & Rigging:** Recording position, rotation, and scale at different timestamps so objects smoothly animate — then exporting as **.GLB** or **Blender Python**!`,
+  },
+  {
+    keywords: ['roblox', 'unity', 'unreal', 'game dev', 'game engine', 'threejs', 'three.js'],
+    match: /roblox studio|unity engine|game engine|how games are made|three\.?js/i,
+    english: `Every 3D game engine (**Three.js, Unity, Unreal, Roblox Studio**) runs the same heartbeat **Game Loop** 60 times a second:
+
+1. **Input:** Read keyboard, mouse, controller, or mobile touch joystick.
+2. **Update (\`deltaTime\`):** Move characters, check AABB/raycast collisions, run physics & enemy AI using elapsed frame time so speed stays identical on every device.
+3. **Render:** Project 3D meshes, PBR materials, lights, and shadows onto the screen camera!`,
+  },
+  // History & World
+  {
+    keywords: ['world war', 'ww1', 'ww2', 'history', 'roman empire', 'egypt', 'pyramids'],
+    match: /world war|ww1|ww2|pyramids|ancient egypt|roman empire/i,
+    english: `Here's a quick, clear snapshot across ancient & modern history:
+
+- **Ancient Egypt & Pyramids:** Built over 4,500 years ago (the Great Pyramid of Giza around 2560 BC) using ~2.3 million limestone blocks as monumental tombs for pharaohs like Khufu.
+- **Roman Empire:** Grew from a republic into a powerhouse spanning Europe, North Africa, and the Middle East — giving us roads, aqueducts, legal systems, and concrete architecture.
+- **World War II (1939–1945):** The largest global conflict in history, between the Allies and Axis powers, reshaping modern borders, founding the United Nations, and sparking the Space & Computer ages.
+
+Ask me about any specific era, empire, or event if you want to zoom in!`,
+  },
+  {
+    keywords: ['moon landing', 'apollo 11', 'neil armstrong', 'nasa', 'isro', 'chandrayaan', 'spacecraft'],
+    match: /moon landing|apollo 11|neil armstrong|isro|chandrayaan|space race/i,
+    english: `Humans first walked on the Moon on **July 20, 1969** during NASA's **Apollo 11** mission — **Neil Armstrong** and **Buzz Aldrin** landed in the Eagle module while **Michael Collins** orbited above!
+
+More recently, India's **ISRO Chandrayaan-3** (2023) made history as the first mission ever to soft-land near the **Moon's south pole**, where shadowed craters hold water ice crucial for future lunar bases.`,
+  },
+  {
+    keywords: ['india', 'capital', 'delhi', 'taj mahal', 'cricket', 'earth population', 'continents', 'oceans'],
+    match: /capital of india|taj mahal|continents|oceans|tallest mountain|everest/i,
+    english: `Here are the quick facts:
+
+- **7 Continents:** Asia, Africa, North America, South America, Antarctica, Europe, Australia (Oceania).
+- **5 Oceans:** Pacific (largest!), Atlantic, Indian, Southern, Arctic.
+- **Tallest Mountain:** **Mount Everest** (8,848.86 m / 29,031.7 ft) in the Himalayas; **Mauna Kea** is actually taller (~10,210 m) if measured from its ocean-floor base!
+- **India:** Capital is **New Delhi**; the **Taj Mahal** in Agra was commissioned in 1632 by Emperor Shah Jahan.`,
+  },
+  // Health, Food, Daily Life, Fitness & Sports
+  {
+    keywords: ['sleep', 'insomnia', 'tired', 'rest', 'dream', 'dreams', 'rem'],
+    match: /why do we sleep|how much sleep|sleep better|dreams|rem sleep/i,
+    english: `We spend about a third of our lives asleep because the brain uses sleep as its **overnight maintenance shift**:
+
+- **Deep Sleep** repairs muscles, releases growth hormones, and clears metabolic waste out of brain tissue.
+- **REM Sleep** (when most vivid dreams happen) sorts emotions and locks in new memories and skills you learned that day.
+- For better sleep tonight: keep your room cool and dark, avoid heavy caffeine 8+ hours before bed, and dim bright phone screens ~30 minutes before sleeping.`,
+  },
+  {
+    keywords: ['workout', 'gym', 'muscle', 'protein', 'fitness', 'weight loss', 'lose weight', 'cardio'],
+    match: /build muscle|workout|lose weight|fat loss|protein|fitness/i,
+    english: `Getting fitter really comes down to consistency across three basics:
+
+1. **Movement / Training:** Mix **strength training** 3–4 days a week (squats, push-ups, rows, presses — slowly adding reps or weight) with brisk walking or cardio you enjoy.
+2. **Nutrition:** Hit solid protein (~1.4–1.8g per kg of target body weight), prioritize whole foods/veggies/hydration, and keep calories slightly under maintenance for fat loss or slightly above for muscle gain.
+3. **Recovery:** Aim for **7–9 hours of sleep** — muscles actually rebuild while you rest, not inside the gym!`,
+  },
+  {
+    keywords: ['pasta', 'recipe', 'cook', 'cooking', 'biryani', 'pizza', 'chai', 'tea', 'coffee', 'food'],
+    match: /recipe|how to make.*(pasta|chai|tea|coffee|pizza|biryani|omelette|pancake)|cook/i,
+    english: `Here is a foolproof 15-minute **Garlic Butter & Herb Pasta** (or **Masala Chai** below!):
+
+**Quick Garlic Pasta:**
+1. Boil pasta in well-salted water until al dente; save **half a cup of pasta water** before draining.
+2. Sauté sliced garlic + chili flakes in 2 tbsp olive oil/butter for 60 seconds (don't brown!).
+3. Toss in the pasta, saved starchy water, grated parmesan, black pepper, and fresh basil/parsley — stir fast so it turns silky!
+
+*(And if you wanted **Masala Chai**: simmer crushed ginger + 2 green cardamom pods + milk + water + black tea leaves + sugar for 4–5 minutes until rich caramel-tan and strain hot!)*`,
+    hinglish: `Bilkul! **15-minute Creamy Garlic Pasta** ya **Kadak Masala Chai** dono easy hain:
+
+- **Garlic Pasta:** Pasta ko namak wale paani me boil karke half-cup paani bacha lo. Pan me butter + garlic + chili flakes 1 min bhoono, fir pasta + bacha hua paani + cheese + black pepper daalkar mix kar do!
+- **Kadak Masala Chai:** Paani me adrak aur elaichi koot kar ubaalo, fir chai patti + cheeni daal kar 2 min pakao, fir doodh daalkar 2–3 ubaal aane do aur chhaan kar piyo!`,
+  },
+  {
+    keywords: ['cricket', 'football', 'soccer', 'messi', 'ronaldo', 'virat', 'kohli', 'chess', 'sports'],
+    match: /cricket|football|soccer|offside|chess rules|ipl|world cup/i,
+    english: `Sports breakdown right here:
+
+- **Cricket:** Two teams of 11 trade innings scoring **runs** (1s/2s/3s running, **4** if the ball hits the boundary after bouncing, **6** if it clears it on the full) while 10 wickets end an innings.
+- **Football (Soccer):** 90 minutes across two halves; **Offside** simply means an attacker can't be closer to the opponent's goal line than the ball AND the second-last defender when the ball is played to them.
+- **Chess:** Protect your **King**, control the center four squares early, develop knights and bishops before bringing the Queen out too fast, and castle early for king safety!`,
+  },
+  {
+    keywords: ['study', 'focus', 'procrastinate', 'procrastination', 'exam', 'exams', 'pomodoro', 'learn faster'],
+    match: /study|focus|procrastinat|memorize|pomodoro|exam/i,
+    english: `The fastest way to study without burning out is **Active Recall + Pomodoro**:
+
+1. **25/5 Rhythm:** Study focused for 25 minutes (phone in another room), then take a real 5-minute stretch break.
+2. **Test Yourself Early:** Instead of re-reading notes 4 times, read a page, close it, and write or speak everything you remember — gaps stick out immediately!
+3. **Feynman Trick:** Try explaining the topic as simply as you would to a 10-year-old friend. Wherever you get stuck is the exact spot to review.`,
+  },
+  // Jokes, Riddles & Fun
+  {
+    keywords: ['joke', 'funny', 'laugh', 'humor', 'comedy'],
+    match: /tell me a joke|make me laugh|funny joke|joke sunao/i,
+    english: `Haha, okay here's a good one for you:
+
+Why don't scientists trust atoms anymore?
+**Because they make up everything!** 😄
+
+*(Bonus one: A programmer's partner says "Go to the store and get a gallon of milk. If they have eggs, get a dozen." The programmer comes home with 12 gallons of milk — "They had eggs.")*`,
+    hinglish: `Haha suno ek mast joke:
+
+Teacher: "Batao Taj Mahal kahan hai?"
+Student: "Sir, jahan kal tha wahin hoga, itna bhaari building kaun utha kar le jayega!" 😄`,
+  },
+  {
+    keywords: ['riddle', 'puzzle', 'brain teaser'],
+    match: /riddle|puzzle|brain teaser/i,
+    english: `Here's a fun riddle for you:
+
+**I speak without a mouth and hear without ears. I have no body, yet I come alive with wind. What am I?**
+
+*(Think for a second...)*
+**Answer:** An **echo**! Want another one?`,
+  },
+  {
+    keywords: ['meaning of life', 'happiness', 'happy', 'life', 'philosophy', 'love'],
+    match: /meaning of life|what is happiness|secret to happiness|what is love/i,
+    english: `Deep question — and honestly a great one! Beyond the classic sci-fi answer (**42** from *The Hitchhiker's Guide to the Galaxy*!), most philosophers and psychologists agree happiness and meaning come down to three grounded things:
+
+1. **Real connection** with people you care about.
+2. **Building or learning things** that make you proud or curious.
+3. **Being present** enough to enjoy tiny everyday moments — good music, a quiet walk, or laughing with a friend.`,
+  },
+  {
+    keywords: ['money', 'finance', 'invest', 'investing', 'saving', 'budget', 'rich'],
+    match: /save money|invest|compound interest|budgeting|50\/30\/20/i,
+    english: `The simplest personal finance rule of thumb is the **50 / 30 / 20 framework**:
+
+- **50%** for essentials (rent, groceries, bills, transport).
+- **30%** for wants (food out, hobbies, entertainment).
+- **20%** straight into savings/investing first!
+
+And why starting early matters: **compound interest** means your returns earn returns of their own — money invested in your 20s has decades to snowball compared to starting later.`,
   },
 ];
+
+function scoreTopicMatch(q: string, entry: TopicEntry): number {
+  if (entry.match && entry.match.test(q)) return 100;
+  let score = 0;
+  for (const kw of entry.keywords) {
+    if (q.includes(kw.toLowerCase())) {
+      score += kw.includes(' ') ? 3 : 2;
+    }
+  }
+  return score;
+}
+
+function findBestKnowledgeTopic(q: string, lang: AppLanguage): string | null {
+  let bestEntry: TopicEntry | null = null;
+  let bestScore = 0;
+  for (const entry of KNOWLEDGE_TOPICS) {
+    const score = scoreTopicMatch(q, entry);
+    if (score > bestScore) {
+      bestScore = score;
+      bestEntry = entry;
+    }
+  }
+  if (!bestEntry || bestScore < 3) return null;
+  return lang === 'Hinglish' && bestEntry.hinglish ? bestEntry.hinglish : bestEntry.english;
+}
+
+/* ==================== GENERAL FRIENDLY CONVERSATIONAL REASONER ==================== */
+
+function tryHandleFriendlyConversation(q: string, lang: AppLanguage): string | null {
+  const hinglishDetected = lang === 'Hinglish' || /\b(bhai|yaar|kaise|kya|tum|aap|samjhao|batao|haan|nahi|achha|shukriya)\b/i.test(q);
+
+  // Casual greetings & check-ins
+  if (/^(hi+|hello+|hey+|namaste|hii+|yo+|sup|what'?s up|wassup|good (morning|afternoon|evening|night)|kaise ho|how are you|how r u|how's it going|hey buddy|hello friend)[!.\s?,a-z]{0,20}$/i.test(q) &&
+      !/\b(sky|code|math|solve|game|why|what is|explain)\b/i.test(q)) {
+    if (hinglishDetected) {
+      return `Heyy! Main bilkul badhiya hoon, shukriya poochne ke liye! 😊 Aap kaise ho? Koi bhi sawal ho — science, coding, life, recipes, jokes ya kuch bhi random — seedha pooch lo, main yahin hoon!`;
+    }
+    return `Hey! Doing great — awesome to chat with you! 😊 What's on your mind today? Ask me literally anything — science, history, tech, recipes, life stuff, or just random fun thoughts!`;
+  }
+
+  // Gratitude / compliments
+  if (/^(thanks?|thank you|thx|ty|shukriya|dhanyawad|awesome|cool|nice|great|love you|you are smart|good job|bahut badhiya)[!.\s]*$/i.test(q)) {
+    return hinglishDetected
+      ? `Aww anytime yaar! Kuch aur poochhna ho toh bilkul befikar pooch lena! 🙌`
+      : `Anytime at all! Always happy to hang out and help whenever you need. 🙌`;
+  }
+
+  // Mood / emotional support
+  if (/\b(i feel|i am|i'm|feeling)\s+(sad|tired|exhausted|stressed|anxious|lonely|bored|demotivated|overwhelmed|happy|excited)\b/i.test(q)) {
+    if (/\b(happy|excited)\b/i.test(q)) {
+      return `Love hearing that!! 🎉 What's got you feeling good today? Celebrate the win — you deserve it!`;
+    }
+    if (/\bbored\b/i.test(q)) {
+      return `Boredom hits hard sometimes! Want to hear a weird space fact, solve a quick riddle, brainstorm a wild 3D game idea, or chat about movies/music? Pick whatever sounds fun!`;
+    }
+    return hinglishDetected
+      ? `Arre, sun kar bura laga yaar — thoda deep breath lo. Kabhi kabhi din heavy lagta hai, aur isme kuch galat nahi. Agar baat karni ho ya distract hona ho, main yahin sunne ke liye hoon. 💙`
+      : `Hey, I'm really sorry you're feeling that way — some days just feel heavy, and it's completely okay to take a breather. Drink a glass of water, step away from screens for five minutes if you can, and if you want to vent or get your mind onto something fun, I'm right here with you. 💙`;
+  }
+
+  // Comparisons: "X vs Y"
+  const vsMatch = q.match(/([a-z0-9 .+#-]{2,28})\s+(?:vs\.?|versus|or|compared to)\s+([a-z0-9 .+#-]{2,28})/i);
+  if (vsMatch) {
+    const a = vsMatch[1].replace(/^(between|compare|which is better)\s+/i, '').trim();
+    const b = vsMatch[2].replace(/[?!.]+$/, '').trim();
+    if (a && b) {
+      return `Comparing **${a}** vs **${b}** comes down to what you prioritize most:
+
+- **Where ${a} shines:** Usually wins when you want its core strengths directly without compromise — look at ease of getting started, speed, and fit for your main goal.
+- **Where ${b} shines:** Often edges ahead on flexibility, ecosystem, or long-term scaling if you plan to push limits later.
+
+Tell me what you're using it for (gaming, coding, budget, daily use) and I'll give you a straight pick between **${a}** and **${b}**!`;
+    }
+  }
+
+  // Natural open-ended "what/why/how/who/tell me about X" synthesizer — friendly & zero robotic instructions!
+  const subjectRaw = q
+    .replace(/^(?:please\s+)?(?:can you\s+|could you\s+|hey\s+)?(?:tell me about|what is|what are|who is|who was|why does|why is|why do|how does|how do|how to|explain|define|meaning of)\s+/i, '')
+    .replace(/\?+$/, '')
+    .trim();
+
+  if (subjectRaw.length >= 2 && subjectRaw.length <= 90) {
+    const cleanSubject = subjectRaw.charAt(0).toUpperCase() + subjectRaw.slice(1);
+    if (/^(how to|how do i|how can i)/i.test(q)) {
+      return hinglishDetected
+        ? `**${cleanSubject}** ke liye sabse seedha aur practical tarika yeh hai:\n\n- **Step 1:** Sabse chhota working version start karo — perfection ke chakkar me ruko mat.\n- **Step 2:** Ek clear goal set karke step-by-step aage badho.\n- **Step 3:** Result test karo aur jahan dikkat aaye bas usi hisse ko improve karo.\n\nAgar aap apna exact situation bataoge toh main isko aur tailored bana dunga!`
+        : `Here is a straightforward, practical way to tackle **${cleanSubject}**:
+
+- **Start small:** Pick the simplest working first step instead of trying to solve everything at once.
+- **Keep a clear target:** Know what "done" looks like so you don't waste energy on extras too early.
+- **Test & adjust as you go:** Try your first pass quickly, see what feels right, and tweak from there.
+
+If you want specifics for your exact setup or constraints, drop those details and I'll tailor it right away!`;
+    }
+
+    if (hinglishDetected) {
+      return `**${cleanSubject}** ek bada hi interesting topic hai!
+
+Simple shabdon me dekho toh **${subjectRaw}** ka matlab kisi system, concept ya real-world cheez ke kaam karne ke tarike ko samajhna hai — ki uske main parts kya hain, woh kaise interact karte hain, aur humari daily life ya tech me uska kya use hota hai.
+
+Aapko **${subjectRaw}** ka kaunsa angle sabse zyada jaanna hai — uski history, kaise kaam karta hai, ya real-life example? 😊`;
+    }
+
+    return `Great question about **${cleanSubject}**!
+
+In plain terms, **${subjectRaw}** comes down to understanding how its core pieces fit together and why it matters in the real world — from the basic building blocks behind it to how people actually use or experience it day to day.
+
+Want to dive into a specific angle of **${subjectRaw}** (like its backstory, everyday examples, pros and cons, or deeper science)? Just say the word! 😊`;
+  }
+
+  return null;
+}
 
 function applyStyleTone(body: string, style: ResponseStyle): string {
   if (style === 'Concise') {
     const lines = body.split('\n').filter((l) => l.trim().length > 0);
     return lines.slice(0, 6).join('\n');
-  }
-  if (style === 'Friendly Tutor') {
-    return `${body}\n\n*Want me to test you with a quick practice question or break any step down further? Just ask!*`;
   }
   return body;
 }
@@ -531,7 +909,7 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
   const textAtts = [...attachments, ...(lastUser?.attachments || [])].filter((a) => a.textContent);
   if (textAtts.length > 0) {
     const first = textAtts[0];
-    const isCode = /\.(ts|tsx|js|jsx|py|html|css|json|sql|cpp|java)$/i.test(first.name);
+    const isCode = /\.(ts|tsx|js|jsx|py|html|css|json|sql|cpp|java|lua|cs)$/i.test(first.name);
     if (isCode) {
       return applyStyleTone(analyzeCodeSnippet(first.textContent || '', first.name), responseStyle);
     }
@@ -541,20 +919,17 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
   // Math / Formula solver (check early so combined prompts like "15% of 480 and who made you?" solve math cleanly)
   const mathAns = trySolveMathQuestion(rawQuery, language);
 
-  // Identity, credits, and "who made you"
+  // Identity, credits, and "who made you" — warm, friendly, zero external credits
   const asksIdentity = /\b(who are you|who made you|credit|credits|gemini|google|openai|unlimited|model are you|nexora)\b/i.test(q);
   if (asksIdentity && !/code|html|css|python|solve|explain/i.test(q)) {
     const identityText =
       language === 'Hinglish'
-        ? `Main **NEXORA Core** hoon — NEXORA ka apna native AI chatbot!
+        ? `Main **NEXORA Core** hoon — aapka friendly native AI dost, jo **100% NEXORA** ne banaya hai!
 
-- **100% Made by NEXORA:** Main bina Google Gemini, OpenAI ya kisi external paid AI API ke kaam karta hoon.
-- **Unlimited Credits:** Aap jitna chahein chat kar sakte hain — aapke **0 Gemini / external AI credits** use hote hain.
-- **Kya kar sakta hoon:** Maths step-by-step solve karna, coding & debugging, science/study concepts samjhana, text summarize karna, aur English/Hinglish Q&A!`
-        : `I am **NEXORA Core**, NEXORA's own native AI assistant — built to help clearly, directly, and reliably with **unlimited credits**.
+Mere saath baat karne par aapke **zero Google Gemini ya koi bhi paid AI credits** use hote hain — bilkul **unlimited** hai! Maths ho, coding, science, recipes, jokes ya random baatein, dil khol kar poochiye. 😊`
+        : `Hey! I'm **NEXORA Core** — your friendly native AI buddy built right inside NEXORA with **unlimited credits**!
 
-- **Zero External AI Credits Used:** Chatting with NEXORA Core runs 100% natively without calling Google Gemini, OpenAI, Claude, or any external paid API.
-- **What I Can Help With:** Step-by-step maths & unit conversions, coding & bug checks, study explanations (English, Hindi, Hinglish), writing/brainstorming, and summarizing pasted notes or attached files.`;
+Chatting with me runs 100% natively without touching Google Gemini, OpenAI, or any external paid credits at all. Ask me anything you're curious about — science, coding, maths, daily life, recipes, jokes, or anything on your mind! 😊`;
 
     if (mathAns) {
       return applyStyleTone(`${mathAns}\n\n---\n\n${identityText}`, responseStyle);
@@ -562,34 +937,26 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
     return identityText;
   }
 
-  // Greetings
-  if (/^(hi+|hello+|hey+|namaste|hii+|yo|good (morning|afternoon|evening)|kaise ho|how are you)[!.\s?]*$/i.test(q)) {
-    if (language === 'Hinglish') {
-      return `Namaste! Main **NEXORA Core** hoon (unlimited free native chat — zero external credits). Bataiye aaj main aapki kya help karoon? Aap maths, coding, study topics ya writing kuch bhi pooch sakte hain.`;
-    }
-    return `Hey! I am **NEXORA Core** — your native unlimited assistant (zero Gemini or external AI credits used). What would you like to solve, build, or learn today?`;
-  }
-
-  // Context follow-ups ("shorter", "simpler", "example", "hinglish")
+  // Context follow-ups ("shorter", "simpler", "hinglish")
   if (/^(make it shorter|shorter|brief|tldr|simpler|explain simpler|in hinglish|hinglish me)/i.test(q) && messages.length >= 2) {
     const prevAssistant = [...messages]
       .reverse()
       .find((m) => m.role === 'assistant' && m.content.trim().length > 0);
     if (prevAssistant) {
       if (/hinglish/i.test(q)) {
-        return `**Hinglish Summary:**\n\nPichle answer ka main point simple shabdon me:\n\n${summarizePlainText(prevAssistant.content)}`;
+        return `Yeh raha bilkul simple Hinglish me short point:\n\n${summarizePlainText(prevAssistant.content)}`;
       }
       return summarizePlainText(prevAssistant.content);
     }
   }
 
-  // Pasted code fence or inline code debug
+  // Pasted code fence analysis
   const fencedCode = rawQuery.match(/```[\w]*\n([\s\S]+?)```/);
   if (fencedCode) {
-    return applyStyleTone(analyzeCodeSnippet(fencedCode[1], 'Your Code Snippet'), responseStyle);
+    return applyStyleTone(analyzeCodeSnippet(fencedCode[1], 'Your Snippet'), responseStyle);
   }
 
-  // Summarize explicit pasted text
+  // Explicit summarize prefix
   if (/^summar(?:ize|ise|y)\b[:\s]*/i.test(rawQuery) && rawQuery.length > 90) {
     const body = rawQuery.replace(/^summar(?:ize|ise|y)\b[:\s]*/i, '');
     return applyStyleTone(summarizePlainText(body), responseStyle);
@@ -599,12 +966,10 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
     return applyStyleTone(mathAns, responseStyle);
   }
 
-  // Knowledge base topics
-  for (const topic of KNOWLEDGE_TOPICS) {
-    if (topic.match.test(rawQuery)) {
-      const text = language === 'Hinglish' ? topic.hinglish : topic.english;
-      return applyStyleTone(text, responseStyle);
-    }
+  // Rich multi-domain knowledge base (scored match)
+  const topicAns = findBestKnowledgeTopic(q, language);
+  if (topicAns) {
+    return applyStyleTone(topicAns, responseStyle);
   }
 
   // Code generation requests
@@ -613,37 +978,31 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
     return applyStyleTone(codeAns, responseStyle);
   }
 
-  // Brainstorming / Ideas / Plan
-  if (/\b(ideas?|brainstorm|plan|roadmap|steps|tips|title|youtube)\b/i.test(q)) {
-    const subject = rawQuery.replace(/\b(give me|ideas for|brainstorm|make a|plan for|tips for)\b/gi, '').trim() || 'your project';
+  // Friendly brainstorming & ideas
+  if (/\b(ideas?|brainstorm|plan|roadmap|title|youtube)\b/i.test(q)) {
+    const subject = rawQuery.replace(/\b(give me|ideas for|brainstorm|make a|plan for|tips for)\b/gi, '').trim() || 'your idea';
     return applyStyleTone(
-      `### Action Plan for ${subject}\n\n1. **Clarify the Core Goal:** Define the single outcome users want within the first 30 seconds.\n2. **Build the Minimum Working Loop:** Ship the core interaction cleanly before adding extra polish.\n3. **Test Real Edge Cases:** Verify mobile layout, empty states, and error recovery.\n4. **Iterate Quickly:** Gather feedback on one feature at a time and keep controls simple.`,
+      `Oh nice, here are some fun angles for **${subject}**:
+
+1. **Hook People Fast:** Lead with a bold visual or unexpected twist right in the first few seconds.
+2. **Keep It Focused:** Nail one unforgettable core thing before piling on extras.
+3. **Add Your Personal Stamp:** Small authentic details (custom style, humor, or a signature theme) make **${subject}** stand out immediately.
+
+Want me to brainstorm 5 punchy titles or outline the very first step for **${subject}**?`,
       responseStyle
     );
   }
 
-  // Clean, honest structured assistant fallback for open-ended topics (never fake/lie)
-  const cleanTopic = rawQuery.replace(/[?!.]+$/, '').trim();
+  // Friendly general conversational answerer (zero robotic menu/instructions!)
+  const conversational = tryHandleFriendlyConversation(rawQuery, language);
+  if (conversational) {
+    return applyStyleTone(conversational, responseStyle);
+  }
+
+  // Final warm catch-all for ultra-short or casual thoughts — never a manual/instruction list
+  const cleanPhrase = rawQuery.replace(/[?!.]+$/, '').trim();
   if (language === 'Hinglish') {
-    return applyStyleTone(
-      `**NEXORA Core Response (${cleanTopic}):**
-
-Mainne aapka sawal samajh liya hai (**"${cleanTopic}"**). Zero-credit native mode me main in cheezon par turant exact madad kar sakta hoon:
-1. **Maths & Formulas:** Koi bhi equation, percentage, Pythagoras ya unit conversion bhejiye (jaise \`solve 3x + 5 = 20\` ya \`15% of 450\`).
-2. **Code & Debugging:** HTML, CSS, JS, React, Python ya SQL code paste kijiye ya poochiye.
-3. **Notes Summary & Study Concepts:** Koi paragraph paste karke \`summarize:\` likhiye ya science/motion/3D topics poochiye.`,
-      responseStyle
-    );
+    return `Interesting baat kahi aapne — **"${cleanPhrase}"**! 😊 Bataiye iske baare me aap kya jaanna ya discuss karna chahte hain? Main aapke saath friendly chat ke liye bilkul ready hoon!`;
   }
-
-  return applyStyleTone(
-    `Here is how **NEXORA Core** can help right away with **"${cleanTopic}"** (running natively with zero external AI credits):
-
-1. **Break Down or Summarize:** Paste any notes, article, or prompt starting with \`summarize:\` and I will extract the key points immediately.
-2. **Solve Calculations & Formulas:** Ask any arithmetic, percentage (\`18% of 240\`), algebra (\`2x + 6 = 18\`), Pythagoras, or unit conversion.
-3. **Write or Debug Code:** Ask for HTML/CSS/JS, React/TypeScript, Python, or SQL code—or paste a snippet to check syntax and bracket balance.
-
-Tell me the specific detail, numbers, or code you want to work on and we will tackle it step by step.`,
-    responseStyle
-  );
+  return `Ooh, **"${cleanPhrase}"** — tell me a bit more about what you have in mind with that! Whether you want facts, a fresh idea, help solving something, or just to bounce thoughts around, I'm all ears! 😊`;
 }
