@@ -78,6 +78,15 @@ function loadInitialSessions(): ChatSession[] {
 }
 
 export default function App() {
+  const isStandalonePrisma = useMemo(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      return sp.get('studio') === 'prisma3d' || (window.location.hash || '').includes('studio=prisma3d');
+    } catch {
+      return false;
+    }
+  }, []);
+
   const [settings, setSettings] = useState<UserSettings>(loadInitialSettings);
   const [sessions, setSessions] = useState<ChatSession[]>(loadInitialSessions);
   const [activeSessionId, setActiveSessionId] = useState<string>(
@@ -96,8 +105,9 @@ export default function App() {
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (isStandalonePrisma) return;
     fetchProviders().then(setProviders).catch(() => {});
-  }, []);
+  }, [isStandalonePrisma]);
 
   // Sync theme to documentElement
   useEffect(() => {
@@ -284,6 +294,10 @@ export default function App() {
     abortControllerRef.current?.abort();
     setIsStreaming(false);
   };
+
+  if (isStandalonePrisma) {
+    return <PrismaStudioView standalone />;
+  }
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#090D16] dark:text-slate-100">

@@ -2505,6 +2505,8 @@ Deliver complete executable Blender Python scripts separated STRICTLY by === FIL
 - scripts/build_game_world.py (clears scene, procedurally sculpts hero model, modular track/arena environment, PBR Principled BSDF materials, COL_* AABB collision proxies, empty spawn markers, lighting rig, and automatic .glb GLTF export helper ready for Unity/Three.js/Godot)
 - scripts/game_logic_controller.py (clean Python frame-delta gameplay/animation loop & physics rig controller for UPBGE / interactive Blender viewport playback)
 - README_BLENDER.md (optional Blender 4.x reference notes)`,
+        canvas2d: `Target Engine: HTML5 2D CANVAS. Deliver complete single-file index.html under === FILE: index.html === with delta-time loop, touch joystick, and Web Audio SFX.`,
+        webapp: `Target Engine: FULL WEB APP. Deliver complete single-file index.html under === FILE: index.html === with responsive UI and localStorage state.`,
       };
 
       const multiSystemInstruction = `You are a Principal 3D Engine Architect specializing in ${engineSpec.label}.

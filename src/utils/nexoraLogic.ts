@@ -2087,39 +2087,47 @@ export function parseDialogueLines(
 export const GAME_STUDIO_PRESETS: GamePresetSpec[] = [
   {
     id: 'neon-drift',
-    title: 'Midnight Apex Drift',
+    title: 'Midnight Apex Racing',
     genre: '3D Racing',
+    creationKind: 'game',
+    engine: 'threejs',
     cameraView: 'Chase Cam',
     difficulty: 'Balanced',
     prompt:
-      'Build an ultra-realistic 3D street racing game with a sculpted multi-part metallic supercar (curved chassis, clearcoat car paint, tinted cockpit glass, spinning alloy rims with rubber tires, headlights, brake lights), rain-slicked procedural wet asphalt highway with specular reflections and curb shoulders, smooth traffic sedans to dodge with AABB collisions, nitro boost orbs, synthesized turbo/tire-screech Web Audio SFX, speedometer HUD, and virtual steering thumbstick + boost button.',
-  },
-  {
-    id: 'obsidian-arena',
-    title: 'Colosseum Steel Duel',
-    genre: '3D Action',
-    cameraView: 'Third-Person',
-    difficulty: 'Balanced',
-    prompt:
-      'Build an ultra-realistic third-person 3D medieval gladiator arena combat game with sculpted curved stone colosseum walls, procedural sandstone terrain and marble pillars, articulated plated knight hero (helmet visor, shoulder pauldrons, cape, metallic broadsword swing), patrolling armored bots with round shields and AI chase/knockback, golden-hour natural sunlight + rim shadows, metallic blade clash Web Audio SFX, and virtual joystick + attack/dash touch controls.',
+      'Build an ultra-realistic 3D street racing game with a sculpted multi-part metallic supercar, procedural asphalt highway, traffic rivals to dodge with AABB collisions, nitro boost orbs, turbo Web Audio SFX, speedometer HUD, and mobile touch steering + boost.',
   },
   {
     id: 'crystal-island',
     title: 'Emerald Cove Survival',
-    genre: '3D Adventure',
+    genre: '3D Survival',
+    creationKind: 'game',
+    engine: 'threejs',
     cameraView: 'Third-Person',
-    difficulty: 'Relaxed',
+    difficulty: 'Balanced',
     prompt:
-      'Build an ultra-realistic 3D coastal island adventure with smooth displaced heightmap beaches and cliffs, reflective ocean water plane, sculpted curved coconut palm trunks with arched fronds, mossy granite boulders, radiant hovering mineral crystals, patrolling stone sentinels to evade or leap over, warm tropical daylight + atmospheric sea mist, procedural breeze & crystal pickup chimes, and virtual thumbstick + jump touch controls.',
+      'Build an outdoor sunny sculpted 3D tropical coastal island survival game with palm trees, reflective ocean shore, glowing mineral crystals to collect, patrolling stone sentinels, jump & dash mechanics, daylight shadows, and touch thumbstick controls.',
   },
   {
-    id: 'cyber-parkour',
-    title: 'Skyline Vault Runner',
-    genre: '3D Parkour',
-    cameraView: 'First-Person',
-    difficulty: 'Hardcore',
+    id: 'neon-blaster-2d',
+    title: 'Cyber Pulse Blaster',
+    genre: '2D Shooter',
+    creationKind: 'game2d',
+    engine: 'canvas2d',
+    cameraView: 'Third-Person',
+    difficulty: 'Balanced',
     prompt:
-      'Build an ultra-realistic first-person 3D high-altitude rooftop parkour runner across detailed steel-truss & brushed concrete skyscraper decks above deep atmospheric twilight mist, beveled glass skylights, swept-beam security drones & laser gates, spring jump pads, holographic checkpoint beacons, crisp wind & landing thud Web Audio SFX, and touch thumbstick + jump/sprint controls alongside WASD + Space + Mouse look.',
+      'Build a sculpted reflective HTML5 2D Canvas arcade space shooter with laser blasters, enemy drone waves, explosion particles, combo multiplier, synthesized laser SFX, and responsive touch joystick + fire button.',
+  },
+  {
+    id: 'beat-sequencer-app',
+    title: 'Beat Sequencer & Synth',
+    genre: 'Web App',
+    creationKind: 'webapp',
+    engine: 'webapp',
+    cameraView: 'Auto',
+    difficulty: 'Balanced',
+    prompt:
+      'Build a functional multi-track reflective studio 16-step beat maker and Web Audio drum sequencer web app with Kick, Snare, Hi-Hat, Clap, Bassline tracks, BPM tempo slider, preset patterns, and local storage saving.',
   },
 ];
 
@@ -2198,10 +2206,10 @@ export function validatePlayableGameHtml(html: string): GameQualitySummary {
     /touchstart|pointerdown|joystick|thumbstick|touch-action/i.test(source);
 
   const hasDeltaTime =
-    /getDelta|requestAnimationFrame|performance\.now/i.test(source);
+    /getDelta|requestAnimationFrame|performance\.now|setInterval/i.test(source);
 
   const hasCollisionLogic =
-    /Box3|intersectsBox|collide|collision|aabb|distanceTo/i.test(source);
+    /Box3|intersectsBox|collide|collision|aabb|distanceTo|Math\.hypot/i.test(source);
 
   const lineCount = source ? source.split('\n').length : 0;
 
@@ -2218,6 +2226,11 @@ export function validatePlayableGameHtml(html: string): GameQualitySummary {
 export function repairGeneratedThreeJsHtml(html: string): string {
   let safeHtml = (html || '').trim();
   if (!safeHtml) return safeHtml;
+
+  // Skip Three.js DOM rewrites for standard HTML5 Web Apps or 2D Canvas apps without THREE.
+  if (!/THREE\.|three(?:\.min|\.module)?\.js|from\s+['"]three['"]/i.test(safeHtml)) {
+    return safeHtml;
+  }
 
   // 1. Strip accidental invalid Three.js audio addon imports that fail CORS in sandboxed srcdoc
   safeHtml = safeHtml.replace(
@@ -2267,7 +2280,7 @@ export function repairGeneratedThreeJsHtml(html: string): string {
     );
   }
 
-  // 6. Guard DOM event bindings & audioContext suspend/resume against missing optional HUD elements
+  // 7. Guard DOM event bindings & audioContext suspend/resume against missing optional HUD elements
   safeHtml = safeHtml.replace(
     /document\.(getElementById|querySelector)\s*\(([^)]+)\)\s*\.addEventListener\s*\(/g,
     'document.$1($2)?.addEventListener('
@@ -2277,12 +2290,12 @@ export function repairGeneratedThreeJsHtml(html: string): string {
     'audioContext?.$1('
   );
 
-  // 7. Remove orphan unused <canvas id="..."></canvas> when WebGLRenderer creates its own canvas
+  // 8. Remove orphan unused <canvas id="..."></canvas> when WebGLRenderer creates its own canvas
   if (/new\s+THREE\.WebGLRenderer\s*\(\s*\{(?![^}]*\bcanvas\s*:)/i.test(safeHtml)) {
     safeHtml = safeHtml.replace(/<canvas\b[^>]*>\s*<\/canvas>/gi, '');
   }
 
-  // 8. Ensure HUD overlays stay above the WebGL canvas
+  // 9. Ensure HUD overlays stay above the WebGL canvas
   if (!safeHtml.includes('/* nx-layer-fix */') && /<\/head>/i.test(safeHtml)) {
     safeHtml = safeHtml.replace(
       /<\/head>/i,
@@ -2296,21 +2309,35 @@ export function repairGeneratedThreeJsHtml(html: string): string {
 export function injectPreviewSafetyWrapper(html: string): string {
   const source = (html || '').trim();
   if (!source) {
-    return `<!DOCTYPE html><html><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#09111f;color:#e2e8f0;font-family:system-ui,sans-serif;text-align:center;padding:24px;"><div><h2 style="margin:0 0 8px;font-size:16px;">No Game Source Yet</h2><p style="margin:0;font-size:13px;color:#94a3b8;">Build a 3D game in the Builder tab first, then open Preview.</p></div></body></html>`;
+    return `<!DOCTYPE html><html><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#09111f;color:#e2e8f0;font-family:system-ui,sans-serif;text-align:center;padding:24px;"><div><h2 style="margin:0 0 8px;font-size:16px;">No Game Source Yet</h2><p style="margin:0;font-size:13px;color:#94a3b8;">Build a game or web app in the Builder tab first, then open Preview.</p></div></body></html>`;
   }
 
   const safeHtml = repairGeneratedThreeJsHtml(source);
+
+  // Non-canvas functional Web Apps (Calculator, To-Do, Timer, Quiz, Dashboard, etc.) render pure DOM cleanly without a 3D canvas polling overlay.
+  const isThreeJsScene = /new\s+THREE\.WebGLRenderer|from\s+['"]three['"]|three(?:\.min|\.module)?\.js/i.test(
+    safeHtml
+  );
+  const needsCanvasGuard = isThreeJsScene || /<canvas\b/i.test(safeHtml);
+  if (!needsCanvasGuard) {
+    return safeHtml;
+  }
 
   // If wrapper already injected, return as-is
   if (safeHtml.includes('id="nx-boot-guard"')) {
     return safeHtml;
   }
 
+  const bootTitle = isThreeJsScene ? 'Loading 3D Game Engine...' : 'Loading Canvas Studio...';
+  const bootSub = isThreeJsScene
+    ? 'Initializing Three.js scene and controls'
+    : 'Initializing interactive canvas';
+
   const safetyOverlay = `
 <div id="nx-boot-guard" style="position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#09111f;color:#f8fafc;font-family:system-ui,sans-serif;padding:24px;text-align:center;transition:opacity .25s ease;">
   <div id="nx-boot-spinner" style="width:28px;height:28px;border:3px solid rgba(56,189,248,.25);border-top-color:#38bdf8;border-radius:50%;animation:nxspin .8s linear infinite;"></div>
-  <div id="nx-boot-title" style="font-size:14px;font-weight:600;">Loading 3D Game Engine...</div>
-  <div id="nx-boot-sub" style="font-size:12px;color:#94a3b8;max-width:320px;">Initializing Three.js scene and controls</div>
+  <div id="nx-boot-title" style="font-size:14px;font-weight:600;">${bootTitle}</div>
+  <div id="nx-boot-sub" style="font-size:12px;color:#94a3b8;max-width:320px;">${bootSub}</div>
 </div>
 <style>@keyframes nxspin{to{transform:rotate(360deg)}}</style>
 <script>
@@ -2327,7 +2354,7 @@ export function injectPreviewSafetyWrapper(html: string): string {
     guard.style.opacity='1';
     if(spin)spin.style.display='none';
     if(title)title.textContent='Preview Notice';
-    if(sub)sub.textContent=msg||'3D script failed to initialize. Click Restart or rebuild in Builder.';
+    if(sub)sub.textContent=msg||'Script failed to initialize. Click Restart or rebuild in Builder.';
   }
   window.addEventListener('error',function(e){
     var m=(e&&e.message)||'Script load error';
@@ -2350,7 +2377,7 @@ export function injectPreviewSafetyWrapper(html: string): string {
     }
     checks++;
     if(checks>240){
-      showErr('3D canvas timed out while loading external Three.js CDN. Check connection or tap Restart.');
+      showErr('Canvas timed out while initializing. Click Restart or rebuild in Builder.');
       return;
     }
     requestAnimationFrame(pollCanvas);
@@ -2367,22 +2394,51 @@ export function injectPreviewSafetyWrapper(html: string): string {
 
 /* ==================== MULTI-ENGINE & GITHUB PUBLISH HELPERS ==================== */
 
-export const GAME_ENGINE_CATALOG: Array<{
+export interface EngineCatalogSpec {
   id: GameTargetEngine;
   label: string;
   shortLabel: string;
   language: string;
   fileExt: string;
   supportsWebPreview: boolean;
-}> = [
+}
+
+export const GAME_ENGINE_CATALOG: EngineCatalogSpec[] = [
   {
     id: 'threejs',
-    label: 'Three.js (Web Playable)',
-    shortLabel: 'Three.js Web',
+    label: 'Three.js 3D (WebGL)',
+    shortLabel: 'Three.js 3D',
     language: 'HTML5 / Three.js',
     fileExt: 'html',
     supportsWebPreview: true,
   },
+  {
+    id: 'canvas2d',
+    label: 'HTML5 2D Canvas',
+    shortLabel: 'HTML5 2D Canvas',
+    language: 'HTML5 / 2D Canvas',
+    fileExt: 'html',
+    supportsWebPreview: true,
+  },
+  {
+    id: 'webapp',
+    label: 'Full Web App (HTML/CSS/JS)',
+    shortLabel: 'Full Web App',
+    language: 'HTML5 / CSS / JS',
+    fileExt: 'html',
+    supportsWebPreview: true,
+  },
+  {
+    id: 'blender',
+    label: 'Blender 3D (Python bpy)',
+    shortLabel: 'Blender Python (bpy)',
+    language: 'Python (bpy)',
+    fileExt: 'py',
+    supportsWebPreview: true,
+  },
+];
+
+const LEGACY_ENGINE_SPECS: EngineCatalogSpec[] = [
   {
     id: 'unity',
     label: 'Unity Engine (C#)',
@@ -2399,18 +2455,14 @@ export const GAME_ENGINE_CATALOG: Array<{
     fileExt: 'luau',
     supportsWebPreview: true,
   },
-  {
-    id: 'blender',
-    label: 'Blender 3D (Python bpy)',
-    shortLabel: 'Blender Python',
-    language: 'Python (bpy)',
-    fileExt: 'py',
-    supportsWebPreview: true,
-  },
 ];
 
-export function getEngineSpec(engine?: GameTargetEngine | string) {
-  return GAME_ENGINE_CATALOG.find((e) => e.id === engine) || GAME_ENGINE_CATALOG[0];
+export function getEngineSpec(engine?: GameTargetEngine | string): EngineCatalogSpec {
+  return (
+    GAME_ENGINE_CATALOG.find((e) => e.id === engine) ||
+    LEGACY_ENGINE_SPECS.find((e) => e.id === engine) ||
+    GAME_ENGINE_CATALOG[0]
+  );
 }
 
 export function inferEngineLanguageFromPath(
@@ -2451,7 +2503,7 @@ export function extractMultiFileProject(
   const engineSpec = getEngineSpec(engine);
   const summary =
     summaryMatch?.[1]?.replace(/\s+/g, ' ').trim() ||
-    `Generated complete ${engineSpec.shortLabel} ${creationKind === 'video3d' ? '3D animation/video' : '3D game'} scripts.`;
+    `Generated complete ${engineSpec.shortLabel} ${creationKind === 'video3d' ? '3D animation/video' : creationKind === 'webapp' ? 'web app' : 'game'} scripts.`;
   const setupGuide = setupMatch?.[1]?.replace(/\s+/g, ' ').trim() || '';
 
   // Remove top-level metadata comment markers before splitting file blocks
@@ -2497,9 +2549,11 @@ export function extractMultiFileProject(
           ? creationKind === 'video3d'
             ? 'StarterPlayer/StarterPlayerScripts/CutsceneDirector.client.luau'
             : 'ServerScriptService/GameManager.server.luau'
-          : creationKind === 'video3d'
-            ? 'scripts/render_3d_animation.py'
-            : 'scripts/game_world_builder.py';
+          : engine === 'blender'
+            ? creationKind === 'video3d'
+              ? 'scripts/render_3d_animation.py'
+              : 'scripts/scene_builder.py'
+            : 'index.html';
 
     if (cleanedSingle.length > 20) {
       files.push({
@@ -2518,7 +2572,7 @@ export function validateStudioProjectOutput(
   html: string,
   files: StudioScriptFile[] = []
 ): GameQualitySummary {
-  if (engine === 'threejs') {
+  if (engine === 'threejs' || engine === 'canvas2d' || engine === 'webapp') {
     return validatePlayableGameHtml(html);
   }
 

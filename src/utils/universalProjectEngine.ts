@@ -1,0 +1,1012 @@
+import { synthesizeCompleteThreeJsHtml } from './synthesizeThreeJsGame';
+import {
+  synthesizeCompleteCanvas2dHtml,
+  synthesizeCompleteWebAppHtml,
+} from './synthesizeCanvas2dAndApps';
+import { inferAutoGameCamera, validatePlayableGameHtml } from './nexoraLogic';
+import type {
+  GameCameraView,
+  GameDifficulty,
+  GameQualitySummary,
+  GameSpeedMode,
+  GameTargetEngine,
+  StudioCreationMode,
+  StudioScriptFile,
+  UniversalProjectCategory,
+  UniversalProjectState,
+  UniversalSubArchetype,
+  UniversalThemeMode,
+  UniversalWorldBiome,
+} from '../types/nexora';
+
+const WEB_APP_KEYWORDS: Array<{
+  category: UniversalProjectCategory;
+  subArchetype: UniversalSubArchetype;
+  rx: RegExp;
+  title: string;
+}> = [
+  {
+    category: 'calculator',
+    subArchetype: 'calculator',
+    rx: /\b(calculator|scientific calc|math calc|arithmetic|percentage calc|tip calc|bmi calc)\b/i,
+    title: 'Pro Scientific Calculator',
+  },
+  {
+    category: 'beatmaker',
+    subArchetype: 'piano',
+    rx: /\b(piano|keyboard synth|synthesizer|melody pad|chord pad)\b/i,
+    title: 'NEXORA Web Piano & Synth',
+  },
+  {
+    category: 'beatmaker',
+    subArchetype: 'beatmaker',
+    rx: /\b(beat ?maker|drum ?machine|sequencer|music maker|audio studio|looper|beat studio|midi)\b/i,
+    title: 'NEXORA Beat Sequencer Studio',
+  },
+  {
+    category: 'drawing',
+    subArchetype: 'drawing',
+    rx: /\b(drawing|sketch ?pad|paint app|whiteboard|pixel art|canvas studio|doodle|brush)\b/i,
+    title: 'Creative Canvas & Sketch Studio',
+  },
+  {
+    category: 'photo_editor',
+    subArchetype: 'photo_editor',
+    rx: /\b(photo ?editor|image editor|filter studio|color grad(?:ing|er)|retouch)\b/i,
+    title: 'Studio Photo Filter Lab',
+  },
+  {
+    category: 'timer',
+    subArchetype: 'timer',
+    rx: /\b(timer|pomodoro|stopwatch|countdown|interval clock|alarm)\b/i,
+    title: 'Focus Pomodoro & Stopwatch',
+  },
+  {
+    category: 'quiz',
+    subArchetype: 'quiz',
+    rx: /\b(quiz|trivia|flashcard|exam prep|mcq|test app|study game)\b/i,
+    title: 'Interactive Knowledge Quiz',
+  },
+  {
+    category: 'notes',
+    subArchetype: 'notes',
+    rx: /\b(notes? app|markdown|journal|diary|notebook|memo pad|writing app|rich text)\b/i,
+    title: 'Markdown Notes & Journal',
+  },
+  {
+    category: 'converter',
+    subArchetype: 'converter',
+    rx: /\b(converter|unit convert|currency|temperature|weight|length|exchange rate)\b/i,
+    title: 'Universal Unit & Currency Converter',
+  },
+  {
+    category: 'password_gen',
+    subArchetype: 'password_gen',
+    rx: /\b(password|keygen|passphrase|color palette|palette generator|qr|hash)\b/i,
+    title: 'Password & Color Studio',
+  },
+  {
+    category: 'dashboard',
+    subArchetype: 'weather',
+    rx: /\b(weather|forecast|climate|temperature tracker)\b/i,
+    title: 'Weather & Forecast Workspace',
+  },
+  {
+    category: 'dashboard',
+    subArchetype: 'fitness',
+    rx: /\b(workout|fitness|calorie|gym|step counter|health log|exercise|diet)\b/i,
+    title: 'Fitness & Workout Logbook',
+  },
+  {
+    category: 'todo',
+    subArchetype: 'kanban',
+    rx: /\b(kanban|sprint board|project board|workflow)\b/i,
+    title: 'Kanban Project Board',
+  },
+  {
+    category: 'dashboard',
+    subArchetype: 'dashboard',
+    rx: /\b(dashboard|analytics|metrics|finance|budget|expense|sales)\b/i,
+    title: 'Analytics & Budget Tracker',
+  },
+  {
+    category: 'todo',
+    subArchetype: 'todo',
+    rx: /\b(to-?do|todo|task list|checklist|planner|productivity|reminder|habit)\b/i,
+    title: 'Productivity Task Hub',
+  },
+];
+
+const GAME_KEYWORDS: Array<{
+  category: UniversalProjectCategory;
+  subArchetype: UniversalSubArchetype;
+  rx: RegExp;
+  title: string;
+}> = [
+  {
+    category: 'puzzle',
+    subArchetype: 'snake',
+    rx: /\b(snake|serpent|slither|worm)\b/i,
+    title: 'Neon Venom Snake',
+  },
+  {
+    category: 'runner',
+    subArchetype: 'flappy',
+    rx: /\b(flappy|flap|bird fly|jetpack fly)\b/i,
+    title: 'Sky Wing Flappy Rush',
+  },
+  {
+    category: 'puzzle',
+    subArchetype: 'brick_breaker',
+    rx: /\b(brick ?breaker|breakout|arkanoid|pong|paddle ball)\b/i,
+    title: 'Hyper Brick Breaker',
+  },
+  {
+    category: 'racing',
+    subArchetype: 'supercar',
+    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|bike|driving|open[- ]world driv|lamborghini|ferrari|gta)\b/i,
+    title: 'Apex Supercar Circuit',
+  },
+  {
+    category: 'shooter',
+    subArchetype: 'fps_shooter',
+    rx: /\b(fps|first[- ]?person shoot|sniper|call of duty|valorant|counter[- ]?strike)\b/i,
+    title: 'Vanguard FPS Tactical Strike',
+  },
+  {
+    category: 'shooter',
+    subArchetype: 'space_shooter',
+    rx: /\b(space invader|starfighter|galaga|space shoot|alien shoot|galaxy shoot)\b/i,
+    title: 'Starfighter Orbital Strike',
+  },
+  {
+    category: 'shooter',
+    subArchetype: 'shooter_2d',
+    rx: /\b(shoot(?:er|ing)?|tps|gun|blaster|laser|battle royale|combat|turret|warfare)\b/i,
+    title: 'Vanguard Combat Strike',
+  },
+  {
+    category: 'survival',
+    subArchetype: 'zombie_survival',
+    rx: /\b(zombie|undead|apocalypse|horror|monster|surviv(?:al|e)|island|forest|craft|horde|wilderness)\b/i,
+    title: 'Dawn Horizon Survival',
+  },
+  {
+    category: 'fighting',
+    subArchetype: 'knight_duel',
+    rx: /\b(fight(?:ing|er)?|duel|brawl|arena|gladiator|knight|sword|samurai|ninja|martial|boxing|karate|spider[- ]?man|superhero|hero)\b/i,
+    title: 'Titan Arena Combat',
+  },
+  {
+    category: 'sports',
+    subArchetype: 'soccer',
+    rx: /\b(soccer|football|fifa|goal|penalty|world cup|premier league)\b/i,
+    title: 'Pro Stadium Football',
+  },
+  {
+    category: 'sports',
+    subArchetype: 'basketball',
+    rx: /\b(sport|basketball|nba|dunk|tennis|golf|hockey|cricket|baseball|bowling)\b/i,
+    title: 'Champions Stadium Pro',
+  },
+  {
+    category: 'simulator',
+    subArchetype: 'flight_sim',
+    rx: /\b(simulat(?:or|ion)|flight|pilot|plane|jet|airplane|helicopter|rocket|tycoon|farm|truck|train|boat|ship)\b/i,
+    title: 'Aero Flight & World Sim',
+  },
+  {
+    category: 'runner',
+    subArchetype: 'parkour',
+    rx: /\b(endless runner|runner|parkour|subway|temple|rooftop|vault|dash|sprint|obstacle)\b/i,
+    title: 'Skyline Vault Parkour',
+  },
+  {
+    category: 'platformer',
+    subArchetype: 'platformer_2d',
+    rx: /\b(platformer|side[- ]?scroller|jump|mario|obby|ledge|coin collect|sonic)\b/i,
+    title: 'Horizon Jump Obby',
+  },
+  {
+    category: 'puzzle',
+    subArchetype: 'maze_puzzle',
+    rx: /\b(puzzle|maze|labyrinth|match|tile|logic|memory|tetris|sudoku|sokoban|riddle|chess)\b/i,
+    title: 'Prism Labyrinth 3D',
+  },
+  {
+    category: 'sandbox',
+    subArchetype: 'sandbox_world',
+    rx: /\b(sandbox|open[- ]world|explore|voxel|builder|world|playground|minecraft|free roam|roblox)\b/i,
+    title: 'Infinite Horizon Sandbox',
+  },
+];
+
+const APP_CATEGORIES = new Set<UniversalProjectCategory>([
+  'calculator',
+  'todo',
+  'drawing',
+  'beatmaker',
+  'photo_editor',
+  'dashboard',
+  'timer',
+  'quiz',
+  'notes',
+  'converter',
+  'password_gen',
+  'custom_app',
+]);
+
+export function isWebAppCategory(cat: UniversalProjectCategory): boolean {
+  return APP_CATEGORIES.has(cat);
+}
+
+const STOP_WORDS = new Set([
+  'make',
+  'build',
+  'create',
+  'generate',
+  'design',
+  'write',
+  'develop',
+  'app',
+  'webapp',
+  'website',
+  'game',
+  'play',
+  'playable',
+  'ultra',
+  'realistic',
+  'real',
+  'threejs',
+  'three',
+  'canvas',
+  'html',
+  'html5',
+  'with',
+  'that',
+  'this',
+  'from',
+  'into',
+  'for',
+  'and',
+  'the',
+  'a',
+  'an',
+  'please',
+  'want',
+  'like',
+  'studio',
+  'pro',
+  'mode',
+  'using',
+]);
+
+export function extractPromptKeywords(prompt: string): string[] {
+  const words = (prompt || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
+  return Array.from(new Set(words)).slice(0, 6);
+}
+
+function deriveNiceTitle(prompt: string, fallback: string): string {
+  const cleaned = prompt
+    .replace(
+      /^(?:(?:please|can you|i want to|make me|build me|build|create|make|generate|design|an?|the|with|ultra[- ]?realistic|3d|2d|web\s?app)\s+)+/i,
+      ''
+    )
+    .replace(/\b(please|right now|for me)\b/gi, '')
+    .replace(/[^\w\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return fallback;
+  const words = cleaned.split(' ').filter(Boolean).slice(0, 5);
+  while (
+    words.length > 2 &&
+    /^(in|on|at|with|for|of|by|to|from|and|the|a|an)$/i.test(words[words.length - 1])
+  ) {
+    words.pop();
+  }
+  if (words.length === 0) return fallback;
+  if (words.length === 1 && words[0].length < 4) return fallback;
+  return words
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(' ');
+}
+
+function detectColorPreference(
+  lower: string,
+  prevPrimary?: string,
+  prevAccent?: string
+): { primaryColor: string; accentColor: string } {
+  if (/\b(red|crimson|ferrari|scarlet|flame|spider)\b/.test(lower)) {
+    return { primaryColor: '#dc2626', accentColor: '#f59e0b' };
+  }
+  if (/\b(gold|golden|royal|amber|luxury)\b/.test(lower)) {
+    return { primaryColor: '#d97706', accentColor: '#fde047' };
+  }
+  if (/\b(emerald|green|forest|nature|jade|zombie|football|soccer)\b/.test(lower)) {
+    return { primaryColor: '#10b981', accentColor: '#22d3ee' };
+  }
+  if (/\b(purple|violet|magenta|synthwave|cyber)\b/.test(lower)) {
+    return { primaryColor: '#7c3aed', accentColor: '#f472b6' };
+  }
+  if (/\b(orange|sunset|tangerine|desert|mars|basketball)\b/.test(lower)) {
+    return { primaryColor: '#ea580c', accentColor: '#fbbf24' };
+  }
+  if (/\b(cyan|blue|cobalt|ice|ocean)\b/.test(lower)) {
+    return { primaryColor: '#0284c7', accentColor: '#38bdf8' };
+  }
+  return {
+    primaryColor: prevPrimary || '#2563eb',
+    accentColor: prevAccent || '#06b6d4',
+  };
+}
+
+function detectThemeMode(
+  lower: string,
+  isApp: boolean,
+  prevTheme?: UniversalThemeMode
+): UniversalThemeMode {
+  if (/\b(neon|night|midnight|dark cyberpunk|cyberpunk|cyber|horror|zombie|space|galaxy|mars)\b/.test(lower)) {
+    return /\b(cyber|space|galaxy)\b/.test(lower) ? 'cyber' : 'neon_night';
+  }
+  if (/\b(sunset|golden hour|dusk|evening|desert|canyon)\b/.test(lower)) {
+    return 'sunset';
+  }
+  if (/\b(daylight|sunny|bright|outdoor|beach|island|tropical|stadium|soccer|football|park)\b/.test(lower)) {
+    return 'daylight';
+  }
+  if (/\b(light theme|light mode|white ui|clean light|paper)\b/.test(lower)) {
+    return 'studio_light';
+  }
+  if (/\b(dark mode|dark theme|obsidian|studio dark)\b/.test(lower)) {
+    return 'studio_dark';
+  }
+  if (/\b(emerald|forest|jungle)\b/.test(lower)) {
+    return 'emerald';
+  }
+  if (prevTheme) return prevTheme;
+  return isApp ? 'studio_light' : 'daylight';
+}
+
+function detectWorldBiome(
+  lower: string,
+  category: UniversalProjectCategory,
+  subArchetype: UniversalSubArchetype
+): UniversalWorldBiome {
+  if (/\b(space|mars|moon|galaxy|orbit|planet|cosmos|starship|alien)\b/.test(lower) || subArchetype === 'space_shooter') {
+    return 'space';
+  }
+  if (/\b(snow|winter|ice|arctic|glacier|blizzard|mountain peak)\b/.test(lower)) {
+    return 'snow_peak';
+  }
+  if (/\b(beach|island|ocean|sea|coast|tropical|water|boat)\b/.test(lower)) {
+    return 'coastal';
+  }
+  if (/\b(desert|sand|dune|canyon|egypt|pyramid)\b/.test(lower)) {
+    return 'desert';
+  }
+  if (/\b(stadium|pitch|field|soccer|football|basketball|court|match)\b/.test(lower) || category === 'sports') {
+    return 'stadium';
+  }
+  if (/\b(colosseum|arena|gladiator|dojo|knight|medieval|castle)\b/.test(lower) || category === 'fighting') {
+    return 'colosseum';
+  }
+  if (/\b(cyber|neon grid|matrix|synthwave|tron|sci-?fi|futuristic)\b/.test(lower)) {
+    return 'cyber_grid';
+  }
+  if (/\b(forest|jungle|woods|park|nature|trees|zombie|survival)\b/.test(lower) || category === 'survival') {
+    return 'forest';
+  }
+  if (/\b(city|street|highway|town|rooftop|urban|traffic|subway)\b/.test(lower) || category === 'racing' || category === 'runner') {
+    return 'city';
+  }
+  return 'city';
+}
+
+/**
+ * Determines whether a prompt submitted inside an existing active session is an
+ * incremental tweak ("Add rain", "Switch to dark mode") vs a completely new build request.
+ */
+export function isIncrementalTweakPrompt(
+  prompt: string,
+  prevState?: UniversalProjectState | null
+): boolean {
+  if (!prevState) return false;
+  const lower = (prompt || '').trim().toLowerCase();
+  if (!lower) return true;
+
+  // Explicit refinement phrases
+  if (
+    /^(add|include|enable|upgrade|switch to|change to|make it|increase|reduce|more|less|apply|set|turn on|toggle)\b/.test(
+      lower
+    ) &&
+    !/\b(make|build|create)\s+(a|an|me)\b/.test(lower)
+  ) {
+    // Still treat as fresh if user explicitly names a totally different game/app entity like "switch to chess game"
+    const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
+    const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
+    if (matchedApp && matchedApp.category !== prevState.category) return false;
+    if (matchedGame && matchedGame.category !== prevState.category) return false;
+    return true;
+  }
+
+  // Short modifier-only prompts ("rain", "faster", "hardcore", "sunset lighting", "combo multiplier")
+  const words = lower.split(/\s+/);
+  const modifierOnlyRx =
+    /\b(rain|snow|mist|fog|night|sunset|daylight|dark mode|light mode|faster|turbo|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore)\b/;
+  if (words.length <= 6 && modifierOnlyRx.test(lower)) {
+    const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
+    const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
+    if (!matchedApp && !matchedGame) return true;
+  }
+
+  return false;
+}
+
+export function parseUniversalPrompt(
+  prompt: string,
+  engine: GameTargetEngine,
+  mode: StudioCreationMode,
+  difficulty: GameDifficulty,
+  prevState?: UniversalProjectState | null
+): UniversalProjectState {
+  const text = (prompt || '').trim();
+  const lower = text.toLowerCase();
+
+  const incremental = isIncrementalTweakPrompt(text, prevState);
+  const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
+  const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
+
+  const explicitNewAppIntent =
+    /\b(web ?app|website|dashboard|tracker|manager|planner|tool|utility|calculator|converter|journal|notes app|portfolio|store|shop|crm|kanban|calendar|form)\b/i.test(
+      lower
+    ) && !matchedGame;
+  const explicitNewGameIntent =
+    Boolean(matchedGame) ||
+    /\b(game|3d game|2d game|arcade|playable|boss fight|parkour|obby|level|enemy|enemies|monsters|bullets|weapons|race car)\b/i.test(
+      lower
+    );
+
+  let category: UniversalProjectCategory;
+  let subArchetype: UniversalSubArchetype;
+  let fallbackTitle: string;
+
+  if (incremental && prevState) {
+    category = prevState.category;
+    subArchetype = prevState.subArchetype || (isWebAppCategory(prevState.category) ? 'custom_app' : 'supercar');
+    fallbackTitle = prevState.title;
+  } else if (matchedGame && !matchedApp) {
+    // Explicit game keywords ALWAYS win even if Creation dropdown had been left on Web App
+    category = matchedGame.category;
+    subArchetype = matchedGame.subArchetype;
+    fallbackTitle = matchedGame.title;
+  } else if (matchedApp && !matchedGame) {
+    // Explicit web app keywords ALWAYS win even if Builder was on 3D Game mode
+    category = matchedApp.category;
+    subArchetype = matchedApp.subArchetype;
+    fallbackTitle = matchedApp.title;
+  } else if (matchedGame && matchedApp) {
+    // Both matched (e.g. "Quiz game", "Music rhythm game") — prefer engine/mode hint
+    if (mode === 'webapp' || engine === 'webapp') {
+      category = matchedApp.category;
+      subArchetype = matchedApp.subArchetype;
+      fallbackTitle = matchedApp.title;
+    } else {
+      category = matchedGame.category;
+      subArchetype = matchedGame.subArchetype;
+      fallbackTitle = matchedGame.title;
+    }
+  } else if (explicitNewGameIntent) {
+    category = /\b(fly|plane|jet)\b/.test(lower)
+      ? 'simulator'
+      : /\b(sword|fight|hero|monster)\b/.test(lower)
+        ? 'fighting'
+        : /\b(2d|arcade)\b/.test(lower)
+          ? 'shooter'
+          : 'sandbox';
+    subArchetype =
+      category === 'simulator'
+        ? 'flight_sim'
+        : category === 'fighting'
+          ? 'knight_duel'
+          : category === 'shooter'
+            ? 'shooter_2d'
+            : 'sandbox_world';
+    fallbackTitle = deriveNiceTitle(text, 'NEXORA Interactive Adventure');
+  } else if (mode === 'webapp' || engine === 'webapp' || explicitNewAppIntent) {
+    // Custom bespoke interactive workspace tailored to ANY user web app prompt
+    category = 'custom_app';
+    subArchetype = 'custom_app';
+    fallbackTitle = deriveNiceTitle(text, 'Custom Interactive Workspace');
+  } else if (prevState && wordsCount(text) <= 3 && !/\b(make|build|create)\b/.test(lower)) {
+    category = prevState.category;
+    subArchetype = prevState.subArchetype || 'supercar';
+    fallbackTitle = prevState.title;
+  } else {
+    // Default rich playable 3D adventure matching whatever prompt was typed
+    category = mode === 'game2d' || engine === 'canvas2d' ? 'shooter' : 'sandbox';
+    subArchetype = mode === 'game2d' || engine === 'canvas2d' ? 'shooter_2d' : 'sandbox_world';
+    fallbackTitle = deriveNiceTitle(text, 'Horizon 3D World');
+  }
+
+  const isApp = isWebAppCategory(category);
+  const asks2D =
+    /\b(2d|top-?down|side[- ]?scroller|pixel)\b/.test(lower) ||
+    subArchetype === 'snake' ||
+    subArchetype === 'flappy' ||
+    subArchetype === 'brick_breaker' ||
+    subArchetype === 'pong';
+
+  let resolvedKind: StudioCreationMode;
+  if (isApp) {
+    resolvedKind = 'webapp';
+  } else if (mode === 'video3d' && !/\b(playable|2d|web ?app)\b/.test(lower)) {
+    resolvedKind = 'video3d';
+  } else if ((mode === 'game2d' || engine === 'canvas2d' || asks2D) && !/\b3d\b/.test(lower)) {
+    resolvedKind = 'game2d';
+  } else {
+    resolvedKind = 'game';
+  }
+
+  if (resolvedKind !== 'game2d') {
+    if (subArchetype === 'shooter_2d') {
+      subArchetype = /\b(space|alien|galaxy|star)\b/.test(lower) ? 'space_shooter' : 'fps_shooter';
+    } else if (subArchetype === 'platformer_2d') {
+      subArchetype = 'parkour';
+    }
+  }
+
+  let resolvedEngine: GameTargetEngine;
+  if (isApp) {
+    resolvedEngine = 'webapp';
+  } else if (resolvedKind === 'game2d') {
+    resolvedEngine = 'canvas2d';
+  } else if (engine === 'blender') {
+    resolvedEngine = 'blender';
+  } else {
+    resolvedEngine = 'threejs';
+  }
+
+  const isFreshTopic = !incremental;
+  const title = isFreshTopic
+    ? text.length > 3
+      ? deriveNiceTitle(text, fallbackTitle)
+      : fallbackTitle
+    : prevState?.title || fallbackTitle;
+
+  const themeMode = detectThemeMode(lower, isApp, incremental ? prevState?.themeMode : undefined);
+  const colors = detectColorPreference(
+    lower,
+    incremental ? prevState?.primaryColor : undefined,
+    incremental ? prevState?.accentColor : undefined
+  );
+  const worldBiome = detectWorldBiome(lower, category, subArchetype);
+
+  let weather: UniversalProjectState['weather'] = incremental ? prevState?.weather || 'clear' : 'clear';
+  if (/\b(rain|storm|wet|puddle|drizzle)\b/.test(lower)) weather = 'rain';
+  else if (/\b(snow|blizzard|winter|frost)\b/.test(lower)) weather = 'snow';
+  else if (/\b(mist|fog|volumetric|haze|atmospheric)\b/.test(lower)) weather = 'mist';
+  else if (/\b(clear sky|no rain|sunny)\b/.test(lower)) weather = 'clear';
+
+  const baseSpeed =
+    difficulty === 'Hardcore' ? 28 : difficulty === 'Relaxed' ? 18 : 23;
+  const speedBoost = /\b(faster|speed|turbo|hyper|extreme|nitro)\b/.test(lower) ? 5 : 0;
+  const playerSpeed =
+    incremental && prevState
+      ? Math.min(40, Math.max(14, prevState.playerSpeed + speedBoost))
+      : baseSpeed + speedBoost;
+
+  const baseEnemies =
+    difficulty === 'Hardcore' ? 9 : difficulty === 'Relaxed' ? 4 : 6;
+  const extraEnemies = /\b(more enem|more rival|traffic|swarm|horde|wave|boss)\b/.test(lower)
+    ? 3
+    : 0;
+  const enemyCount =
+    incremental && prevState
+      ? Math.min(18, prevState.enemyCount + extraEnemies)
+      : baseEnemies + extraEnemies;
+
+  const hasBoostTrail =
+    (incremental && Boolean(prevState?.hasBoostTrail)) ||
+    /\b(boost|trail|nitro|spark|flame|glow|particle)\b/.test(lower) ||
+    category === 'racing' ||
+    subArchetype === 'space_shooter' ||
+    subArchetype === 'flight_sim';
+
+  const hasCameraShake =
+    (incremental && Boolean(prevState?.hasCameraShake)) ||
+    /\b(shake|impact|recoil|explosion|cinematic)\b/.test(lower);
+
+  const hasComboMultiplier =
+    (incremental && Boolean(prevState?.hasComboMultiplier)) ||
+    /\b(combo|multiplier|streak|rival|score)\b/.test(lower);
+
+  const cameraView: Exclude<GameCameraView, 'Auto'> =
+    incremental &&
+    prevState?.cameraView &&
+    !/\b(first[- ]?person|fps|chase|isometric|third[- ]?person)\b/.test(lower)
+      ? prevState.cameraView
+      : inferAutoGameCamera(text || category);
+
+  const upgradesSet = new Set<string>(incremental ? prevState?.upgrades || [] : []);
+  if (incremental && prevState && text) {
+    upgradesSet.add(text);
+  }
+
+  const featuresSet = new Set<string>(incremental ? prevState?.features || [] : []);
+  if (weather !== 'clear') featuresSet.add(`${weather} weather`);
+  if (hasBoostTrail) featuresSet.add('boost trail FX');
+  if (hasCameraShake) featuresSet.add('camera shake');
+  if (hasComboMultiplier) featuresSet.add('combo multiplier');
+  if (resolvedKind === 'video3d') featuresSet.add('cinematic orbit cut');
+
+  const promptKeywords = extractPromptKeywords(text);
+
+  return {
+    category,
+    subArchetype,
+    worldBiome,
+    kind: resolvedKind,
+    engine: resolvedEngine,
+    title,
+    rawPrompt: text || prevState?.rawPrompt || title,
+    promptKeywords: promptKeywords.length > 0 ? promptKeywords : prevState?.promptKeywords || [],
+    themeMode,
+    cameraView,
+    difficulty,
+    weather,
+    primaryColor: colors.primaryColor,
+    accentColor: colors.accentColor,
+    playerSpeed,
+    enemyCount,
+    hasBoostTrail,
+    hasCameraShake,
+    hasComboMultiplier,
+    upgrades: Array.from(upgradesSet),
+    features: Array.from(featuresSet),
+    promptHistory: incremental && prevState ? [...prevState.promptHistory, text].filter(Boolean) : [text].filter(Boolean),
+  };
+}
+
+function wordsCount(s: string): number {
+  return s.trim().split(/\s+/).filter(Boolean).length;
+}
+
+function hexToRgbFloatTuple(hex: string): string {
+  const clean = (hex || '#2563eb').replace('#', '');
+  if (clean.length !== 6) return '(0.15, 0.39, 0.92, 1.0)';
+  const r = (parseInt(clean.slice(0, 2), 16) / 255).toFixed(3);
+  const g = (parseInt(clean.slice(2, 4), 16) / 255).toFixed(3);
+  const b = (parseInt(clean.slice(4, 6), 16) / 255).toFixed(3);
+  return `(${r}, ${g}, ${b}, 1.0)`;
+}
+
+export function synthesizeCompleteBlenderPython(state: UniversalProjectState): string {
+  const safeTitle = state.title.replace(/["\\]/g, '');
+  const primaryTuple = hexToRgbFloatTuple(state.primaryColor);
+  const accentTuple = hexToRgbFloatTuple(state.accentColor);
+  const isNight = state.themeMode === 'neon_night' || state.themeMode === 'cyber' || state.themeMode === 'studio_dark';
+  const skyColor = isNight ? '(0.02, 0.04, 0.10)' : '(0.48, 0.72, 0.94)';
+  const sunEnergy = isNight ? '1.8' : '4.5';
+  const isRacing = state.category === 'racing';
+
+  return `# NEXORA Zero-Credit Studio — Complete Blender Python (bpy) Scene Script
+# Title: ${safeTitle}
+# Category: ${state.category} (${state.subArchetype || '3d'}) | Biome: ${state.worldBiome || 'city'} | Theme: ${state.themeMode}
+# Run inside Blender -> Scripting workspace -> Run Script
+
+import bpy
+import math
+from mathutils import Vector
+
+
+def clear_scene():
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.object.delete(use_global=False)
+    for datablock in (bpy.data.meshes, bpy.data.materials, bpy.data.lights, bpy.data.cameras):
+        for item in list(datablock):
+            if item.users == 0:
+                datablock.remove(item)
+
+
+def make_pbr_material(name, base_color, metallic=0.25, roughness=0.35, emission=None, emission_strength=0.0):
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    if bsdf:
+        bsdf.inputs["Base Color"].default_value = base_color
+        bsdf.inputs["Metallic"].default_value = metallic
+        bsdf.inputs["Roughness"].default_value = roughness
+        if "Emission Color" in bsdf.inputs and emission is not None:
+            bsdf.inputs["Emission Color"].default_value = emission
+            bsdf.inputs["Emission Strength"].default_value = emission_strength
+    return mat
+
+
+def setup_world_and_lighting():
+    scene = bpy.context.scene
+    scene.render.engine = 'BLENDER_EEVEE_NEXT' if hasattr(bpy.types, 'ShaderNodeEeveeSpecular') else 'BLENDER_EEVEE'
+    scene.frame_start = 1
+    scene.frame_end = 240
+    scene.render.fps = 30
+
+    world = scene.world or bpy.data.worlds.new("NEXORA_World")
+    scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs[0].default_value = (*${skyColor}, 1.0)
+        bg.inputs[1].default_value = 1.15
+
+    sun_data = bpy.data.lights.new(name="Sun_Key", type='SUN')
+    sun_data.energy = ${sunEnergy}
+    sun_obj = bpy.data.objects.new(name="Sun_Key", object_data=sun_data)
+    scene.collection.objects.link(sun_obj)
+    sun_obj.location = (16.0, -18.0, 26.0)
+    sun_obj.rotation_euler = (math.radians(48), math.radians(15), math.radians(32))
+
+    rim_data = bpy.data.lights.new(name="Rim_Accent", type='AREA')
+    rim_data.energy = 850.0
+    rim_data.color = ${accentTuple}[:3]
+    rim_obj = bpy.data.objects.new(name="Rim_Accent", object_data=rim_data)
+    scene.collection.objects.link(rim_obj)
+    rim_obj.location = (-8.0, 10.0, 7.0)
+    rim_obj.rotation_euler = (math.radians(65), 0.0, math.radians(-135))
+
+
+def build_environment(mats):
+    bpy.ops.mesh.primitive_plane_add(size=140.0, location=(0.0, 0.0, 0.0))
+    ground = bpy.context.active_object
+    ground.name = "Ground_Arena"
+    ground.data.materials.append(mats["ground"])
+
+    for i in range(12):
+        angle = (i / 12.0) * math.tau
+        radius = 24.0
+        px = math.cos(angle) * radius
+        py = math.sin(angle) * radius
+        height = 4.5 + (i % 3) * 2.2
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(px, py, height * 0.5))
+        pillar = bpy.context.active_object
+        pillar.name = f"Landmark_Pillar_{i:02d}"
+        pillar.scale = (1.6, 1.6, height)
+        bpy.ops.object.modifier_add(type='BEVEL')
+        pillar.modifiers["Bevel"].width = 0.08
+        pillar.data.materials.append(mats["pillar"])
+
+    for i in range(6):
+        ring_y = -18.0 + i * 7.5
+        bpy.ops.mesh.primitive_torus_add(
+            major_radius=1.1,
+            minor_radius=0.14,
+            location=(math.sin(i * 0.9) * 4.5, ring_y, 1.8)
+        )
+        ring = bpy.context.active_object
+        ring.name = f"Energy_Ring_{i:02d}"
+        ring.rotation_euler = (math.radians(90), 0.0, 0.0)
+        ring.data.materials.append(mats["accent"])
+        ring.rotation_euler.z = 0.0
+        ring.keyframe_insert(data_path="rotation_euler", frame=1)
+        ring.rotation_euler.z = math.tau * 2.0
+        ring.keyframe_insert(data_path="rotation_euler", frame=240)
+
+
+def build_hero_assembly(mats):
+    hero_root = bpy.data.objects.new("Hero_Root", None)
+    bpy.context.scene.collection.objects.link(hero_root)
+
+    if ${isRacing ? 'True' : 'False'}:
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, 0.62))
+        chassis = bpy.context.active_object
+        chassis.name = "Car_Chassis"
+        chassis.scale = (2.1, 4.4, 0.68)
+        bpy.ops.object.modifier_add(type='BEVEL')
+        chassis.modifiers["Bevel"].width = 0.12
+        chassis.modifiers["Bevel"].segments = 3
+        chassis.data.materials.append(mats["primary"])
+        chassis.parent = hero_root
+
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, -0.25, 1.18))
+        cabin = bpy.context.active_object
+        cabin.name = "Car_Cabin"
+        cabin.scale = (1.62, 2.0, 0.52)
+        bpy.ops.object.modifier_add(type='BEVEL')
+        cabin.modifiers["Bevel"].width = 0.1
+        cabin.data.materials.append(mats["glass"])
+        cabin.parent = hero_root
+
+        for wx, wy in [(-1.05, 1.35), (1.05, 1.35), (-1.05, -1.35), (1.05, -1.35)]:
+            bpy.ops.mesh.primitive_cylinder_add(radius=0.42, depth=0.32, location=(wx, wy, 0.42))
+            wheel = bpy.context.active_object
+            wheel.name = f"Wheel_{wx}_{wy}"
+            wheel.rotation_euler = (0.0, math.radians(90), 0.0)
+            wheel.data.materials.append(mats["tire"])
+            wheel.parent = hero_root
+    else:
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.55, depth=1.35, location=(0.0, 0.0, 1.15))
+        torso = bpy.context.active_object
+        torso.name = "Hero_Torso"
+        torso.data.materials.append(mats["primary"])
+        torso.parent = hero_root
+
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.42, location=(0.0, 0.0, 2.18))
+        head = bpy.context.active_object
+        head.name = "Hero_Head"
+        head.data.materials.append(mats["accent"])
+        head.parent = hero_root
+
+    for f, x, y, rz in [
+        (1, 0.0, -14.0, 0.0),
+        (60, 2.4, -4.0, -0.18),
+        (120, 0.0, 6.0, 0.0),
+        (180, -2.4, 15.0, 0.18),
+        (240, 0.0, 24.0, 0.0),
+    ]:
+        hero_root.location = Vector((x, y, 0.0))
+        hero_root.rotation_euler = (0.0, 0.0, rz)
+        hero_root.keyframe_insert(data_path="location", frame=f)
+        hero_root.keyframe_insert(data_path="rotation_euler", frame=f)
+
+    return hero_root
+
+
+def setup_tracking_camera(hero_root):
+    cam_data = bpy.data.cameras.new("Studio_Camera")
+    cam_data.lens = 35.0
+    cam_obj = bpy.data.objects.new("Studio_Camera", cam_data)
+    bpy.context.scene.collection.objects.link(cam_obj)
+    bpy.context.scene.camera = cam_obj
+
+    constraint = cam_obj.constraints.new(type='TRACK_TO')
+    constraint.target = hero_root
+    constraint.track_axis = 'TRACK_NEGATIVE_Z'
+    constraint.up_axis = 'UP_Y'
+
+    for f, cx, cy, cz in [
+        (1, -6.5, -23.0, 4.5),
+        (120, 6.0, -3.0, 5.2),
+        (240, 0.0, 14.0, 4.0),
+    ]:
+        cam_obj.location = Vector((cx, cy, cz))
+        cam_obj.keyframe_insert(data_path="location", frame=f)
+
+
+def main():
+    clear_scene()
+    mats = {
+        "primary": make_pbr_material("Hero_Primary", ${primaryTuple}, metallic=0.82, roughness=0.22),
+        "accent": make_pbr_material("Neon_Accent", ${accentTuple}, metallic=0.35, roughness=0.2, emission=${accentTuple}, emission_strength=3.2),
+        "ground": make_pbr_material("Arena_Ground", (0.12, 0.16, 0.22, 1.0), metallic=0.1, roughness=0.65),
+        "pillar": make_pbr_material("Architecture_Stone", (0.28, 0.32, 0.38, 1.0), metallic=0.15, roughness=0.5),
+        "glass": make_pbr_material("Tinted_Glass", (0.06, 0.10, 0.18, 1.0), metallic=0.1, roughness=0.08),
+        "tire": make_pbr_material("Rubber_Tire", (0.05, 0.05, 0.06, 1.0), metallic=0.05, roughness=0.85),
+    }
+    setup_world_and_lighting()
+    build_environment(mats)
+    hero = build_hero_assembly(mats)
+    setup_tracking_camera(hero)
+    print(f"NEXORA Blender scene '${safeTitle}' ready for rendering.")
+
+
+if __name__ == "__main__":
+    main()
+`;
+}
+
+export interface UniversalSynthesisResult {
+  title: string;
+  summary: string;
+  html: string;
+  files: StudioScriptFile[];
+  setupGuide: string;
+  engine: GameTargetEngine;
+  creationKind: StudioCreationMode;
+  projectState: UniversalProjectState;
+  quality: GameQualitySummary;
+}
+
+export function synthesizeUniversalProject(
+  params: {
+    prompt: string;
+    engine: GameTargetEngine;
+    creationKind: StudioCreationMode;
+    difficulty: GameDifficulty;
+    cameraView?: GameCameraView;
+    speedMode?: GameSpeedMode;
+  },
+  previousState?: UniversalProjectState | null
+): UniversalSynthesisResult {
+  const projectState = parseUniversalPrompt(
+    params.prompt,
+    params.engine,
+    params.creationKind,
+    params.difficulty,
+    previousState
+  );
+
+  if (params.cameraView && params.cameraView !== 'Auto' && isIncrementalTweakPrompt(params.prompt, previousState)) {
+    projectState.cameraView = params.cameraView;
+  }
+
+  const featureTail =
+    projectState.features.length > 0
+      ? ` with ${projectState.features.join(', ')}`
+      : '';
+
+  if (projectState.kind === 'webapp' || projectState.engine === 'webapp') {
+    const html = synthesizeCompleteWebAppHtml(projectState);
+    const quality = validatePlayableGameHtml(html);
+    return {
+      title: projectState.title,
+      summary: `Built "${projectState.title}" interactive ${projectState.subArchetype?.replace('_', ' ') || projectState.category.replace('_', ' ')} web app (${projectState.themeMode.replace('_', ' ')} theme${featureTail}) — 100% zero-credit HTML5 ready to use and download.`,
+      html,
+      files: [{ path: 'index.html', language: 'html', content: html }],
+      setupGuide: 'Open directly in any browser or deploy to GitHub Pages with one click.',
+      engine: 'webapp',
+      creationKind: 'webapp',
+      projectState,
+      quality,
+    };
+  }
+
+  if (projectState.engine === 'canvas2d' || projectState.kind === 'game2d') {
+    const html = synthesizeCompleteCanvas2dHtml(projectState);
+    const quality = validatePlayableGameHtml(html);
+    return {
+      title: projectState.title,
+      summary: `Built playable 2D Canvas game "${projectState.title}" (${projectState.subArchetype || projectState.category} · ${projectState.difficulty}${featureTail}) with custom sprites, collision physics, Web Audio SFX, and mobile touch controls.`,
+      html,
+      files: [{ path: 'index.html', language: 'html', content: html }],
+      setupGuide: 'Play immediately in Preview or download as a self-contained HTML5 file.',
+      engine: 'canvas2d',
+      creationKind: 'game2d',
+      projectState,
+      quality,
+    };
+  }
+
+  if (projectState.engine === 'blender') {
+    const bpyScript = synthesizeCompleteBlenderPython(projectState);
+    const previewHtml = synthesizeCompleteThreeJsHtml(projectState);
+    const filePath =
+      projectState.kind === 'video3d'
+        ? 'scripts/render_3d_animation.py'
+        : 'scripts/scene_builder.py';
+    const files: StudioScriptFile[] = [
+      { path: filePath, language: 'python', content: bpyScript },
+      { path: 'preview/web_viewer.html', language: 'html', content: previewHtml },
+    ];
+    const previewQuality = validatePlayableGameHtml(previewHtml);
+    return {
+      title: projectState.title,
+      summary: `Generated full Blender Python (bpy) ${projectState.category} scene script plus sculpted 3D live Three.js preview (${projectState.worldBiome || 'city'} · ${projectState.themeMode.replace('_', ' ')}${featureTail}).`,
+      html: previewHtml,
+      files,
+      setupGuide: 'Paste scripts/scene_builder.py into Blender -> Scripting -> Run Script, or explore the matching 3D scene live in Preview.',
+      engine: 'blender',
+      creationKind: projectState.kind === 'video3d' ? 'video3d' : 'game',
+      projectState,
+      quality: {
+        ...previewQuality,
+        lineCount: bpyScript.split('\n').length,
+      },
+    };
+  }
+
+  const html = synthesizeCompleteThreeJsHtml(projectState);
+  const quality = validatePlayableGameHtml(html);
+  return {
+    title: projectState.title,
+    summary: `Built "${projectState.title}" ultra-realistic 3D ${projectState.kind === 'video3d' ? 'cinematic animation' : (projectState.subArchetype || projectState.category).replace('_', ' ')} (${projectState.cameraView} · ${projectState.worldBiome || 'city'}${featureTail}) with sculpted multi-part PBR models, procedural textures, AABB physics, audio SFX, and touch controls.`,
+    html,
+    files: [{ path: 'index.html', language: 'html', content: html }],
+    setupGuide: 'Play live in Preview, edit HTML/JS directly in Code, or publish to GitHub Pages.',
+    engine: 'threejs',
+    creationKind: projectState.kind === 'video3d' ? 'video3d' : 'game',
+    projectState,
+    quality,
+  };
+}

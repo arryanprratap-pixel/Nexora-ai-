@@ -1,0 +1,1338 @@
+import type { UniversalProjectState } from '../types/nexora';
+
+export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): string {
+  const isDark =
+    state.themeMode === 'neon_night' ||
+    state.themeMode === 'cyber' ||
+    state.themeMode === 'studio_dark' ||
+    state.worldBiome === 'space';
+  const bgTop = isDark ? '#060a17' : state.themeMode === 'sunset' ? '#1e3a8a' : '#0284c7';
+  const bgBottom = isDark ? '#141e36' : state.themeMode === 'sunset' ? '#fb923c' : '#bae6fd';
+  const safeTitle = state.title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const subArchetype = state.subArchetype || 'shooter_2d';
+
+  const cfgJson = JSON.stringify({
+    title: state.title,
+    category: state.category,
+    subArchetype,
+    difficulty: state.difficulty,
+    primaryColor: state.primaryColor,
+    accentColor: state.accentColor,
+    playerSpeed: state.playerSpeed,
+    enemyCount: state.enemyCount,
+    hasBoostTrail: state.hasBoostTrail,
+    hasCameraShake: state.hasCameraShake,
+    hasComboMultiplier: state.hasComboMultiplier,
+    weather: state.weather,
+    isDark,
+    bgTop,
+    bgBottom,
+  });
+
+  const actionLabel =
+    subArchetype === 'flappy'
+      ? 'FLAP'
+      : subArchetype === 'snake'
+        ? 'BOOST'
+        : subArchetype === 'brick_breaker' || subArchetype === 'pong'
+          ? 'LAUNCH'
+          : state.category === 'shooter'
+            ? 'FIRE'
+            : state.category === 'fighting'
+              ? 'STRIKE'
+              : state.category === 'racing'
+                ? 'NITRO'
+                : 'JUMP';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>${safeTitle}</title>
+  <!-- SUMMARY: Playable 2D Canvas ${subArchetype} game with custom vector graphics, AABB physics, audio SFX, and touch controls -->
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: ${bgTop}; font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      color: #f8fafc; touch-action: none;
+    }
+    canvas { display: block; width: 100%; height: 100%; position: fixed; inset: 0; z-index: 0; }
+    .hud {
+      position: fixed; top: 14px; left: 16px; right: 16px; z-index: 20;
+      display: none; align-items: center; justify-content: space-between; pointer-events: none;
+    }
+    body[data-state="playing"] .hud { display: flex; }
+    .hud-box {
+      display: flex; gap: 18px; align-items: center;
+      background: rgba(9, 13, 24, 0.8); border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 12px; padding: 8px 14px; pointer-events: auto;
+    }
+    .kicker { font-size: 10px; font-weight: 700; letter-spacing: .08em; color: #94a3b8; text-transform: uppercase; }
+    .val { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .icon-btn {
+      width: 36px; height: 36px; border-radius: 10px; cursor: pointer;
+      background: rgba(9, 13, 24, 0.82); border: 1px solid rgba(255,255,255,0.22);
+      color: #fff; font-size: 11px; font-weight: 700;
+    }
+    .overlay {
+      position: fixed; inset: 0; z-index: 30;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 24px; text-align: center;
+      background: linear-gradient(180deg, rgba(6,10,20,0.42), rgba(6,10,20,0.88));
+    }
+    body[data-state="playing"] #start-screen,
+    body[data-state="gameover"] #start-screen { display: none; }
+    #gameover-screen { display: none; }
+    body[data-state="gameover"] #gameover-screen { display: flex; }
+    h1 { margin: 8px 0; font-size: clamp(2rem, 5vw, 3.2rem); font-weight: 800; }
+    p { margin: 0 0 22px; color: #cbd5e1; max-width: 440px; font-size: 14px; }
+    .cta {
+      border: 0; border-radius: 14px; padding: 14px 32px; cursor: pointer;
+      background: ${state.primaryColor}; color: #fff; font-size: 15px; font-weight: 800;
+    }
+    .touch-ui { position: fixed; inset: 0; z-index: 22; pointer-events: none; display: none; }
+    body[data-state="playing"] .touch-ui { display: block; }
+    .thumbstick {
+      position: fixed; left: 20px; bottom: 20px; width: 110px; height: 110px; border-radius: 50%;
+      background: rgba(15, 23, 42, 0.5); border: 2px solid rgba(255,255,255,0.26); pointer-events: auto;
+    }
+    .thumb-knob {
+      position: absolute; left: 50%; top: 50%; width: 42px; height: 42px; margin: -21px 0 0 -21px;
+      border-radius: 50%; background: #fff;
+    }
+    .action-button {
+      position: fixed; right: 24px; bottom: 28px; width: 72px; height: 72px; border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.32); background: ${state.primaryColor};
+      color: #fff; font-weight: 800; font-size: 12px; pointer-events: auto; cursor: pointer;
+    }
+  </style>
+</head>
+<body data-state="title">
+  <canvas id="game-canvas"></canvas>
+  <div class="hud">
+    <div class="hud-box">
+      <div><div class="kicker">Score</div><div class="val" id="score-el">0</div></div>
+      <div><div class="kicker">${subArchetype === 'snake' ? 'Length' : subArchetype === 'brick_breaker' ? 'Lives' : 'Health'}</div><div class="val" id="hp-el">100</div></div>
+      <div><div class="kicker">Combo</div><div class="val" id="combo-el">1x</div></div>
+    </div>
+    <div style="display:flex;gap:8px;pointer-events:auto;">
+      <button type="button" class="icon-btn" id="mute-btn">SFX</button>
+      <button type="button" class="icon-btn" id="rst-btn">RST</button>
+    </div>
+  </div>
+
+  <div id="start-screen" class="overlay">
+    <div class="kicker" style="color:${state.accentColor};">${subArchetype.replace('_', ' ')} · 2D ENGINE</div>
+    <h1>${safeTitle}</h1>
+    <p>WASD or Arrow keys to steer, Space to ${actionLabel.toLowerCase()}, or use responsive touch controls on mobile.</p>
+    <button type="button" id="start-btn" class="cta" data-start="true">Play Game</button>
+  </div>
+
+  <div id="gameover-screen" class="overlay">
+    <div class="kicker" style="color:${state.accentColor};">GAME OVER</div>
+    <h1>Score: <span id="final-score">0</span></h1>
+    <p>Best Score: <span id="best-score">0</span></p>
+    <button type="button" id="retry-btn" class="cta">Play Again</button>
+  </div>
+
+  <div class="touch-ui">
+    <div id="stick" class="thumbstick"><div id="knob" class="thumb-knob"></div></div>
+    <button type="button" id="act-btn" class="action-button">${actionLabel}</button>
+  </div>
+
+  <script>
+    const CFG = ${cfgJson};
+    const canvas = document.getElementById('game-canvas');
+    const ctx = canvas.getContext('2d');
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let actx = null;
+    let muted = false;
+
+    function beep(freq, dur, type = 'triangle') {
+      if (muted || !AudioCtx) return;
+      try {
+        if (!actx) actx = new AudioCtx();
+        if (actx.state === 'suspended') actx.resume();
+        const o = actx.createOscillator();
+        const g = actx.createGain();
+        o.type = type; o.frequency.value = freq;
+        g.gain.setValueAtTime(0.08, actx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + dur);
+        o.connect(g); g.connect(actx.destination);
+        o.start(); o.stop(actx.currentTime + dur);
+      } catch {}
+    }
+
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const keys = {};
+    const stick = { x: 0, y: 0, active: false };
+    let snakeDir = { x: 1, y: 0 }, nextSnakeDir = { x: 1, y: 0 };
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      keys[k] = true;
+      if (k === 'w' || k === 'arrowup') { if (snakeDir.y === 0) nextSnakeDir = { x: 0, y: -1 }; }
+      if (k === 's' || k === 'arrowdown') { if (snakeDir.y === 0) nextSnakeDir = { x: 0, y: 1 }; }
+      if (k === 'a' || k === 'arrowleft') { if (snakeDir.x === 0) nextSnakeDir = { x: -1, y: 0 }; }
+      if (k === 'd' || k === 'arrowright') { if (snakeDir.x === 0) nextSnakeDir = { x: 1, y: 0 }; }
+      if (document.body.dataset.state === 'title' && (k === 'enter' || k === ' ')) {
+        e.preventDefault(); startGame();
+      } else if (document.body.dataset.state === 'playing' && k === ' ') {
+        e.preventDefault(); fireAction();
+      }
+    });
+    window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+
+    const stickEl = document.getElementById('stick');
+    const knobEl = document.getElementById('knob');
+    function moveStick(cx, cy) {
+      const r = stickEl.getBoundingClientRect();
+      let dx = cx - (r.left + r.width / 2);
+      let dy = cy - (r.top + r.height / 2);
+      const max = r.width * 0.38;
+      const d = Math.hypot(dx, dy);
+      if (d > max) { dx = (dx / d) * max; dy = (dy / d) * max; }
+      stick.x = dx / max; stick.y = dy / max;
+      knobEl.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      if (Math.abs(stick.x) > Math.abs(stick.y) && Math.abs(stick.x) > 0.35) {
+        const nx = stick.x > 0 ? 1 : -1;
+        if (snakeDir.x === 0) nextSnakeDir = { x: nx, y: 0 };
+      } else if (Math.abs(stick.y) > 0.35) {
+        const ny = stick.y > 0 ? 1 : -1;
+        if (snakeDir.y === 0) nextSnakeDir = { x: 0, y: ny };
+      }
+    }
+    stickEl.addEventListener('pointerdown', (e) => { stick.active = true; moveStick(e.clientX, e.clientY); });
+    window.addEventListener('pointermove', (e) => { if (stick.active) moveStick(e.clientX, e.clientY); });
+    window.addEventListener('pointerup', () => {
+      stick.active = false; stick.x = 0; stick.y = 0;
+      knobEl.style.transform = 'translate(0,0)';
+    });
+
+    // Parallax stars / skyline state
+    const stars = Array.from({ length: 65 }, (_, i) => ({
+      x: (i * 137) % Math.max(800, window.innerWidth),
+      y: (i * 89) % Math.max(500, window.innerHeight * 0.75),
+      r: 1 + (i % 3) * 0.7,
+      spd: 22 + (i % 4) * 16,
+    }));
+
+    const player = { x: 140, y: 200, w: 46, h: 32, vy: 0 };
+    let score = 0, bestScore = 0, hp = 100, combo = 1, boost = 0, shake = 0;
+    const hazards = [];
+    const coins = [];
+    const shots = [];
+    const sparks = [];
+
+    // Snake specific state
+    const CELL = 24;
+    let snakeBody = [];
+    let snakeFood = { x: 10, y: 10 };
+    let snakeTick = 0;
+
+    // Flappy specific state
+    let pipes = [];
+
+    // Brick breaker state
+    let paddle = { x: 200, w: 120, h: 16 };
+    let ball = { x: 250, y: 300, vx: 260, vy: -320, r: 9 };
+    let bricks = [];
+
+    function endRun() {
+      bestScore = Math.max(bestScore, Math.round(score));
+      document.getElementById('final-score').textContent = String(Math.round(score));
+      document.getElementById('best-score').textContent = String(bestScore);
+      document.body.dataset.state = 'gameover';
+      beep(140, 0.25, 'sawtooth');
+    }
+
+    function spawnWorld() {
+      score = 0; hp = CFG.subArchetype === 'brick_breaker' ? 3 : 100; combo = 1; boost = 0;
+      hazards.length = 0; coins.length = 0; shots.length = 0; sparks.length = 0; pipes = []; bricks = [];
+
+      if (CFG.subArchetype === 'snake') {
+        const cols = Math.max(12, Math.floor(canvas.width / CELL));
+        const rows = Math.max(10, Math.floor((canvas.height - 80) / CELL));
+        const cx = Math.floor(cols / 2), cy = Math.floor(rows / 2);
+        snakeBody = [{ x: cx, y: cy }, { x: cx - 1, y: cy }, { x: cx - 2, y: cy }, { x: cx - 3, y: cy }];
+        snakeDir = { x: 1, y: 0 }; nextSnakeDir = { x: 1, y: 0 };
+        snakeFood = { x: Math.min(cols - 2, cx + 4), y: cy };
+        hp = snakeBody.length;
+        return;
+      }
+
+      if (CFG.subArchetype === 'flappy') {
+        player.x = canvas.width * 0.24; player.y = canvas.height * 0.45; player.vy = 0;
+        for (let i = 0; i < 4; i++) {
+          pipes.push({ x: canvas.width + i * 280, gapY: 130 + Math.random() * Math.max(120, canvas.height - 320), passed: false });
+        }
+        return;
+      }
+
+      if (CFG.subArchetype === 'brick_breaker' || CFG.subArchetype === 'pong') {
+        paddle.x = canvas.width / 2 - paddle.w / 2;
+        ball.x = canvas.width / 2; ball.y = canvas.height - 130;
+        ball.vx = 250 * (Math.random() > 0.5 ? 1 : -1); ball.vy = -340;
+        const cols = Math.max(5, Math.min(10, Math.floor((canvas.width - 80) / 84)));
+        const bw = (canvas.width - 80) / cols - 8;
+        const colors = ['#f43f5e', '#f59e0b', '#10b981', '#38bdf8', '#a855f7'];
+        for (let r = 0; r < 5; r++) {
+          for (let c = 0; c < cols; c++) {
+            bricks.push({ x: 40 + c * (bw + 8), y: 84 + r * 30, w: bw, h: 20, color: colors[r % colors.length], alive: true });
+          }
+        }
+        return;
+      }
+
+      player.x = canvas.width * 0.22;
+      player.y = CFG.category === 'platformer' || CFG.category === 'runner' ? canvas.height - 130 : canvas.height * 0.5;
+      player.vy = 0;
+      for (let i = 0; i < CFG.enemyCount; i++) {
+        hazards.push({
+          x: canvas.width + i * 200,
+          y: 90 + Math.random() * Math.max(120, canvas.height - 210),
+          w: 44, h: 32,
+          vx: -(180 + Math.random() * 140),
+          vy: (Math.random() - 0.5) * 85
+        });
+      }
+      for (let i = 0; i < 6; i++) {
+        coins.push({
+          x: canvas.width * 0.45 + i * 160,
+          y: 90 + Math.random() * Math.max(120, canvas.height - 210),
+          w: 24, h: 24
+        });
+      }
+    }
+
+    function aabb(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function addBurst(x, y, col, n = 8) {
+      for (let i = 0; i < n; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 80 + Math.random() * 190;
+        sparks.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, life: 0.4, color: col });
+      }
+    }
+
+    function fireAction() {
+      if (document.body.dataset.state !== 'playing') return;
+      if (CFG.subArchetype === 'flappy') {
+        player.vy = -420;
+        addBurst(player.x, player.y + 18, CFG.accentColor, 5);
+        beep(520, 0.1, 'triangle');
+      } else if (CFG.subArchetype === 'snake') {
+        boost = 0.8; beep(620, 0.12);
+      } else if (CFG.category === 'platformer' || CFG.category === 'runner') {
+        if (player.y >= canvas.height - 135) { player.vy = -580; beep(460, 0.14); }
+      } else if (CFG.category === 'racing') {
+        boost = 1.2; beep(520, 0.2, 'sawtooth');
+      } else {
+        shots.push({ x: player.x + player.w, y: player.y + player.h / 2 - 4, w: 20, h: 6, vx: 660 });
+        beep(740, 0.09, 'square');
+      }
+    }
+
+    function startGame() {
+      spawnWorld();
+      document.body.dataset.state = 'playing';
+      document.activeElement?.blur?.();
+      beep(580, 0.16);
+    }
+
+    document.getElementById('start-btn').addEventListener('click', startGame);
+    document.getElementById('retry-btn').addEventListener('click', startGame);
+    document.getElementById('rst-btn').addEventListener('click', startGame);
+    document.getElementById('mute-btn').addEventListener('click', (e) => {
+      muted = !muted; e.currentTarget.textContent = muted ? 'OFF' : 'SFX';
+    });
+    document.getElementById('act-btn').addEventListener('pointerdown', (e) => { e.preventDefault(); fireAction(); });
+    if (new URLSearchParams(window.location.search).get('autostart') === '1') startGame();
+
+    function drawStarfighter(x, y, w, h, col, accent) {
+      ctx.save(); ctx.translate(x + w / 2, y + h / 2);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.55, 0);
+      ctx.lineTo(-w * 0.35, -h * 0.5);
+      ctx.lineTo(-w * 0.18, 0);
+      ctx.lineTo(-w * 0.35, h * 0.5);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = accent;
+      ctx.beginPath(); ctx.ellipse(w * 0.08, 0, w * 0.18, h * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    function drawRaceCar(x, y, w, h, col, accent) {
+      ctx.save();
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.roundRect(x, y, w, h, 8); ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath(); ctx.roundRect(x + w * 0.25, y + 4, w * 0.42, h - 8, 5); ctx.fill();
+      ctx.fillStyle = accent;
+      ctx.fillRect(x + w - 5, y + 4, 4, 6);
+      ctx.fillRect(x + w - 5, y + h - 10, 4, 6);
+      ctx.restore();
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      requestAnimationFrame(loop);
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+
+      const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      grad.addColorStop(0, CFG.bgTop); grad.addColorStop(1, CFG.bgBottom);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Parallax Sky Stars
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      for (const s of stars) {
+        s.x -= s.spd * dt;
+        if (s.x < 0) s.x = canvas.width;
+        ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+      }
+
+      if (document.body.dataset.state !== 'playing') return;
+
+      const mx = (keys['d'] || keys['arrowright'] ? 1 : 0) - (keys['a'] || keys['arrowleft'] ? 1 : 0) + stick.x;
+      const my = (keys['s'] || keys['arrowdown'] ? 1 : 0) - (keys['w'] || keys['arrowup'] ? 1 : 0) + stick.y;
+
+      if (CFG.subArchetype === 'snake') {
+        const cols = Math.max(12, Math.floor(canvas.width / CELL));
+        const rows = Math.max(10, Math.floor((canvas.height - 80) / CELL));
+        const stepMs = boost > 0 ? 0.065 : 0.115;
+        if (boost > 0) boost -= dt;
+        snakeTick += dt;
+        if (snakeTick >= stepMs) {
+          snakeTick = 0;
+          snakeDir = nextSnakeDir;
+          const head = {
+            x: (snakeBody[0].x + snakeDir.x + cols) % cols,
+            y: (snakeBody[0].y + snakeDir.y + rows) % rows
+          };
+          if (snakeBody.some((s) => s.x === head.x && s.y === head.y)) { endRun(); return; }
+          snakeBody.unshift(head);
+          if (head.x === snakeFood.x && head.y === snakeFood.y) {
+            score += 50 * combo;
+            combo = Math.min(8, combo + 1);
+            addBurst(snakeFood.x * CELL + CELL / 2, 72 + snakeFood.y * CELL + CELL / 2, CFG.accentColor, 10);
+            snakeFood = { x: Math.floor(Math.random() * cols), y: Math.floor(Math.random() * rows) };
+            beep(880, 0.12, 'sine');
+          } else {
+            snakeBody.pop();
+          }
+          hp = snakeBody.length;
+        }
+        // Subtle grid
+        ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+        for (let x = 0; x < cols; x++) for (let y = 0; y < rows; y++) ctx.strokeRect(x * CELL, 72 + y * CELL, CELL, CELL);
+        // Glowing apple/orb
+        ctx.fillStyle = CFG.accentColor;
+        ctx.beginPath(); ctx.arc(snakeFood.x * CELL + CELL / 2, 72 + snakeFood.y * CELL + CELL / 2, CELL * 0.42, 0, Math.PI * 2); ctx.fill();
+        // Snake segments
+        snakeBody.forEach((seg, idx) => {
+          ctx.fillStyle = idx === 0 ? '#ffffff' : CFG.primaryColor;
+          ctx.beginPath(); ctx.roundRect(seg.x * CELL + 2, 72 + seg.y * CELL + 2, CELL - 4, CELL - 4, 6); ctx.fill();
+        });
+      } else if (CFG.subArchetype === 'flappy') {
+        player.vy += 1100 * dt;
+        player.y += player.vy * dt;
+        score += dt * 12;
+        if (player.y < 60 || player.y > canvas.height - 60) { endRun(); return; }
+        for (const p of pipes) {
+          p.x -= 210 * dt;
+          if (p.x < -70) { p.x = canvas.width + 140; p.gapY = 130 + Math.random() * Math.max(120, canvas.height - 320); p.passed = false; }
+          if (!p.passed && p.x + 56 < player.x) { p.passed = true; score += 50; combo = Math.min(8, combo + 1); beep(780, 0.12); }
+          const gap = 165;
+          ctx.fillStyle = '#10b981';
+          ctx.fillRect(p.x, 0, 56, p.gapY - gap / 2);
+          ctx.fillRect(p.x, p.gapY + gap / 2, 56, canvas.height);
+          if (player.x + player.w > p.x && player.x < p.x + 56 && (player.y < p.gapY - gap / 2 || player.y + player.h > p.gapY + gap / 2)) {
+            endRun(); return;
+          }
+        }
+        drawStarfighter(player.x, player.y, player.w, player.h, CFG.primaryColor, CFG.accentColor);
+      } else if (CFG.subArchetype === 'brick_breaker' || CFG.subArchetype === 'pong') {
+        paddle.x = Math.max(12, Math.min(canvas.width - paddle.w - 12, paddle.x + mx * 520 * dt));
+        ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+        if (ball.x < ball.r || ball.x > canvas.width - ball.r) { ball.vx *= -1; beep(420, 0.06); }
+        if (ball.y < 68 + ball.r) { ball.vy *= -1; beep(420, 0.06); }
+        if (ball.y + ball.r >= canvas.height - 52 && ball.x >= paddle.x && ball.x <= paddle.x + paddle.w && ball.vy > 0) {
+          ball.vy = -Math.abs(ball.vy);
+          ball.vx = ((ball.x - (paddle.x + paddle.w / 2)) / (paddle.w / 2)) * 340;
+          beep(620, 0.08);
+        }
+        if (ball.y > canvas.height) {
+          hp--;
+          if (hp <= 0) { endRun(); return; }
+          ball.x = canvas.width / 2; ball.y = canvas.height - 130; ball.vy = -330;
+        }
+        let aliveCount = 0;
+        for (const br of bricks) {
+          if (!br.alive) continue;
+          aliveCount++;
+          ctx.fillStyle = br.color;
+          ctx.beginPath(); ctx.roundRect(br.x, br.y, br.w, br.h, 5); ctx.fill();
+          if (ball.x + ball.r > br.x && ball.x - ball.r < br.x + br.w && ball.y + ball.r > br.y && ball.y - ball.r < br.y + br.h) {
+            br.alive = false; ball.vy *= -1; score += 40 * combo;
+            addBurst(br.x + br.w / 2, br.y + br.h / 2, br.color, 6);
+            beep(780, 0.09);
+          }
+        }
+        if (aliveCount === 0) { spawnWorld(); }
+        ctx.fillStyle = CFG.primaryColor;
+        ctx.beginPath(); ctx.roundRect(paddle.x, canvas.height - 52, paddle.w, paddle.h, 8); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2); ctx.fill();
+      } else {
+        // Parallax Road / Arena Floor
+        ctx.fillStyle = CFG.isDark ? '#0f172a' : '#334155';
+        ctx.fillRect(0, canvas.height - 86, canvas.width, 86);
+        const spd = (CFG.playerSpeed * 24) * (boost > 0 ? 1.55 : 1);
+        if (boost > 0) boost -= dt;
+
+        player.x = Math.max(16, Math.min(canvas.width - player.w - 16, player.x + mx * spd * dt));
+        if (CFG.category === 'platformer' || CFG.category === 'runner') {
+          player.vy += 1400 * dt; player.y += player.vy * dt;
+          if (player.y > canvas.height - 130) { player.y = canvas.height - 130; player.vy = 0; }
+        } else {
+          player.y = Math.max(68, Math.min(canvas.height - 130, player.y + my * spd * dt));
+        }
+        score += dt * 15 * combo;
+
+        for (let i = shots.length - 1; i >= 0; i--) {
+          const s = shots[i]; s.x += s.vx * dt;
+          ctx.fillStyle = CFG.accentColor;
+          ctx.beginPath(); ctx.roundRect(s.x, s.y, s.w, s.h, 3); ctx.fill();
+          if (s.x > canvas.width) shots.splice(i, 1);
+        }
+
+        for (const c of coins) {
+          c.x -= 160 * dt;
+          if (c.x < -30) { c.x = canvas.width + 40; c.y = 85 + Math.random() * Math.max(120, canvas.height - 220); }
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath(); ctx.arc(c.x + c.w / 2, c.y + c.h / 2, c.w / 2, 0, Math.PI * 2); ctx.fill();
+          if (aabb(player, c)) {
+            score += 50 * combo;
+            if (CFG.hasComboMultiplier) combo = Math.min(8, combo + 1);
+            addBurst(c.x, c.y, '#fbbf24', 6);
+            c.x = canvas.width + 80;
+            beep(880, 0.14, 'sine');
+          }
+        }
+
+        for (const h of hazards) {
+          h.x += h.vx * dt; h.y += h.vy * dt;
+          if (h.y < 70 || h.y > canvas.height - 130) h.vy *= -1;
+          if (h.x < -50) { h.x = canvas.width + 50; h.y = 85 + Math.random() * Math.max(120, canvas.height - 220); }
+          if (CFG.category === 'racing') drawRaceCar(h.x, h.y, h.w, h.h, '#ef4444', '#fde047');
+          else drawStarfighter(h.x, h.y, h.w, h.h, '#f97316', '#fde047');
+
+          for (let si = shots.length - 1; si >= 0; si--) {
+            if (aabb(shots[si], h)) {
+              score += 80 * combo;
+              addBurst(h.x + h.w / 2, h.y + h.h / 2, '#f97316', 10);
+              h.x = canvas.width + 120; shots.splice(si, 1);
+              beep(320, 0.15, 'sawtooth');
+            }
+          }
+
+          if (aabb(player, h)) {
+            hp -= CFG.difficulty === 'Hardcore' ? 35 : 22;
+            combo = 1;
+            if (CFG.hasCameraShake) shake = 0.25;
+            addBurst(player.x, player.y, '#ef4444', 10);
+            h.x = canvas.width + 140;
+            beep(140, 0.22, 'sawtooth');
+            if (hp <= 0) { hp = 0; endRun(); return; }
+          }
+        }
+
+        ctx.save();
+        if (shake > 0) { shake -= dt; ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10); }
+        if (CFG.category === 'racing') drawRaceCar(player.x, player.y, player.w, player.h, CFG.primaryColor, CFG.accentColor);
+        else drawStarfighter(player.x, player.y, player.w, player.h, CFG.primaryColor, CFG.accentColor);
+        ctx.restore();
+      }
+
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const sp = sparks[i];
+        sp.life -= dt; sp.x += sp.vx * dt; sp.y += sp.vy * dt;
+        if (sp.life <= 0) sparks.splice(i, 1);
+        else { ctx.fillStyle = sp.color; ctx.fillRect(sp.x, sp.y, 4, 4); }
+      }
+
+      document.getElementById('score-el').textContent = String(Math.round(score));
+      document.getElementById('hp-el').textContent = String(Math.max(0, hp));
+      document.getElementById('combo-el').textContent = combo + 'x';
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>`;
+}
+
+export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): string {
+  const safeTitle = state.title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const sub = state.subArchetype || state.category;
+  const isLight =
+    state.themeMode === 'studio_light' || state.themeMode === 'daylight';
+  const bg = isLight ? '#f8fafc' : '#090d16';
+  const card = isLight ? '#ffffff' : '#111827';
+  const border = isLight ? '#e2e8f0' : '#1f2937';
+  const text = isLight ? '#0f172a' : '#f8fafc';
+  const muted = isLight ? '#64748b' : '#94a3b8';
+
+  const baseHead = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle}</title>
+  <!-- SUMMARY: Zero-credit interactive ${sub} web app with persistent state -->
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      background: ${bg}; color: ${text}; padding: 12px; display: flex; flex-direction: column; align-items: center;
+      overflow-x: hidden;
+    }
+    .shell {
+      width: 100%; max-width: 920px; background: ${card}; border: 1px solid ${border};
+      border-radius: 18px; padding: 16px; box-shadow: 0 20px 45px rgba(0,0,0,0.16);
+      overflow-x: hidden;
+    }
+    .hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: clamp(1.1rem, 4vw, 1.35rem); font-weight: 800; }
+    .sub { font-size: 0.82rem; color: ${muted}; }
+    .btn {
+      border: 1px solid ${border}; background: ${isLight ? '#f1f5f9' : '#1e293b'}; color: ${text};
+      padding: 8px 14px; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn.primary { background: ${state.primaryColor}; color: #fff; border-color: transparent; }
+    input, select, textarea {
+      background: ${bg}; color: ${text}; border: 1px solid ${border};
+      border-radius: 10px; padding: 9px 12px; font-size: 14px; font-family: inherit;
+      min-width: 0; max-width: 100%;
+    }
+  </style>
+  <script>
+    (function(){
+      var mem = {};
+      window.__nxStore = {
+        get: function(k, fallback) {
+          try { var v = window.localStorage.getItem(k); return v !== null ? v : (mem[k] !== undefined ? mem[k] : fallback); }
+          catch (e) { return mem[k] !== undefined ? mem[k] : fallback; }
+        },
+        set: function(k, v) {
+          mem[k] = String(v);
+          try { window.localStorage.setItem(k, String(v)); } catch (e) {}
+        },
+        del: function(k) {
+          delete mem[k];
+          try { window.localStorage.removeItem(k); } catch (e) {}
+        }
+      };
+    })();
+  </script>
+</head>`;
+
+  if (state.category === 'calculator') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:520px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Scientific & History Calculator</div></div>
+      <button type="button" id="clear-hist" class="btn">Clear History</button>
+    </div>
+    <div style="background:${bg};border:1px solid ${border};border-radius:14px;padding:16px;text-align:right;margin-bottom:14px;">
+      <div id="expr" style="font-size:13px;color:${muted};min-height:18px;"></div>
+      <div id="disp" style="font-size:2.1rem;font-weight:800;font-variant-numeric:tabular-nums;overflow-x:auto;">0</div>
+    </div>
+    <div id="pad" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;"></div>
+    <div style="margin-top:16px;border-top:1px solid ${border};padding-top:12px;">
+      <div class="sub" style="margin-bottom:6px;font-weight:700;">History</div>
+      <div id="hist" style="max-height:140px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;font-size:13px;"></div>
+    </div>
+  </div>
+  <script>
+    const disp = document.getElementById('disp');
+    const exprEl = document.getElementById('expr');
+    const histEl = document.getElementById('hist');
+    const pad = document.getElementById('pad');
+    let current = '0';
+    let history = JSON.parse(__nxStore.get('nx_calc_hist', '[]'));
+    const keys = ['sin','cos','sqrt','C','7','8','9','/','4','5','6','*','1','2','3','-','0','.','=','+'];
+    function renderHist() {
+      histEl.innerHTML = history.slice(0, 12).map((h) => '<div style="display:flex;justify-content:space-between;padding:6px 10px;border-radius:8px;background:${bg};"><span>' + h.q + '</span><strong>' + h.a + '</strong></div>').join('') || '<div style="color:${muted}">No calculations yet</div>';
+    }
+    function evalSafe(str) {
+      const cleaned = str.replace(/sin\\(/g,'Math.sin(').replace(/cos\\(/g,'Math.cos(').replace(/sqrt\\(/g,'Math.sqrt(');
+      if (!/^[0-9+\\-*/().\\sMathsincoqr]+$/.test(cleaned)) throw new Error('Invalid');
+      return Function('"use strict";return (' + cleaned + ')')();
+    }
+    function press(k) {
+      if (k === 'C') { current = '0'; exprEl.textContent = ''; }
+      else if (k === '=') {
+        try {
+          const res = Number(evalSafe(current).toFixed(8));
+          exprEl.textContent = current + ' =';
+          history.unshift({ q: current, a: res });
+          __nxStore.set('nx_calc_hist', JSON.stringify(history.slice(0, 20)));
+          current = String(res);
+          renderHist();
+        } catch { current = 'Error'; }
+      } else if (k === 'sin' || k === 'cos' || k === 'sqrt') {
+        current = (current === '0' ? '' : current) + k + '(';
+      } else {
+        current = current === '0' && k !== '.' ? k : current + k;
+      }
+      disp.textContent = current;
+    }
+    keys.forEach((k) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = k === '=' ? 'btn primary' : 'btn';
+      b.style.padding = '14px 8px'; b.style.fontSize = '15px'; b.textContent = k;
+      b.addEventListener('click', () => press(k));
+      pad.appendChild(b);
+    });
+    document.getElementById('clear-hist').addEventListener('click', () => {
+      history = []; __nxStore.del('nx_calc_hist'); renderHist();
+    });
+    renderHist();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (sub === 'piano') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:740px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Interactive Web Audio Synthesizer Keyboard</div></div>
+      <select id="wave"><option value="triangle">Warm Electric</option><option value="sine">Soft Grand</option><option value="sawtooth">Lead Synth</option><option value="square">Chiptune</option></select>
+    </div>
+    <div id="keys" style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin:18px 0;"></div>
+    <div id="note-log" class="sub" style="text-align:center;">Tap keys or press A S D F G H J K on your keyboard</div>
+  </div>
+  <script>
+    const notes = [
+      { n: 'C4', f: 261.63, k: 'a' }, { n: 'D4', f: 293.66, k: 's' },
+      { n: 'E4', f: 329.63, k: 'd' }, { n: 'F4', f: 349.23, k: 'f' },
+      { n: 'G4', f: 392.00, k: 'g' }, { n: 'A4', f: 440.00, k: 'h' },
+      { n: 'B4', f: 493.88, k: 'j' }, { n: 'C5', f: 523.25, k: 'k' }
+    ];
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let actx = null;
+    function playNote(note) {
+      if (!AudioCtx) return;
+      if (!actx) actx = new AudioCtx();
+      if (actx.state === 'suspended') actx.resume();
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = document.getElementById('wave').value;
+      o.frequency.value = note.f;
+      g.gain.setValueAtTime(0.18, actx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.55);
+      o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.56);
+      document.getElementById('note-log').textContent = 'Playing: ' + note.n + ' (' + Math.round(note.f) + ' Hz)';
+    }
+    const keysEl = document.getElementById('keys');
+    notes.forEach((note) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn';
+      b.style.cssText = 'width:68px;height:160px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding-bottom:14px;font-weight:800;';
+      b.innerHTML = '<span>' + note.n + '</span><small style="opacity:.6">' + note.k.toUpperCase() + '</small>';
+      b.addEventListener('pointerdown', () => { playNote(note); b.style.background = '${state.primaryColor}'; b.style.color = '#fff'; });
+      b.addEventListener('pointerup', () => { b.style.background = ''; b.style.color = ''; });
+      keysEl.appendChild(b);
+    });
+    window.addEventListener('keydown', (e) => {
+      const hit = notes.find((x) => x.k === e.key.toLowerCase());
+      if (hit) playNote(hit);
+    });
+  </script>
+</body>
+</html>`;
+  }
+
+  if (state.category === 'beatmaker') {
+    return `${baseHead}
+<body>
+  <div class="shell">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">16-Step Web Audio Drum & Synth Sequencer</div></div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <label style="font-size:12px;">BPM <input id="bpm" type="number" min="60" max="180" value="116" style="width:72px;" /></label>
+        <button type="button" id="play-btn" class="btn primary">Play Beat</button>
+        <button type="button" id="clr-btn" class="btn">Clear</button>
+      </div>
+    </div>
+    <div id="grid" style="display:flex;flex-direction:column;gap:8px;overflow-x:auto;"></div>
+  </div>
+  <script>
+    const tracks = [
+      { name: 'Kick', freq: 58, type: 'sine', pattern: [1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0] },
+      { name: 'Snare', freq: 210, type: 'triangle', pattern: [0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0] },
+      { name: 'Hi-Hat', freq: 920, type: 'square', pattern: [1,0,1,0,1,0,1,0,1,0,1,0,1,0,1,1] },
+      { name: 'Bass', freq: 110, type: 'sawtooth', pattern: [1,0,0,1,0,0,1,0,1,0,0,1,0,1,0,0] }
+    ];
+    const saved = __nxStore.get('nx_beat_grid', '');
+    if (saved) {
+      try { const p = JSON.parse(saved); tracks.forEach((t, i) => { if (Array.isArray(p[i])) t.pattern = p[i]; }); } catch {}
+    }
+    const grid = document.getElementById('grid');
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let actx = null; let playing = false; let step = 0; let timer = null;
+    function triggerNote(t) {
+      if (!AudioCtx) return;
+      if (!actx) actx = new AudioCtx();
+      if (actx.state === 'suspended') actx.resume();
+      const o = actx.createOscillator(); const g = actx.createGain();
+      o.type = t.type; o.frequency.setValueAtTime(t.freq, actx.currentTime);
+      o.frequency.exponentialRampToValueAtTime(Math.max(30, t.freq * 0.45), actx.currentTime + 0.14);
+      g.gain.setValueAtTime(0.14, actx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.16);
+      o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.17);
+    }
+    function render() {
+      grid.innerHTML = '';
+      tracks.forEach((tr) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:grid;grid-template-columns:72px repeat(16,minmax(26px,1fr));gap:4px;align-items:center;';
+        const lbl = document.createElement('div'); lbl.textContent = tr.name; lbl.style.fontWeight = '700'; lbl.style.fontSize = '12px';
+        row.appendChild(lbl);
+        tr.pattern.forEach((on, si) => {
+          const cell = document.createElement('button');
+          cell.type = 'button';
+          const isCur = playing && si === step;
+          cell.style.cssText = 'height:34px;border-radius:6px;border:1px solid ' + (isCur ? '${state.accentColor}' : '${border}') + ';cursor:pointer;background:' + (on ? '${state.primaryColor}' : '${bg}') + ';opacity:' + (isCur ? '1' : '0.88');
+          cell.addEventListener('click', () => {
+            tr.pattern[si] = tr.pattern[si] ? 0 : 1;
+            __nxStore.set('nx_beat_grid', JSON.stringify(tracks.map(x => x.pattern)));
+            render();
+          });
+          row.appendChild(cell);
+        });
+        grid.appendChild(row);
+      });
+    }
+    function tick() {
+      tracks.forEach((tr) => { if (tr.pattern[step]) triggerNote(tr); });
+      render();
+      step = (step + 1) % 16;
+    }
+    document.getElementById('play-btn').addEventListener('click', (e) => {
+      playing = !playing;
+      e.target.textContent = playing ? 'Stop' : 'Play Beat';
+      clearInterval(timer);
+      if (playing) {
+        const ms = (60 / Math.max(60, Number(document.getElementById('bpm').value) || 116) / 4) * 1000;
+        tick(); timer = setInterval(tick, ms);
+      } else { step = 0; render(); }
+    });
+    document.getElementById('clr-btn').addEventListener('click', () => {
+      tracks.forEach(t => t.pattern.fill(0));
+      __nxStore.set('nx_beat_grid', JSON.stringify(tracks.map(x => x.pattern)));
+      render();
+    });
+    render();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (state.category === 'drawing' || state.category === 'photo_editor') {
+    return `${baseHead}
+<body>
+  <div class="shell">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Interactive Canvas Studio with PNG Export</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <input id="col" type="color" value="${state.primaryColor}" style="padding:2px;width:44px;height:36px;" />
+        <label style="font-size:12px;">Size <input id="sz" type="range" min="2" max="36" value="8" /></label>
+        <button type="button" id="sym-btn" class="btn">Mirror OFF</button>
+        <button type="button" id="undo-btn" class="btn">Undo</button>
+        <button type="button" id="clr-btn" class="btn">Clear</button>
+        <button type="button" id="dl-btn" class="btn primary">Download PNG</button>
+      </div>
+    </div>
+    <canvas id="art" width="840" height="460" style="width:100%;height:auto;border-radius:12px;border:1px solid ${border};background:#0f172a;touch-action:none;cursor:crosshair;"></canvas>
+  </div>
+  <script>
+    const c = document.getElementById('art');
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, c.width, c.height);
+    let drawing = false, mirror = false, lastX = 0, lastY = 0;
+    const stack = [c.toDataURL()];
+    function getPos(e) {
+      const r = c.getBoundingClientRect();
+      return { x: (e.clientX - r.left) * (c.width / r.width), y: (e.clientY - r.top) * (c.height / r.height) };
+    }
+    c.addEventListener('pointerdown', (e) => { drawing = true; const p = getPos(e); lastX = p.x; lastY = p.y; });
+    c.addEventListener('pointermove', (e) => {
+      if (!drawing) return;
+      const p = getPos(e);
+      ctx.strokeStyle = document.getElementById('col').value;
+      ctx.lineWidth = Number(document.getElementById('sz').value);
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(lastX, lastY); ctx.lineTo(p.x, p.y); ctx.stroke();
+      if (mirror) {
+        ctx.beginPath(); ctx.moveTo(c.width - lastX, lastY); ctx.lineTo(c.width - p.x, p.y); ctx.stroke();
+      }
+      lastX = p.x; lastY = p.y;
+    });
+    window.addEventListener('pointerup', () => {
+      if (!drawing) return; drawing = false;
+      stack.push(c.toDataURL()); if (stack.length > 25) stack.shift();
+    });
+    document.getElementById('sym-btn').addEventListener('click', (e) => {
+      mirror = !mirror; e.target.textContent = mirror ? 'Mirror ON' : 'Mirror OFF';
+    });
+    document.getElementById('undo-btn').addEventListener('click', () => {
+      if (stack.length <= 1) return; stack.pop();
+      const img = new Image(); img.onload = () => ctx.drawImage(img, 0, 0); img.src = stack[stack.length - 1];
+    });
+    document.getElementById('clr-btn').addEventListener('click', () => {
+      ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, c.width, c.height); stack.push(c.toDataURL());
+    });
+    document.getElementById('dl-btn').addEventListener('click', () => {
+      const a = document.createElement('a'); a.download = 'studio-artwork.png'; a.href = c.toDataURL(); a.click();
+    });
+  </script>
+</body>
+</html>`;
+  }
+
+  if (state.category === 'timer') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:520px;text-align:center;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Focus Timer & Lap Stopwatch</div></div>
+      <select id="mode"><option value="1500">Focus 25m</option><option value="300">Break 5m</option><option value="60">Sprint 1m</option></select>
+    </div>
+    <div id="clock" style="font-size:4rem;font-weight:800;font-variant-numeric:tabular-nums;margin:20px 0;">25:00</div>
+    <div style="display:flex;gap:10px;justify-content:center;margin-bottom:18px;">
+      <button type="button" id="toggle-btn" class="btn primary">Start</button>
+      <button type="button" id="reset-btn" class="btn">Reset</button>
+    </div>
+    <div id="log" style="text-align:left;font-size:13px;color:${muted};"></div>
+  </div>
+  <script>
+    let rem = 1500, running = false, iv = null;
+    const clockEl = document.getElementById('clock');
+    const modeEl = document.getElementById('mode');
+    function fmt(s) { return String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0'); }
+    function draw() { clockEl.textContent = fmt(rem); }
+    modeEl.addEventListener('change', () => { running = false; clearInterval(iv); rem = Number(modeEl.value); document.getElementById('toggle-btn').textContent = 'Start'; draw(); });
+    document.getElementById('toggle-btn').addEventListener('click', (e) => {
+      running = !running; e.target.textContent = running ? 'Pause' : 'Start';
+      clearInterval(iv);
+      if (running) iv = setInterval(() => {
+        if (rem > 0) { rem--; draw(); }
+        else { clearInterval(iv); running = false; e.target.textContent = 'Start'; document.getElementById('log').innerHTML += '<div>Completed session at ' + new Date().toLocaleTimeString() + '</div>'; }
+      }, 1000);
+    });
+    document.getElementById('reset-btn').addEventListener('click', () => {
+      running = false; clearInterval(iv); rem = Number(modeEl.value); document.getElementById('toggle-btn').textContent = 'Start'; draw();
+    });
+    draw();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (state.category === 'quiz') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:620px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Interactive Knowledge Challenge</div></div>
+      <div style="font-weight:700;">Score: <span id="q-score">0</span></div>
+    </div>
+    <div id="q-box"></div>
+  </div>
+  <script>
+    const bank = [
+      { q: 'Which Web API synthesizes real-time sound effects without MP3 files?', opts: ['Web Audio API', 'LocalStorage API', 'History API', 'Beacon API'], ans: 0 },
+      { q: 'What guarantees smooth frame-rate independent movement in game loops?', opts: ['CSS transitions', 'Delta time (dt)', 'Static sleeps', 'Table layouts'], ans: 1 },
+      { q: 'Which Three.js helper verifies box-to-box collisions?', opts: ['THREE.Box3', 'THREE.Color', 'THREE.FogExp2', 'THREE.GridHelper'], ans: 0 },
+      { q: 'Where does localStorage persist user data?', opts: ['Remote FTP', 'In the browser client', 'DNS server', 'GPU buffer'], ans: 1 }
+    ];
+    let idx = 0, score = 0;
+    const box = document.getElementById('q-box');
+    function showQ() {
+      if (idx >= bank.length) {
+        __nxStore.set('nx_quiz_best', String(Math.max(score, Number(__nxStore.get('nx_quiz_best', '0')))));
+        box.innerHTML = '<h2>Finished! Score: ' + score + ' / ' + bank.length + '</h2><button type="button" id="redo" class="btn primary">Play Again</button>';
+        document.getElementById('redo').addEventListener('click', () => { idx = 0; score = 0; document.getElementById('q-score').textContent = '0'; showQ(); });
+        return;
+      }
+      const item = bank[idx];
+      box.innerHTML = '<h3 style="margin-top:0;">' + (idx + 1) + '. ' + item.q + '</h3><div style="display:grid;gap:8px;">' +
+        item.opts.map((o, i) => '<button type="button" class="btn opt" data-i="' + i + '" style="text-align:left;">' + o + '</button>').join('') + '</div>';
+      box.querySelectorAll('.opt').forEach((btn) => btn.addEventListener('click', () => {
+        if (Number(btn.dataset.i) === item.ans) score++;
+        document.getElementById('q-score').textContent = String(score);
+        idx++; showQ();
+      }));
+    }
+    showQ();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (state.category === 'notes') {
+    return `${baseHead}
+<body>
+  <div class="shell">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Markdown Notes & Journal Editor (Auto-Saved)</div></div>
+      <div style="display:flex;gap:8px;">
+        <span id="wc" class="sub" style="align-self:center;">0 words</span>
+        <button type="button" id="dl-md" class="btn primary">Export .md</button>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;">
+      <textarea id="note-src" rows="13" style="width:100%;resize:vertical;font-family:monospace;" placeholder="# Start writing your notes..."></textarea>
+      <div id="note-prev" style="padding:14px;border-radius:12px;background:${bg};border:1px solid ${border};overflow-y:auto;line-height:1.6;"></div>
+    </div>
+  </div>
+  <script>
+    const src = document.getElementById('note-src');
+    const prev = document.getElementById('note-prev');
+    const wc = document.getElementById('wc');
+    src.value = __nxStore.get('nx_notes_md', '# ${safeTitle}\\n\\n- Write Markdown on the left\\n- Live formatted preview on the right\\n- **Auto-saved** locally');
+    function render() {
+      const val = src.value;
+      __nxStore.set('nx_notes_md', val);
+      wc.textContent = (val.trim() ? val.trim().split(/\\s+/).length : 0) + ' words';
+      const esc = val.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+      prev.innerHTML = esc
+        .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+        .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+        .replace(/^# (.+)$/gm, '<h1 style="margin-top:0">$1</h1>')
+        .replace(/\\*\\*(.+?)\\*\\*/g, '<strong>$1</strong>')
+        .replace(/^- (.+)$/gm, '<li>$1</li>')
+        .replace(/\\n/g, '<br/>');
+    }
+    src.addEventListener('input', render);
+    document.getElementById('dl-md').addEventListener('click', () => {
+      const a = document.createElement('a'); a.download = 'notes.md';
+      a.href = URL.createObjectURL(new Blob([src.value], { type: 'text/markdown' })); a.click();
+    });
+    render();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (state.category === 'converter') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:560px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Real-Time Unit & Temperature Converter</div></div>
+    </div>
+    <div style="display:grid;gap:12px;">
+      <select id="kind">
+        <option value="len">Length (Meters / Km / Miles / Feet)</option>
+        <option value="wt">Weight (Kg / Grams / Pounds / Ounces)</option>
+        <option value="temp">Temperature (Celsius / Fahrenheit / Kelvin)</option>
+      </select>
+      <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;">
+        <input id="val" type="number" value="100" />
+        <span style="font-weight:800;">→</span>
+        <div id="out" style="padding:10px 14px;border-radius:10px;background:${bg};border:1px solid ${border};font-weight:800;">0</div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <select id="from"></select>
+        <select id="to"></select>
+      </div>
+    </div>
+  </div>
+  <script>
+    const tables = {
+      len: { Meters: 1, Kilometers: 1000, Miles: 1609.34, Feet: 0.3048, Inches: 0.0254 },
+      wt: { Kilograms: 1, Grams: 0.001, Pounds: 0.453592, Ounces: 0.0283495 },
+      temp: { Celsius: 1, Fahrenheit: 2, Kelvin: 3 }
+    };
+    const kindEl = document.getElementById('kind'), fromEl = document.getElementById('from'), toEl = document.getElementById('to'), valEl = document.getElementById('val'), outEl = document.getElementById('out');
+    function fillUnits() {
+      const u = Object.keys(tables[kindEl.value]);
+      fromEl.innerHTML = u.map(x => '<option>' + x + '</option>').join('');
+      toEl.innerHTML = u.map((x, i) => '<option' + (i === 1 ? ' selected' : '') + '>' + x + '</option>').join('');
+      calc();
+    }
+    function calc() {
+      const k = kindEl.value, v = Number(valEl.value) || 0, f = fromEl.value, t = toEl.value;
+      if (k === 'temp') {
+        let c = f === 'Celsius' ? v : f === 'Fahrenheit' ? (v - 32) * 5 / 9 : v - 273.15;
+        let res = t === 'Celsius' ? c : t === 'Fahrenheit' ? c * 9 / 5 + 32 : c + 273.15;
+        outEl.textContent = res.toFixed(2) + ' ' + t;
+      } else {
+        const res = (v * tables[k][f]) / tables[k][t];
+        outEl.textContent = Number(res.toFixed(4)) + ' ' + t;
+      }
+    }
+    kindEl.addEventListener('change', fillUnits);
+    [fromEl, toEl, valEl].forEach(el => el.addEventListener('input', calc));
+    fillUnits();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (state.category === 'password_gen') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:560px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Secure Password & Palette Generator</div></div>
+      <button type="button" id="gen" class="btn primary">Regenerate</button>
+    </div>
+    <div id="pw-box" style="padding:14px;border-radius:12px;background:${bg};border:1px solid ${border};font-family:monospace;font-size:1.15rem;font-weight:700;word-break:break-all;margin-bottom:12px;"></div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+      <label style="font-size:13px;">Length <input id="len" type="range" min="8" max="32" value="16" /></label>
+      <label style="font-size:13px;"><input id="sym" type="checkbox" checked /> Symbols</label>
+      <button type="button" id="cp" class="btn">Copy Password</button>
+    </div>
+  </div>
+  <script>
+    function makePw() {
+      const len = Number(document.getElementById('len').value);
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789' + (document.getElementById('sym').checked ? '!@#$%^&*_-+=' : '');
+      let out = '';
+      for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      document.getElementById('pw-box').textContent = out;
+    }
+    document.getElementById('gen').addEventListener('click', makePw);
+    document.getElementById('len').addEventListener('input', makePw);
+    document.getElementById('sym').addEventListener('change', makePw);
+    document.getElementById('cp').addEventListener('click', (e) => {
+      navigator.clipboard?.writeText(document.getElementById('pw-box').textContent || '');
+      e.target.textContent = 'Copied!'; setTimeout(() => { e.target.textContent = 'Copy Password'; }, 1200);
+    });
+    makePw();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (sub === 'fitness') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:720px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Workout Sets, Calories & Activity Log</div></div>
+      <div id="fit-sum" style="font-weight:800;color:${state.primaryColor};">0 kcal</div>
+    </div>
+    <form id="fit-form" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+      <input id="ex" type="text" placeholder="Exercise (e.g. Push-ups, Running)" style="flex:1 1 170px;" required />
+      <input id="mins" type="number" placeholder="Min" min="1" value="25" style="width:74px;" required />
+      <input id="kcal" type="number" placeholder="kcal" min="5" value="180" style="width:82px;" required />
+      <button type="submit" class="btn primary">+ Log</button>
+    </form>
+    <div id="fit-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+  </div>
+  <script>
+    let logs = JSON.parse(__nxStore.get('nx_fit_logs', '[{"id":1,"ex":"Morning Cardio Run","mins":30,"kcal":290},{"id":2,"ex":"Strength Training","mins":40,"kcal":320}]'));
+    function render() {
+      const tot = logs.reduce((s, x) => s + x.kcal, 0);
+      const totM = logs.reduce((s, x) => s + x.mins, 0);
+      document.getElementById('fit-sum').textContent = tot + ' kcal · ' + totM + ' min';
+      const el = document.getElementById('fit-list');
+      el.innerHTML = logs.map(l => '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-radius:10px;background:${bg};border:1px solid ${border};"><div><strong>' + l.ex + '</strong><div class="sub">' + l.mins + ' mins · ' + l.kcal + ' kcal</div></div><button type="button" class="btn del" data-id="' + l.id + '">Remove</button></div>').join('');
+      el.querySelectorAll('.del').forEach(b => b.addEventListener('click', () => {
+        logs = logs.filter(x => x.id !== Number(b.dataset.id));
+        __nxStore.set('nx_fit_logs', JSON.stringify(logs)); render();
+      }));
+    }
+    document.getElementById('fit-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      logs.unshift({ id: Date.now(), ex: document.getElementById('ex').value.trim(), mins: Number(document.getElementById('mins').value) || 20, kcal: Number(document.getElementById('kcal').value) || 150 });
+      document.getElementById('ex').value = '';
+      __nxStore.set('nx_fit_logs', JSON.stringify(logs)); render();
+    });
+    render();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (sub === 'weather') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:680px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">City Forecast & Temperature Switcher</div></div>
+      <div style="display:flex;gap:8px;">
+        <input id="city-in" type="text" placeholder="Enter city..." value="Tokyo" style="width:150px;" />
+        <button type="button" id="unit-btn" class="btn">°C / °F</button>
+      </div>
+    </div>
+    <div id="w-main" style="padding:20px;border-radius:14px;background:${bg};border:1px solid ${border};display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"></div>
+    <div id="w-days" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;"></div>
+  </div>
+  <script>
+    let useF = false;
+    function fmt(c) { return useF ? Math.round(c * 9 / 5 + 32) + '°F' : Math.round(c) + '°C'; }
+    function render() {
+      const city = (document.getElementById('city-in').value || 'Tokyo').trim();
+      const seed = city.split('').reduce((s, ch) => s + ch.charCodeAt(0), 0);
+      const baseC = 14 + (seed % 18);
+      const conds = ['Sunny', 'Partly Cloudy', 'Clear Breeze', 'Light Rain'];
+      document.getElementById('w-main').innerHTML = '<div><div class="sub">' + city + '</div><div style="font-size:2.4rem;font-weight:800;">' + fmt(baseC) + '</div></div><div style="text-align:right;"><strong>' + conds[seed % 4] + '</strong><div class="sub">Humidity ' + (42 + (seed % 35)) + '%</div></div>';
+      const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+      document.getElementById('w-days').innerHTML = days.map((d, i) => '<div style="padding:12px;border-radius:10px;background:${bg};border:1px solid ${border};text-align:center;"><div class="sub">' + d + '</div><div style="font-size:1.15rem;font-weight:800;margin-top:4px;">' + fmt(baseC + ((i % 3) - 1) * 2) + '</div></div>').join('');
+    }
+    document.getElementById('city-in').addEventListener('input', render);
+    document.getElementById('unit-btn').addEventListener('click', () => { useF = !useF; render(); });
+    render();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (state.category === 'dashboard') {
+    return `${baseHead}
+<body>
+  <div class="shell">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Interactive Analytics & Data Tracker</div></div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" id="add-metric" class="btn primary">+ Log Metric</button>
+      </div>
+    </div>
+    <div id="kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:18px;"></div>
+    <canvas id="chart" width="840" height="240" style="width:100%;height:auto;background:${bg};border:1px solid ${border};border-radius:12px;"></canvas>
+  </div>
+  <script>
+    let data = JSON.parse(__nxStore.get('nx_dash_pts', '[42,58,51,74,69,88,95]'));
+    const kpis = document.getElementById('kpis');
+    const c = document.getElementById('chart');
+    const ctx = c.getContext('2d');
+    function render() {
+      const total = data.reduce((a,b) => a+b, 0);
+      const avg = Math.round(total / data.length);
+      const peak = Math.max(...data);
+      kpis.innerHTML = [['Total Value', total], ['Average', avg], ['Peak', peak]].map(([k,v]) => '<div style="padding:14px;border-radius:12px;background:${bg};border:1px solid ${border};"><div class="sub">' + k + '</div><div style="font-size:1.6rem;font-weight:800;margin-top:4px;">' + v + '</div></div>').join('');
+      ctx.clearRect(0,0,c.width,c.height);
+      const pad = 28, bw = (c.width - pad * 2) / data.length - 12, max = Math.max(100, peak);
+      data.forEach((v, i) => {
+        const h = (v / max) * (c.height - pad * 2);
+        const x = pad + i * ((c.width - pad * 2) / data.length);
+        ctx.fillStyle = '${state.primaryColor}';
+        ctx.fillRect(x, c.height - pad - h, bw, h);
+      });
+    }
+    document.getElementById('add-metric').addEventListener('click', () => {
+      data.push(Math.round(45 + Math.random() * 60));
+      if (data.length > 12) data.shift();
+      __nxStore.set('nx_dash_pts', JSON.stringify(data)); render();
+    });
+    render();
+  </script>
+</body>
+</html>`;
+  }
+
+  // Bespoke Custom Interactive Workspace & Todo/Kanban (tailored directly to user's prompt — never generic dashboard dummy stats!)
+  const topicWord = (state.promptKeywords?.[0] || 'item').replace(/[^a-z0-9]/gi, '');
+  const capWord = topicWord.charAt(0).toUpperCase() + topicWord.slice(1);
+  const storeKey = `nx_app_${topicWord.toLowerCase() || 'items'}`;
+  const defaultSeed = JSON.stringify([
+    { id: 1, text: `${capWord} entry #1`, status: 'Active', done: false },
+    { id: 2, text: `${capWord} review item`, status: 'Planned', done: false },
+  ]);
+
+  return `${baseHead}
+<body>
+  <div class="shell" style="max-width:720px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Interactive ${capWord} Manager · Auto-Saved Workspace</div></div>
+      <div id="stats" style="font-size:13px;font-weight:700;color:${state.accentColor};"></div>
+    </div>
+    <form id="app-form" style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+      <input id="app-input" type="text" placeholder="Add new ${topicWord}..." style="flex:1 1 180px;" required />
+      <select id="app-status"><option value="Active">Active</option><option value="Priority">Priority</option><option value="Planned">Planned</option></select>
+      <button type="submit" class="btn primary">+ Add ${capWord}</button>
+    </form>
+    <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;justify-content:space-between;">
+      <div style="display:flex;gap:6px;">
+        <button type="button" class="btn fbtn" data-f="all">All</button>
+        <button type="button" class="btn fbtn" data-f="active">Active</button>
+        <button type="button" class="btn fbtn" data-f="done">Completed</button>
+      </div>
+      <input id="search-in" type="search" placeholder="Filter..." style="padding:6px 10px;font-size:12px;" />
+    </div>
+    <div id="list" style="display:flex;flex-direction:column;gap:8px;"></div>
+  </div>
+  <script>
+    let items = JSON.parse(__nxStore.get('${storeKey}', ${JSON.stringify(defaultSeed)}));
+    let filter = 'all';
+    const listEl = document.getElementById('list');
+    const statsEl = document.getElementById('stats');
+    const searchEl = document.getElementById('search-in');
+    function save() { __nxStore.set('${storeKey}', JSON.stringify(items)); }
+    function render() {
+      const q = (searchEl.value || '').toLowerCase();
+      const shown = items.filter((it) => {
+        const matchF = filter === 'all' ? true : filter === 'done' ? it.done : !it.done;
+        return matchF && (!q || it.text.toLowerCase().includes(q));
+      });
+      const doneCount = items.filter((it) => it.done).length;
+      statsEl.textContent = doneCount + ' / ' + items.length + ' Completed';
+      listEl.innerHTML = '';
+      if (shown.length === 0) {
+        listEl.innerHTML = '<div class="sub" style="padding:18px;text-align:center;">No entries matching filter yet.</div>';
+        return;
+      }
+      shown.forEach((it) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:${bg};border:1px solid ${border};';
+        const left = document.createElement('label');
+        left.style.cssText = 'display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;';
+        const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = it.done;
+        cb.addEventListener('change', () => { it.done = cb.checked; save(); render(); });
+        const span = document.createElement('span');
+        span.textContent = it.text + ' · ' + (it.status || 'Active');
+        if (it.done) { span.style.textDecoration = 'line-through'; span.style.opacity = '0.55'; }
+        left.appendChild(cb); left.appendChild(span);
+        const del = document.createElement('button');
+        del.type = 'button'; del.className = 'btn'; del.textContent = 'Delete';
+        del.addEventListener('click', () => { items = items.filter((x) => x.id !== it.id); save(); render(); });
+        row.appendChild(left); row.appendChild(del);
+        listEl.appendChild(row);
+      });
+    }
+    document.getElementById('app-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('app-input');
+      const val = inp.value.trim();
+      if (!val) return;
+      items.unshift({ id: Date.now(), text: val, status: document.getElementById('app-status').value, done: false });
+      inp.value = ''; save(); render();
+    });
+    document.querySelectorAll('.fbtn').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.f; render(); }));
+    searchEl.addEventListener('input', render);
+    render();
+  </script>
+</body>
+</html>`;
+}

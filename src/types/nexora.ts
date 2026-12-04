@@ -471,9 +471,121 @@ export type GameDifficulty = 'Relaxed' | 'Balanced' | 'Hardcore';
 
 export type GameSpeedMode = 'fast' | 'quality';
 
-export type GameTargetEngine = 'threejs' | 'unity' | 'roblox' | 'blender';
+export type GameTargetEngine =
+  | 'threejs'
+  | 'canvas2d'
+  | 'webapp'
+  | 'blender'
+  | 'unity'
+  | 'roblox';
 
-export type StudioCreationMode = 'game' | 'video3d';
+export type StudioCreationMode = 'game' | 'game2d' | 'webapp' | 'video3d';
+
+export type UniversalProjectCategory =
+  | 'racing'
+  | 'shooter'
+  | 'runner'
+  | 'platformer'
+  | 'puzzle'
+  | 'survival'
+  | 'fighting'
+  | 'sports'
+  | 'simulator'
+  | 'sandbox'
+  | 'calculator'
+  | 'todo'
+  | 'drawing'
+  | 'beatmaker'
+  | 'photo_editor'
+  | 'dashboard'
+  | 'timer'
+  | 'quiz'
+  | 'notes'
+  | 'converter'
+  | 'password_gen'
+  | 'custom_app';
+
+export type UniversalSubArchetype =
+  | 'supercar'
+  | 'open_world_drive'
+  | 'fps_shooter'
+  | 'space_shooter'
+  | 'zombie_survival'
+  | 'knight_duel'
+  | 'soccer'
+  | 'basketball'
+  | 'flight_sim'
+  | 'parkour'
+  | 'maze_puzzle'
+  | 'sandbox_world'
+  | 'snake'
+  | 'flappy'
+  | 'brick_breaker'
+  | 'pong'
+  | 'platformer_2d'
+  | 'shooter_2d'
+  | 'racing_2d'
+  | 'calculator'
+  | 'beatmaker'
+  | 'piano'
+  | 'drawing'
+  | 'photo_editor'
+  | 'timer'
+  | 'quiz'
+  | 'notes'
+  | 'converter'
+  | 'password_gen'
+  | 'kanban'
+  | 'weather'
+  | 'fitness'
+  | 'dashboard'
+  | 'todo'
+  | 'custom_app';
+
+export type UniversalWorldBiome =
+  | 'city'
+  | 'coastal'
+  | 'forest'
+  | 'desert'
+  | 'space'
+  | 'stadium'
+  | 'colosseum'
+  | 'cyber_grid'
+  | 'snow_peak';
+
+export type UniversalThemeMode =
+  | 'daylight'
+  | 'sunset'
+  | 'neon_night'
+  | 'cyber'
+  | 'studio_light'
+  | 'studio_dark'
+  | 'emerald';
+
+export interface UniversalProjectState {
+  category: UniversalProjectCategory;
+  subArchetype?: UniversalSubArchetype;
+  worldBiome?: UniversalWorldBiome;
+  kind: StudioCreationMode;
+  engine: GameTargetEngine;
+  title: string;
+  rawPrompt?: string;
+  promptKeywords?: string[];
+  themeMode: UniversalThemeMode;
+  cameraView: Exclude<GameCameraView, 'Auto'>;
+  difficulty: GameDifficulty;
+  weather: 'clear' | 'rain' | 'snow' | 'mist';
+  primaryColor: string;
+  accentColor: string;
+  playerSpeed: number;
+  enemyCount: number;
+  hasBoostTrail: boolean;
+  hasCameraShake: boolean;
+  hasComboMultiplier: boolean;
+  upgrades: string[];
+  features: string[];
+  promptHistory: string[];
+}
 
 export interface StudioScriptFile {
   path: string;
@@ -485,6 +597,8 @@ export interface GamePresetSpec {
   id: string;
   title: string;
   genre: string;
+  creationKind?: StudioCreationMode;
+  engine?: GameTargetEngine;
   cameraView: GameCameraView;
   atmosphere?: GameVisualAtmosphere | 'Auto';
   difficulty: GameDifficulty;
@@ -520,6 +634,7 @@ export interface GeneratedGameProject {
   html: string;
   files?: StudioScriptFile[];
   setupGuide?: string;
+  projectState?: UniversalProjectState;
   turns: GameIterationTurn[];
   quality: GameQualitySummary;
   createdAt: number;

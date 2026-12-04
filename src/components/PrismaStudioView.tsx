@@ -1,275 +1,593 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
-  Box,
+  ArrowLeft,
+  Camera,
   Check,
   Code2,
   Copy,
   Download,
+  ExternalLink,
   Film,
-  GitBranch,
-  Layers,
+  Grid,
+  KeyRound,
+  Magnet,
+  Maximize2,
   Move,
+  Paintbrush,
+  PanelLeft,
+  PanelRight,
   Pause,
   Play,
   Plus,
+  Redo2,
   RotateCw,
-  Scale,
-  Sparkles,
-  Sun,
+  Square,
   Trash2,
+  Undo2,
+  Upload,
+  Video,
   X,
 } from 'lucide-react';
-import { PublishGithubModal } from './PublishGithubModal';
 import {
-  PRISMA_PRESETS,
-  PRISMA_SHAPE_CATALOG,
-  PRISMA_TIMELINE_DURATION,
+  applySculptBrushToPositions,
+  buildMotionPresetKeyframes,
+  createArticulatedCharacterNodes,
+  createPrismaGroupNode,
+  createPrismaLightNode,
   createPrismaNode,
+  createPrismaParticleNode,
+  DEFAULT_POST_PROCESS,
+  DEFAULT_PRISMA_MODIFIERS,
   generateBlenderPythonFromScene,
+  getNodeDescendants,
   getPrismaPresetNodes,
+  interpolateCameraTrack,
   interpolatePrismaTransform,
+  parseStudioProjectJson,
+  PRISMA_HANDOFF_STORAGE_KEY,
+  PRISMA_TIMELINE_DURATION,
   removePrismaKeyframe,
+  serializeStudioProject,
   upsertPrismaKeyframe,
+  type PrismaAspectGuide,
+  type PrismaCameraKeyframe,
+  type PrismaEasingType,
   type PrismaLightingMood,
+  type PrismaLightType,
+  type PrismaMotionPreset,
+  type PrismaParticleEffect,
+  type PrismaPostProcessSettings,
   type PrismaPresetId,
   type PrismaPrimitiveShape,
   type PrismaSceneNode,
+  type PrismaSculptBrush,
+  type PrismaStudioProjectFile,
 } from '../utils/prismaStudioLogic';
+import {
+  buildMergedGeometryFromChildren,
+  buildModifiedGeometry,
+  createParticleSystemHandle,
+  createStarfieldPoints,
+  getProceduralBrickTexture,
+  getProceduralWoodTexture,
+  type ParticleSystemHandle,
+  updateParticleSystemHandle,
+} from '../utils/prismaProAssets';
+import { PrismaOutlinerPanel } from './PrismaOutlinerPanel';
+import { PrismaInspectorPanels } from './PrismaInspectorPanels';
 
-type GizmoMode = 'translate' | 'rotate' | 'scale';
+export interface PrismaStudioViewProps {
+  standalone?: boolean;
+}
 
-function buildGeometryForShape(shape: PrismaPrimitiveShape): THREE.BufferGeometry {
-  switch (shape) {
-    case 'sphere':
-      return new THREE.SphereGeometry(0.5, 28, 18);
-    case 'cylinder':
-      return new THREE.CylinderGeometry(0.5, 0.5, 1, 28);
-    case 'cone':
-      return new THREE.ConeGeometry(0.5, 1, 28);
-    case 'torus':
-      return new THREE.TorusGeometry(0.5, 0.16, 18, 36);
-    case 'capsule':
-      return new THREE.CapsuleGeometry(0.32, 0.45, 10, 20);
-    case 'torusKnot':
-      return new THREE.TorusKnotGeometry(0.38, 0.12, 72, 16);
-    case 'plane':
-      return new THREE.BoxGeometry(2.2, 0.06, 2.2);
-    case 'icosahedron':
-      return new THREE.IcosahedronGeometry(0.52, 1);
-    case 'cube':
-    default:
-      return new THREE.BoxGeometry(1, 1, 1);
+interface NodeThreeEntry {
+  root: THREE.Group;
+  primaryMesh?: THREE.Mesh;
+  cloneGroup?: THREE.Group;
+  lightObj?: THREE.Light;
+  particleHandle?: ParticleSystemHandle;
+  geomKey?: string;
+  textureUrlKey?: string;
+  videoEl?: HTMLVideoElement;
+  ownedTexture?: THREE.Texture;
+}
+
+function loadInitialStudioState(): PrismaStudioProjectFile {
+  const defaultState: PrismaStudioProjectFile = {
+    version: 2,
+    sceneTitle: 'GT Sport Concept',
+    lightingMood: 'studio',
+    aspectGuide: 'none',
+    cameraFov: 46,
+    postProcess: { ...DEFAULT_POST_PROCESS },
+    cameraKeyframes: [],
+    nodes: getPrismaPresetNodes('sport_racer'),
+  };
+
+  try {
+    const hash = window.location.hash || '';
+    const search = window.location.search || '';
+    const shouldLoadHandoff =
+      hash.includes('handoff=') || search.includes('studio=prisma3d');
+    if (shouldLoadHandoff) {
+      const saved = localStorage.getItem(PRISMA_HANDOFF_STORAGE_KEY);
+      if (saved) {
+        return parseStudioProjectJson(saved);
+      }
+    }
+  } catch {
+    // Fallback cleanly to default preset
+  }
+  return defaultState;
+}
+
+function detectSoftwareGl(renderer: THREE.WebGLRenderer): boolean {
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (!dbg) return false;
+    const label = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+    return /SwiftShader|llvmpipe|Software Rasterizer/i.test(label);
+  } catch {
+    return false;
   }
 }
 
-function createMaterialForNode(node: PrismaSceneNode): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(node.color),
-    metalness: node.metalness,
-    roughness: node.roughness,
-    clearcoat: node.clearcoat,
-    clearcoatRoughness: Math.max(0.08, node.roughness * 0.4),
-    emissive: new THREE.Color(node.emissive),
-    emissiveIntensity: node.emissiveIntensity,
-  });
-}
+export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone = false }) => {
+  const initialProject = useMemo(() => loadInitialStudioState(), []);
 
-function buildStandalonePrismaWebHtml(
-  nodes: PrismaSceneNode[],
-  title: string,
-  lightingMood: PrismaLightingMood
-): string {
-  const safeNodesJson = JSON.stringify(nodes).replace(/</g, '\\u003c');
-  const safeTitle = title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${safeTitle} — NEXORA 3D</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { overflow: hidden; background: #0f172a; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
-    canvas { display: block; width: 100vw; height: 100vh; }
-    .hud { position: fixed; left: 16px; top: 16px; background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(148, 163, 184, 0.25); padding: 10px 14px; border-radius: 12px; }
-    .hud h1 { font-size: 14px; font-weight: 700; }
-    .hud p { font-size: 12px; color: #94a3b8; margin-top: 2px; }
-  </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
-      }
-    }
-  </script>
-</head>
-<body>
-  <div class="hud">
-    <h1>${safeTitle}</h1>
-    <p>Drag to orbit · Scroll to zoom · Built in NEXORA Prisma / Blender 3D Studio</p>
-  </div>
-  <script type="module">
-    import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+  // Core Project State
+  const [sceneTitle, setSceneTitle] = useState(initialProject.sceneTitle);
+  const [nodes, setNodes] = useState<PrismaSceneNode[]>(initialProject.nodes);
+  const [selectedId, setSelectedId] = useState<string>(initialProject.nodes[0]?.id || '');
+  const [lightingMood, setLightingMood] = useState<PrismaLightingMood>(initialProject.lightingMood);
+  const [aspectGuide, setAspectGuide] = useState<PrismaAspectGuide>(initialProject.aspectGuide);
+  const [cameraFov, setCameraFov] = useState<number>(initialProject.cameraFov);
+  const [postProcess, setPostProcess] = useState<PrismaPostProcessSettings>(
+    initialProject.postProcess
+  );
+  const [cameraKeyframes, setCameraKeyframes] = useState<PrismaCameraKeyframe[]>(
+    initialProject.cameraKeyframes
+  );
 
-    const NODES = ${safeNodesJson};
-    const MOOD = ${JSON.stringify(lightingMood)};
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
-    document.body.appendChild(renderer.domElement);
+  // History Undo/Redo Stacks
+  const pastRef = useRef<PrismaSceneNode[][]>([]);
+  const futureRef = useRef<PrismaSceneNode[][]>([]);
+  const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
 
-    const scene = new THREE.Scene();
-    const bgHex = MOOD === 'daylight' ? 0xdbeafe : MOOD === 'sunset' ? 0x2e1f27 : MOOD === 'neon' ? 0x090d16 : 0x171c26;
-    scene.background = new THREE.Color(bgHex);
-    scene.fog = new THREE.Fog(bgHex, 16, 46);
+  // Tool & UI State
+  const [gizmoMode, setGizmoMode] = useState<'translate' | 'rotate' | 'scale'>('translate');
+  const [snapEnabled, setSnapEnabled] = useState(false);
+  const [navMode, setNavMode] = useState<'orbit' | 'fly'>('orbit');
+  const [sculptMode, setSculptMode] = useState(false);
+  const [sculptBrush, setSculptBrush] = useState<PrismaSculptBrush>('push');
+  const [sculptRadius, setSculptRadius] = useState(0.55);
+  const [sculptStrength, setSculptStrength] = useState(0.45);
+  const [keyframeEasing, setKeyframeEasing] = useState<PrismaEasingType>('ease');
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  // Panels & Drawers
+  const [showOutliner, setShowOutliner] = useState(true);
+  const [showInspector, setShowInspector] = useState(true);
+  const [showTimeline, setShowTimeline] = useState(true);
+  const [mobileDrawer, setMobileDrawer] = useState<'none' | 'outliner' | 'inspector'>('none');
+  const [openMenu, setOpenMenu] = useState<'none' | 'import' | 'export'>('none');
 
-    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 100);
-    camera.position.set(5.5, 4.0, 6.2);
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.target.set(0, 1.1, 0);
+  // Timeline & Video Recording
+  const [playhead, setPlayhead] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isRecordingVideo, setIsRecordingVideo] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [blenderModalOpen, setBlenderModalOpen] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
 
-    scene.add(new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.8));
-    const key = new THREE.DirectionalLight(MOOD === 'sunset' ? 0xfdba74 : 0xfff7ed, 2.2);
-    key.position.set(6, 9, 5);
-    scene.add(key);
-
-    const grid = new THREE.GridHelper(24, 24, 0x475569, 0x334155);
-    scene.add(grid);
-
-    const meshEntries = [];
-    for (const n of NODES) {
-      let geo;
-      if (n.shape === 'sphere') geo = new THREE.SphereGeometry(0.5, 28, 18);
-      else if (n.shape === 'cylinder') geo = new THREE.CylinderGeometry(0.5, 0.5, 1, 28);
-      else if (n.shape === 'cone') geo = new THREE.ConeGeometry(0.5, 1, 28);
-      else if (n.shape === 'torus') geo = new THREE.TorusGeometry(0.5, 0.16, 18, 36);
-      else if (n.shape === 'capsule') geo = new THREE.CapsuleGeometry(0.32, 0.45, 10, 20);
-      else if (n.shape === 'torusKnot') geo = new THREE.TorusKnotGeometry(0.38, 0.12, 72, 16);
-      else if (n.shape === 'icosahedron') geo = new THREE.IcosahedronGeometry(0.52, 1);
-      else geo = new THREE.BoxGeometry(1, 1, 1);
-
-      const mat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(n.color),
-        metalness: n.metalness,
-        roughness: n.roughness,
-        clearcoat: n.clearcoat,
-        emissive: new THREE.Color(n.emissive || '#000000'),
-        emissiveIntensity: n.emissiveIntensity || 0
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(...n.position);
-      mesh.rotation.set(THREE.MathUtils.degToRad(n.rotation[0]), THREE.MathUtils.degToRad(n.rotation[1]), THREE.MathUtils.degToRad(n.rotation[2]));
-      mesh.scale.set(...n.scale);
-      scene.add(mesh);
-      meshEntries.push({ node: n, mesh });
-    }
-
-    const clock = new THREE.Clock();
-    function animate() {
-      requestAnimationFrame(animate);
-      const t = clock.getElapsedTime() % ${PRISMA_TIMELINE_DURATION};
-      for (const entry of meshEntries) {
-        const kfs = entry.node.keyframes || [];
-        if (kfs.length >= 2) {
-          let a = kfs[0], b = kfs[kfs.length - 1];
-          for (let i = 0; i < kfs.length - 1; i++) {
-            if (t >= kfs[i].time && t <= kfs[i + 1].time) { a = kfs[i]; b = kfs[i + 1]; break; }
-          }
-          const span = Math.max(0.001, b.time - a.time);
-          const u = Math.max(0, Math.min(1, (t - a.time) / span));
-          const s = u * u * (3 - 2 * u);
-          entry.mesh.position.set(
-            a.position[0] + (b.position[0] - a.position[0]) * s,
-            a.position[1] + (b.position[1] - a.position[1]) * s,
-            a.position[2] + (b.position[2] - a.position[2]) * s
-          );
-          entry.mesh.rotation.set(
-            THREE.MathUtils.degToRad(a.rotation[0] + (b.rotation[0] - a.rotation[0]) * s),
-            THREE.MathUtils.degToRad(a.rotation[1] + (b.rotation[1] - a.rotation[1]) * s),
-            THREE.MathUtils.degToRad(a.rotation[2] + (b.rotation[2] - a.rotation[2]) * s)
-          );
-        }
-      }
-      controls.update();
-      renderer.render(scene, camera);
-    }
-    animate();
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-  </script>
-</body>
-</html>`;
-}
-
-export const PrismaStudioView: React.FC = () => {
-  const [sceneTitle, setSceneTitle] = useState('GT Sport Car');
-  const [activePreset, setActivePreset] = useState<PrismaPresetId>('sport_racer');
-  const [nodes, setNodes] = useState<PrismaSceneNode[]>(() => getPrismaPresetNodes('sport_racer'));
-  const [selectedId, setSelectedId] = useState<string>('car_body');
-  const [gizmoMode, setGizmoMode] = useState<GizmoMode>('translate');
-  const [lightingMood, setLightingMood] = useState<PrismaLightingMood>('studio');
-  const [currentTime, setCurrentTime] = useState<number>(0);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [showPythonModal, setShowPythonModal] = useState<boolean>(false);
-  const [copiedPy, setCopiedPy] = useState<boolean>(false);
-  const [publishOpen, setPublishOpen] = useState<boolean>(false);
-
-  const canvasMountRef = useRef<HTMLDivElement>(null);
-  const nodesRef = useRef(nodes);
-  const selectedIdRef = useRef(selectedId);
-  const gizmoModeRef = useRef(gizmoMode);
-  const lightingMoodRef = useRef(lightingMood);
-  const currentTimeRef = useRef(currentTime);
-  const isPlayingRef = useRef(isPlaying);
-
-  nodesRef.current = nodes;
-  selectedIdRef.current = selectedId;
-  gizmoModeRef.current = gizmoMode;
-  lightingMoodRef.current = lightingMood;
-  currentTimeRef.current = currentTime;
-  isPlayingRef.current = isPlaying;
-
-  // Imperative scene callbacks/refs shared with single-mount WebGL effect
-  const sceneHooksRef = useRef<{
-    syncScene: () => void;
-    applyMood: () => void;
-    updateSelectionGizmo: () => void;
-    applyTimelinePose: (t: number) => void;
-    exportGlb: () => void;
-    renderNow: () => void;
+  // Three.js Refs
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const composerRef = useRef<EffectComposer | null>(null);
+  const bloomPassRef = useRef<UnrealBloomPass | null>(null);
+  const orbitRef = useRef<OrbitControls | null>(null);
+  const gizmoRef = useRef<TransformControls | null>(null);
+  const floorRef = useRef<THREE.Mesh | null>(null);
+  const gridRef = useRef<THREE.GridHelper | null>(null);
+  const starfieldRef = useRef<THREE.Points | null>(null);
+  const worldLightsRef = useRef<{
+    ambient: THREE.HemisphereLight;
+    key: THREE.DirectionalLight;
+    rim: THREE.PointLight;
   } | null>(null);
+  const isSoftwareGlRef = useRef(false);
+
+  const registryRef = useRef<Map<string, NodeThreeEntry>>(new Map());
+  const importedAssetMapRef = useRef<Map<string, THREE.Object3D>>(new Map());
+  const flyKeysRef = useRef<Set<string>>(new Set());
+
+  // State mirrors for 60fps tick loop
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const playheadRef = useRef(playhead);
+  playheadRef.current = playhead;
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const sculptRef = useRef({
+    enabled: sculptMode,
+    brush: sculptBrush,
+    radius: sculptRadius,
+    strength: sculptStrength,
+  });
+  sculptRef.current = {
+    enabled: sculptMode,
+    brush: sculptBrush,
+    radius: sculptRadius,
+    strength: sculptStrength,
+  };
+  const navModeRef = useRef(navMode);
+  navModeRef.current = navMode;
+  const postProcessRef = useRef(postProcess);
+  postProcessRef.current = postProcess;
+  const physicsOffsetRef = useRef<Map<string, { yVel: number; yOff: number; angle: number }>>(
+    new Map()
+  );
+
+  // File Import Input Refs
+  const modelImportInputRef = useRef<HTMLInputElement | null>(null);
+  const projectImportInputRef = useRef<HTMLInputElement | null>(null);
+  const textureImportInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedNode = useMemo(
-    () => nodes.find((n) => n.id === selectedId) || nodes[0] || null,
+    () => nodes.find((n) => n.id === selectedId) || null,
     [nodes, selectedId]
   );
 
-  const blenderPythonCode = useMemo(
-    () => generateBlenderPythonFromScene(nodes, sceneTitle, lightingMood),
-    [nodes, sceneTitle, lightingMood]
+  const flashNotice = useCallback((msg: string) => {
+    setStatusNotice(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!statusNotice) return;
+    const t = setTimeout(() => setStatusNotice(null), 2600);
+    return () => clearTimeout(t);
+  }, [statusNotice]);
+
+  // History-aware node mutator
+  const commitNodes = useCallback(
+    (updater: (prev: PrismaSceneNode[]) => PrismaSceneNode[], recordHistory = true) => {
+      setNodes((prev) => {
+        const next = updater(prev);
+        if (recordHistory && next !== prev) {
+          pastRef.current = [...pastRef.current.slice(-34), prev];
+          futureRef.current = [];
+          setHistoryCounts({
+            past: pastRef.current.length,
+            future: 0,
+          });
+        }
+        return next;
+      });
+    },
+    []
   );
 
-  // Sync WebGL viewport once on mount (Three.js skill single-mount pattern + software WebGL path)
+  const handleUndo = useCallback(() => {
+    if (pastRef.current.length === 0) return;
+    const previous = pastRef.current[pastRef.current.length - 1];
+    pastRef.current = pastRef.current.slice(0, -1);
+    futureRef.current = [nodesRef.current, ...futureRef.current].slice(0, 35);
+    setNodes(previous);
+    setHistoryCounts({
+      past: pastRef.current.length,
+      future: futureRef.current.length,
+    });
+    if (!previous.some((n) => n.id === selectedIdRef.current)) {
+      setSelectedId(previous[0]?.id || '');
+    }
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    if (futureRef.current.length === 0) return;
+    const next = futureRef.current[0];
+    futureRef.current = futureRef.current.slice(1);
+    pastRef.current = [...pastRef.current, nodesRef.current].slice(-35);
+    setNodes(next);
+    setHistoryCounts({
+      past: pastRef.current.length,
+      future: futureRef.current.length,
+    });
+  }, []);
+
+  // Build Project Snapshot & Save Handoff for Second-Site Tab
+  const buildProjectPayload = useCallback(
+    (): PrismaStudioProjectFile => ({
+      version: 2,
+      sceneTitle,
+      lightingMood,
+      aspectGuide,
+      cameraFov,
+      postProcess,
+      cameraKeyframes,
+      nodes: nodesRef.current,
+    }),
+    [aspectGuide, cameraFov, cameraKeyframes, lightingMood, postProcess, sceneTitle]
+  );
+
+  const saveHandoffSnapshot = useCallback(() => {
+    try {
+      const json = serializeStudioProject(buildProjectPayload());
+      localStorage.setItem(PRISMA_HANDOFF_STORAGE_KEY, json);
+    } catch {
+      // Ignore storage quota if large uploaded texture was present
+      try {
+        const litePayload = {
+          ...buildProjectPayload(),
+          nodes: nodesRef.current.map((n) => ({
+            ...n,
+            textureDataUrl: undefined,
+            sculptOffsets: undefined,
+          })),
+        };
+        localStorage.setItem(PRISMA_HANDOFF_STORAGE_KEY, serializeStudioProject(litePayload));
+      } catch {
+        // ignore
+      }
+    }
+  }, [buildProjectPayload]);
+
+  // Move/rotate/scale node AND translate descendants when position shifts
+  const applyNodePatchWithHierarchy = useCallback(
+    (id: string, patch: Partial<PrismaSceneNode>, recordHistory = true) => {
+      commitNodes((prev) => {
+        const target = prev.find((n) => n.id === id);
+        if (!target) return prev;
+        const descendants = getNodeDescendants(prev, id);
+        let dx = 0,
+          dy = 0,
+          dz = 0;
+        let drx = 0,
+          dry = 0,
+          drz = 0;
+        if (patch.position) {
+          dx = patch.position[0] - target.position[0];
+          dy = patch.position[1] - target.position[1];
+          dz = patch.position[2] - target.position[2];
+        }
+        if (patch.rotation) {
+          drx = patch.rotation[0] - target.rotation[0];
+          dry = patch.rotation[1] - target.rotation[1];
+          drz = patch.rotation[2] - target.rotation[2];
+        }
+        return prev.map((node) => {
+          if (node.id === id) {
+            return { ...node, ...patch };
+          }
+          if (descendants.has(node.id) && (dx || dy || dz || drx || dry || drz)) {
+            return {
+              ...node,
+              position: [
+                node.position[0] + dx,
+                node.position[1] + dy,
+                node.position[2] + dz,
+              ],
+              rotation: [
+                node.rotation[0] + drx,
+                node.rotation[1] + dry,
+                node.rotation[2] + drz,
+              ],
+            };
+          }
+          return node;
+        });
+      }, recordHistory);
+    },
+    [commitNodes]
+  );
+
+  // Scene Outliner Actions
+  const handleAddShape = (shape: PrismaPrimitiveShape) => {
+    const newNode = createPrismaNode(shape, nodes.length + 1, {
+      position: [(Math.random() - 0.5) * 1.4, shape === 'plane' ? 0.04 : 0.85, (Math.random() - 0.5) * 1.4],
+    });
+    commitNodes((prev) => [...prev, newNode]);
+    setSelectedId(newNode.id);
+    setPlayhead(0);
+    setIsPlaying(false);
+  };
+
+  const handleAddCharacter = () => {
+    const charNodes = createArticulatedCharacterNodes(nodes.length + 1);
+    commitNodes((prev) => [...prev, ...charNodes]);
+    setSelectedId(charNodes[0].id);
+    flashNotice('Added articulated Humanoid Rig with walk animation');
+  };
+
+  const handleAddGroup = () => {
+    const grp = createPrismaGroupNode(nodes.length + 1);
+    commitNodes((prev) => [...prev, grp]);
+    setSelectedId(grp.id);
+  };
+
+  const handleAddLight = (lightType: PrismaLightType) => {
+    const lt = createPrismaLightNode(lightType, nodes.length + 1);
+    commitNodes((prev) => [...prev, lt]);
+    setSelectedId(lt.id);
+    flashNotice(`Added ${lt.name}`);
+  };
+
+  const handleAddParticle = (effect: PrismaParticleEffect) => {
+    const pt = createPrismaParticleNode(effect, nodes.length + 1);
+    commitNodes((prev) => [...prev, pt]);
+    setSelectedId(pt.id);
+    flashNotice(`Spawned ${effect} particle emitter`);
+  };
+
+  const handleLoadPreset = (preset: PrismaPresetId) => {
+    const nextNodes = getPrismaPresetNodes(preset);
+    const titleMap: Record<PrismaPresetId, string> = {
+      sport_racer: 'GT Sport Concept',
+      mech_bot: 'Mecha Unit 01',
+      orbital_core: 'Reactor Gyro',
+      forest_cabin: 'Alpine Timber Cabin',
+    };
+    commitNodes(() => nextNodes);
+    setSelectedId(nextNodes[0]?.id || '');
+    setSceneTitle(titleMap[preset]);
+    setPlayhead(0);
+    setIsPlaying(false);
+    physicsOffsetRef.current.clear();
+  };
+
+  const handleDuplicateNode = useCallback(
+    (id: string) => {
+      const source = nodesRef.current.find((n) => n.id === id);
+      if (!source) return;
+      const cloned: PrismaSceneNode = {
+        ...source,
+        id: `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        name: `${source.name}_Copy`,
+        position: [source.position[0] + 0.85, source.position[1], source.position[2] + 0.45],
+        modifiers: source.modifiers ? { ...source.modifiers } : { ...DEFAULT_PRISMA_MODIFIERS },
+        keyframes: source.keyframes.map((k) => ({
+          ...k,
+          position: [k.position[0] + 0.85, k.position[1], k.position[2] + 0.45],
+          rotation: [...k.rotation],
+          scale: [...k.scale],
+        })),
+        sculptOffsets: source.sculptOffsets ? [...source.sculptOffsets] : undefined,
+      };
+      // Clone imported asset if applicable
+      const importedSrc = importedAssetMapRef.current.get(source.id);
+      if (importedSrc) {
+        importedAssetMapRef.current.set(cloned.id, importedSrc.clone());
+      }
+      commitNodes((prev) => [...prev, cloned]);
+      setSelectedId(cloned.id);
+    },
+    [commitNodes]
+  );
+
+  const handleDeleteNode = useCallback(
+    (id: string) => {
+      if (nodesRef.current.length <= 1) return;
+      const descendants = getNodeDescendants(nodesRef.current, id);
+      commitNodes((prev) => {
+        const remaining = prev.filter((n) => n.id !== id && !descendants.has(n.id));
+        if (remaining.length === 0) return prev;
+        return remaining;
+      });
+      if (selectedIdRef.current === id || descendants.has(selectedIdRef.current)) {
+        const fallback = nodesRef.current.find((n) => n.id !== id && !descendants.has(n.id));
+        setSelectedId(fallback?.id || '');
+      }
+    },
+    [commitNodes]
+  );
+
+  const handleBooleanMergeGroup = (parentId: string) => {
+    const parent = nodes.find((n) => n.id === parentId);
+    const descendants = getNodeDescendants(nodes, parentId);
+    const childNodes = nodes.filter(
+      (n) => descendants.has(n.id) && (n.kind === 'mesh' || !n.kind)
+    );
+    if (!parent || childNodes.length === 0) return;
+
+    const entries: Array<{ node: PrismaSceneNode; geometry: THREE.BufferGeometry }> = [];
+    for (const cn of childNodes) {
+      entries.push({
+        node: cn,
+        geometry: buildModifiedGeometry(cn.shape, cn.modifiers, cn.sculptOffsets),
+      });
+    }
+    const mergedGeo = buildMergedGeometryFromChildren(entries);
+    entries.forEach((e) => e.geometry.dispose());
+    if (!mergedGeo) return;
+
+    const firstChild = childNodes[0];
+    const mergedMesh = new THREE.Mesh(mergedGeo);
+    const mergedId = `merged_${Date.now().toString(36)}`;
+    importedAssetMapRef.current.set(mergedId, mergedMesh);
+
+    const mergedNode = createPrismaNode('cube', nodes.length + 1, {
+      id: mergedId,
+      name: `${parent.name}_Merged`,
+      kind: 'imported',
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+      color: firstChild.color,
+      metalness: firstChild.metalness,
+      roughness: firstChild.roughness,
+      clearcoat: firstChild.clearcoat,
+    });
+
+    commitNodes((prev) => [
+      ...prev.filter((n) => n.id !== parentId && !descendants.has(n.id)),
+      mergedNode,
+    ]);
+    setSelectedId(mergedId);
+    flashNotice(`Merged ${childNodes.length} meshes into ${mergedNode.name}`);
+  };
+
+  // Global Studio Keyboard Shortcuts
   useEffect(() => {
-    const container = canvasMountRef.current;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (navModeRef.current === 'fly') {
+        flyKeysRef.current.add(e.key.toLowerCase());
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        if (selectedIdRef.current) handleDuplicateNode(selectedIdRef.current);
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedIdRef.current && nodesRef.current.length > 1) {
+          handleDeleteNode(selectedIdRef.current);
+        }
+      } else if (navModeRef.current !== 'fly' && !sculptRef.current.enabled) {
+        if (e.key.toLowerCase() === 'w') setGizmoMode('translate');
+        if (e.key.toLowerCase() === 'e') setGizmoMode('rotate');
+        if (e.key.toLowerCase() === 'r') setGizmoMode('scale');
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      flyKeysRef.current.delete(e.key.toLowerCase());
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [handleDeleteNode, handleDuplicateNode, handleRedo, handleUndo]);
+
+  // ---------------------------------------------------------
+  // 1. INITIALIZE THREE.JS RENDERER, SCENE, COMPOSER, LIGHTS
+  // ---------------------------------------------------------
+  useEffect(() => {
+    const container = mountRef.current;
     if (!container) return;
 
     const width = Math.max(320, container.clientWidth);
@@ -277,1095 +595,1917 @@ export const PrismaStudioView: React.FC = () => {
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
+      alpha: true,
       powerPreference: 'high-performance',
     });
-
-    const gl = renderer.getContext();
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const rendererStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
-    const isSoftwareGl = /SwiftShader|llvmpipe|Software Rasterizer/i.test(rendererStr);
-
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.domElement.style.display = 'block';
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
+    renderer.toneMappingExposure = 1.08;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    container.replaceChildren(renderer.domElement);
+    const isSwGl = detectSoftwareGl(renderer);
+    isSoftwareGlRef.current = isSwGl;
+    renderer.shadowMap.enabled = !isSwGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if (!isSwGl) {
+      RectAreaLightUniformsLib.init();
+    }
+
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+    canvasRef.current = renderer.domElement;
+    rendererRef.current = renderer;
 
     const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#090D16');
+    sceneRef.current = scene;
+
+    // Studio IBL reflections
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnvTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = roomEnvTexture;
+    const roomEnv = new RoomEnvironment();
+    const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
+    scene.environment = envTex;
+    roomEnv.dispose();
+    pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 120);
+    const camera = new THREE.PerspectiveCamera(cameraFov, width / height, 0.1, 200);
     camera.position.set(5.4, 3.8, 6.2);
+    cameraRef.current = camera;
 
+    // EffectComposer + UnrealBloomPass (skipped on software WebGL)
+    let composer: EffectComposer | null = null;
+    if (!isSwGl) {
+      composer = new EffectComposer(renderer);
+      const renderPass = new RenderPass(scene, camera);
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        postProcessRef.current.bloomStrength,
+        0.5,
+        0.82
+      );
+      bloomPass.enabled = postProcessRef.current.bloom;
+      const outputPass = new OutputPass();
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(outputPass);
+      composerRef.current = composer;
+      bloomPassRef.current = bloomPass;
+    }
+
+    // Studio Floor & Grid
+    const floorGeo = new THREE.PlaneGeometry(40, 40);
+    floorGeo.rotateX(-Math.PI / 2);
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: '#0D1322',
+      roughness: 0.88,
+      metalness: 0.12,
+    });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.receiveShadow = !isSwGl;
+    scene.add(floor);
+    floorRef.current = floor;
+
+    const grid = new THREE.GridHelper(28, 28, 0x4f46e5, 0x1e293b);
+    grid.position.y = 0.005;
+    scene.add(grid);
+    gridRef.current = grid;
+
+    const stars = createStarfieldPoints();
+    stars.visible = false;
+    scene.add(stars);
+    starfieldRef.current = stars;
+
+    // Studio Lighting Rig
+    const ambient = new THREE.HemisphereLight('#E0E7FF', '#0F172A', 0.85);
+    scene.add(ambient);
+    const key = new THREE.DirectionalLight('#FFFFFF', 2.4);
+    key.position.set(6, 10, 5);
+    key.castShadow = !isSwGl;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.bias = -0.0005;
+    scene.add(key);
+    const rim = new THREE.PointLight('#6366F1', 1.6, 24);
+    rim.position.set(-5, 4, -5);
+    scene.add(rim);
+    worldLightsRef.current = { ambient, key, rim };
+
+    // OrbitControls & TransformControls
     const orbit = new OrbitControls(camera, renderer.domElement);
     orbit.enableDamping = true;
     orbit.dampingFactor = 0.08;
     orbit.target.set(0, 1.0, 0);
-    orbit.maxPolarAngle = Math.PI * 0.49;
-    orbit.minDistance = 2.0;
-    orbit.maxDistance = 30;
+    orbit.update();
+    orbitRef.current = orbit;
 
-    // 3-point lighting with warm/cool contrast
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.85);
-    scene.add(hemiLight);
+    const gizmo = new TransformControls(camera, renderer.domElement);
+    gizmo.setSize(0.85);
+    scene.add(gizmo.getHelper());
+    gizmoRef.current = gizmo;
 
-    const keyLight = new THREE.DirectionalLight(0xfff4e6, 2.2);
-    keyLight.position.set(6, 10, 6);
-    if (!isSoftwareGl) {
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.bias = -0.0005;
-      keyLight.shadow.camera.left = -8;
-      keyLight.shadow.camera.right = 8;
-      keyLight.shadow.camera.top = 8;
-      keyLight.shadow.camera.bottom = -8;
-    }
-    scene.add(keyLight);
-
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
-    rimLight.position.set(-6, 5, -6);
-    scene.add(rimLight);
-
-    // Studio floor & anti-Z-fight grid
-    const floorGeo = new THREE.CircleGeometry(18, 48);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x1e2433,
-      roughness: 0.86,
-      metalness: 0.1,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
+    gizmo.addEventListener('dragging-changed', (event) => {
+      orbit.enabled = !event.value;
     });
-    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-    floorMesh.rotation.x = -Math.PI / 2;
-    floorMesh.position.y = 0;
-    floorMesh.receiveShadow = !isSoftwareGl;
-    floorMesh.userData.isStudioFloor = true;
-    scene.add(floorMesh);
 
-    const gridHelper = new THREE.GridHelper(22, 22, 0x475569, 0x2b3446);
-    gridHelper.position.y = 0.008;
-    scene.add(gridHelper);
-
-    // Sculpted editable group
-    const modelGroup = new THREE.Group();
-    modelGroup.name = 'NEXORA_SceneRoot';
-    scene.add(modelGroup);
-
-    const meshMap = new Map<string, { mesh: THREE.Mesh; shape: PrismaPrimitiveShape }>();
-
-    // TransformControls gizmo (Three.js r169+ uses getHelper())
-    const transformControls = new TransformControls(camera, renderer.domElement);
-    transformControls.setSize(0.8);
-    scene.add(transformControls.getHelper());
-
-    let disposed = false;
-    let rafId = 0;
-    let frameTimerId: number | null = null;
-    let renderPending = false;
-    let isDraggingGizmo = false;
-
-    const renderFrame = () => {
-      renderPending = false;
-      if (disposed) return;
-      orbit.update();
-      renderer.render(scene, camera);
-    };
-
-    const scheduleRender = () => {
-      if (disposed || renderPending || isPlayingRef.current) return;
-      renderPending = true;
-      rafId = requestAnimationFrame(renderFrame);
-    };
-
-    const applyMood = () => {
-      const mood = lightingMoodRef.current;
-      const palette: Record<
-        PrismaLightingMood,
-        { bg: number; floor: number; key: number; keyInt: number; rim: number; hemiSky: number }
-      > = {
-        studio: { bg: 0x171c26, floor: 0x1d2331, key: 0xfff5eb, keyInt: 2.2, rim: 0x38bdf8, hemiSky: 0xdbeafe },
-        daylight: { bg: 0xdbeafe, floor: 0xcbd5e1, key: 0xfffbeb, keyInt: 2.5, rim: 0x93c5fd, hemiSky: 0xeff6ff },
-        sunset: { bg: 0x2b1d26, floor: 0x251a24, key: 0xfdba74, keyInt: 2.4, rim: 0xf472b6, hemiSky: 0xfde68a },
-        neon: { bg: 0x090d16, floor: 0x0f1624, key: 0x22d3ee, keyInt: 1.9, rim: 0xec4899, hemiSky: 0x818cf8 },
-      };
-      const cfg = palette[mood];
-      scene.background = new THREE.Color(cfg.bg);
-      scene.fog = new THREE.Fog(cfg.bg, 15, 42);
-      floorMat.color.setHex(cfg.floor);
-      keyLight.color.setHex(cfg.key);
-      keyLight.intensity = cfg.keyInt;
-      rimLight.color.setHex(cfg.rim);
-      hemiLight.color.setHex(cfg.hemiSky);
-      scheduleRender();
-    };
-
-    const updateSelectionGizmo = () => {
-      const targetEntry = meshMap.get(selectedIdRef.current);
-      if (targetEntry && !isPlayingRef.current) {
-        transformControls.setMode(gizmoModeRef.current);
-        transformControls.attach(targetEntry.mesh);
-        transformControls.getHelper().visible = true;
-      } else {
-        transformControls.detach();
-        transformControls.getHelper().visible = false;
-      }
-      scheduleRender();
-    };
-
-    const syncScene = () => {
-      const currentNodes = nodesRef.current;
-      const activeIds = new Set(currentNodes.map((n) => n.id));
-
-      for (const [id, entry] of meshMap.entries()) {
-        if (!activeIds.has(id)) {
-          if (transformControls.object === entry.mesh) {
-            transformControls.detach();
-          }
-          modelGroup.remove(entry.mesh);
-          entry.mesh.geometry.dispose();
-          (entry.mesh.material as THREE.Material).dispose();
-          meshMap.delete(id);
-        }
-      }
-
-      for (const node of currentNodes) {
-        let entry = meshMap.get(node.id);
-        if (!entry || entry.shape !== node.shape) {
-          if (entry) {
-            if (transformControls.object === entry.mesh) {
-              transformControls.detach();
-            }
-            modelGroup.remove(entry.mesh);
-            entry.mesh.geometry.dispose();
-            (entry.mesh.material as THREE.Material).dispose();
-          }
-          const geo = buildGeometryForShape(node.shape);
-          const mat = createMaterialForNode(node);
-          const mesh = new THREE.Mesh(geo, mat);
-          mesh.castShadow = !isSoftwareGl;
-          mesh.receiveShadow = !isSoftwareGl;
-          mesh.userData.nodeId = node.id;
-          modelGroup.add(mesh);
-          entry = { mesh, shape: node.shape };
-          meshMap.set(node.id, entry);
-        }
-
-        const { mesh } = entry;
-        mesh.name = node.name;
-        if (!isDraggingGizmo) {
-          const pose =
-            node.keyframes.length >= 2 && (isPlayingRef.current || currentTimeRef.current > 0.001)
-              ? interpolatePrismaTransform(node, currentTimeRef.current)
-              : { position: node.position, rotation: node.rotation, scale: node.scale };
-          mesh.position.set(pose.position[0], pose.position[1], pose.position[2]);
-          mesh.rotation.set(
-            THREE.MathUtils.degToRad(pose.rotation[0]),
-            THREE.MathUtils.degToRad(pose.rotation[1]),
-            THREE.MathUtils.degToRad(pose.rotation[2])
-          );
-          mesh.scale.set(pose.scale[0], pose.scale[1], pose.scale[2]);
-        }
-
-        const mat = mesh.material as THREE.MeshPhysicalMaterial;
-        mat.color.set(node.color);
-        mat.metalness = node.metalness;
-        mat.roughness = node.roughness;
-        mat.clearcoat = node.clearcoat;
-        mat.emissive.set(node.emissive);
-        mat.emissiveIntensity = node.emissiveIntensity;
-      }
-
-      updateSelectionGizmo();
-    };
-
-    const applyTimelinePose = (t: number) => {
-      for (const node of nodesRef.current) {
-        const entry = meshMap.get(node.id);
-        if (!entry) continue;
-        const pose = node.keyframes.length >= 2 ? interpolatePrismaTransform(node, t) : node;
-        entry.mesh.position.set(pose.position[0], pose.position[1], pose.position[2]);
-        entry.mesh.rotation.set(
-          THREE.MathUtils.degToRad(pose.rotation[0]),
-          THREE.MathUtils.degToRad(pose.rotation[1]),
-          THREE.MathUtils.degToRad(pose.rotation[2])
-        );
-        entry.mesh.scale.set(pose.scale[0], pose.scale[1], pose.scale[2]);
-      }
-      scheduleRender();
-    };
-
-    const exportGlb = () => {
-      const exporter = new GLTFExporter();
-      exporter.parse(
-        modelGroup,
-        (result) => {
-          const blob =
-            result instanceof ArrayBuffer
-              ? new Blob([result], { type: 'model/gltf-binary' })
-              : new Blob([JSON.stringify(result, null, 2)], { type: 'model/gltf+json' });
-          const ext = result instanceof ArrayBuffer ? 'glb' : 'gltf';
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `${sceneTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'nexora_model'}.${ext}`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          URL.revokeObjectURL(url);
-          setStatusMessage(`Exported .${ext.toUpperCase()} 3D model cleanly.`);
-        },
-        () => {
-          setStatusMessage('Unable to export GLB for this scene.');
-        },
-        { binary: true }
-      );
-    };
-
-    sceneHooksRef.current = {
-      syncScene,
-      applyMood,
-      updateSelectionGizmo,
-      applyTimelinePose,
-      exportGlb,
-      renderNow: scheduleRender,
-    };
-
-    // Gizmo interaction listeners
-    const onDraggingChanged = (event: { value: unknown }) => {
-      const dragging = Boolean(event.value);
-      isDraggingGizmo = dragging;
-      orbit.enabled = !dragging;
-      scheduleRender();
-    };
-
-    const onObjectChange = () => {
-      const attached = transformControls.object;
-      if (!attached) return;
-      const nodeId = attached.userData.nodeId as string | undefined;
+    gizmo.addEventListener('objectChange', () => {
+      const obj = gizmo.object;
+      if (!obj) return;
+      const nodeId = obj.userData.prismaId as string | undefined;
       if (!nodeId) return;
-      const round2 = (n: number) => Math.round(n * 100) / 100;
-      const nextPos: [number, number, number] = [
-        round2(attached.position.x),
-        round2(attached.position.y),
-        round2(attached.position.z),
+      const round3 = (n: number) => Math.round(n * 1000) / 1000;
+      const pos: [number, number, number] = [
+        round3(obj.position.x),
+        round3(obj.position.y),
+        round3(obj.position.z),
       ];
-      const nextRot: [number, number, number] = [
-        round2(THREE.MathUtils.radToDeg(attached.rotation.x)),
-        round2(THREE.MathUtils.radToDeg(attached.rotation.y)),
-        round2(THREE.MathUtils.radToDeg(attached.rotation.z)),
+      const rot: [number, number, number] = [
+        round3(THREE.MathUtils.radToDeg(obj.rotation.x)),
+        round3(THREE.MathUtils.radToDeg(obj.rotation.y)),
+        round3(THREE.MathUtils.radToDeg(obj.rotation.z)),
       ];
-      const nextScale: [number, number, number] = [
-        Math.max(0.05, round2(attached.scale.x)),
-        Math.max(0.05, round2(attached.scale.y)),
-        Math.max(0.05, round2(attached.scale.z)),
+      const scl: [number, number, number] = [
+        round3(Math.max(0.05, obj.scale.x)),
+        round3(Math.max(0.05, obj.scale.y)),
+        round3(Math.max(0.05, obj.scale.z)),
       ];
-      setNodes((prev) =>
-        prev.map((n) =>
-          n.id === nodeId
-            ? { ...n, position: nextPos, rotation: nextRot, scale: nextScale }
-            : n
-        )
-      );
-      scheduleRender();
-    };
-
-    transformControls.addEventListener('dragging-changed', onDraggingChanged as never);
-    transformControls.addEventListener('objectChange', onObjectChange);
-    orbit.addEventListener('change', scheduleRender);
-
-    // Click / tap selection via raycaster
-    const raycaster = new THREE.Raycaster();
-    const pointerDownPos = { x: 0, y: 0 };
-    const onPointerDown = (ev: PointerEvent) => {
-      pointerDownPos.x = ev.clientX;
-      pointerDownPos.y = ev.clientY;
-    };
-    const onPointerUp = (ev: PointerEvent) => {
-      if (isDraggingGizmo) return;
-      const dist = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y);
-      if (dist > 6) return;
-      const rect = renderer.domElement.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((ev.clientX - rect.left) / rect.width) * 2 - 1,
-        -((ev.clientY - rect.top) / rect.height) * 2 + 1
-      );
-      raycaster.setFromCamera(ndc, camera);
-      const selectableMeshes = Array.from(meshMap.values()).map((e) => e.mesh);
-      const hits = raycaster.intersectObjects(selectableMeshes, false);
-      if (hits.length > 0) {
-        const hitId = hits[0].object.userData.nodeId as string | undefined;
-        if (hitId) setSelectedId(hitId);
-      }
-    };
-    renderer.domElement.addEventListener('pointerdown', onPointerDown);
-    renderer.domElement.addEventListener('pointerup', onPointerUp);
-
-    // Initial scene hydration + render
-    applyMood();
-    syncScene();
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
-    renderer.render(scene, camera);
-
-    // Animation loop (active while isPlaying, software-WebGL aware)
-    let lastStamp = performance.now();
-    let hudSyncAccum = 0;
-    const afterDraw = (fn: FrameRequestCallback) => {
-      if (isSoftwareGl) {
-        frameTimerId = window.setTimeout(() => {
-          rafId = requestAnimationFrame(fn);
-        }, 40);
-      } else {
-        rafId = requestAnimationFrame(fn);
-      }
-    };
-
-    const tickPlayback = (now: number) => {
-      if (disposed) return;
-      const dt = Math.min(0.1, (now - lastStamp) / 1000);
-      lastStamp = now;
-
-      if (isPlayingRef.current) {
-        const nextT = (currentTimeRef.current + dt) % PRISMA_TIMELINE_DURATION;
-        currentTimeRef.current = nextT;
-        for (const node of nodesRef.current) {
-          const entry = meshMap.get(node.id);
-          if (!entry || node.keyframes.length < 2) continue;
-          const pose = interpolatePrismaTransform(node, nextT);
-          entry.mesh.position.set(pose.position[0], pose.position[1], pose.position[2]);
-          entry.mesh.rotation.set(
-            THREE.MathUtils.degToRad(pose.rotation[0]),
-            THREE.MathUtils.degToRad(pose.rotation[1]),
-            THREE.MathUtils.degToRad(pose.rotation[2])
-          );
-          entry.mesh.scale.set(pose.scale[0], pose.scale[1], pose.scale[2]);
-        }
-        hudSyncAccum += dt;
-        if (hudSyncAccum >= 0.1) {
-          hudSyncAccum = 0;
-          setCurrentTime(Math.round(nextT * 100) / 100);
-        }
-        orbit.update();
-        renderer.render(scene, camera);
-        afterDraw(tickPlayback);
-      } else {
-        frameTimerId = window.setTimeout(() => {
-          lastStamp = performance.now();
-          if (!disposed) rafId = requestAnimationFrame(tickPlayback);
-        }, 120);
-      }
-    };
-    rafId = requestAnimationFrame(tickPlayback);
-
-    const resizeObserver = new ResizeObserver(() => {
-      if (disposed || !container) return;
-      const w = Math.max(300, container.clientWidth);
-      const h = Math.max(240, container.clientHeight);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-      scheduleRender();
+      applyNodePatchWithHierarchy(nodeId, { position: pos, rotation: rot, scale: scl }, false);
     });
-    resizeObserver.observe(container);
+
+    // Raycast Click Selection & Live Sculpting Brush
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let pointerDownXY = { x: 0, y: 0 };
+    let isSculptingStroke = false;
+    let sculptBaseSnapshot: Float32Array | null = null;
+    let sculptNodeId: string | null = null;
+
+    const toNdc = (clientX: number, clientY: number) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    };
+
+    const runSculptStroke = (clientX: number, clientY: number) => {
+      if (!sculptNodeId) return;
+      const entry = registryRef.current.get(sculptNodeId);
+      const mesh = entry?.primaryMesh;
+      if (!mesh) return;
+      toNdc(clientX, clientY);
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObject(mesh, false);
+      if (hits.length === 0) return;
+
+      const localPoint = hits[0].point.clone();
+      mesh.worldToLocal(localPoint);
+
+      const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute;
+      const normAttr = mesh.geometry.attributes.normal as THREE.BufferAttribute;
+      if (!posAttr || !normAttr) return;
+
+      const mutated = applySculptBrushToPositions(
+        posAttr.array as Float32Array,
+        normAttr.array as Float32Array,
+        [localPoint.x, localPoint.y, localPoint.z],
+        sculptRef.current.brush,
+        sculptRef.current.radius,
+        sculptRef.current.strength
+      );
+      if (mutated) {
+        posAttr.needsUpdate = true;
+        mesh.geometry.computeVertexNormals();
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      pointerDownXY = { x: e.clientX, y: e.clientY };
+      if (!sculptRef.current.enabled) return;
+
+      const curId = selectedIdRef.current;
+      const entry = curId ? registryRef.current.get(curId) : undefined;
+      if (!entry?.primaryMesh) return;
+
+      toNdc(e.clientX, e.clientY);
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObject(entry.primaryMesh, false);
+      if (hits.length > 0) {
+        isSculptingStroke = true;
+        sculptNodeId = curId;
+        orbit.enabled = false;
+        const posAttr = entry.primaryMesh.geometry.attributes.position as THREE.BufferAttribute;
+        sculptBaseSnapshot = new Float32Array(posAttr.array as Float32Array);
+        runSculptStroke(e.clientX, e.clientY);
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!isSculptingStroke) return;
+      runSculptStroke(e.clientX, e.clientY);
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (isSculptingStroke && sculptNodeId) {
+        const entry = registryRef.current.get(sculptNodeId);
+        const mesh = entry?.primaryMesh;
+        const node = nodesRef.current.find((n) => n.id === sculptNodeId);
+        if (mesh && node && sculptBaseSnapshot) {
+          const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute;
+          const currentPos = posAttr.array as Float32Array;
+          const prevOffsets = node.sculptOffsets;
+          const nextOffsets = new Array<number>(currentPos.length);
+          for (let i = 0; i < currentPos.length; i++) {
+            const basePrev = prevOffsets && i < prevOffsets.length ? prevOffsets[i] : 0;
+            nextOffsets[i] = basePrev + (currentPos[i] - sculptBaseSnapshot[i]);
+          }
+          const targetId = sculptNodeId;
+          commitNodes((prev) =>
+            prev.map((n) => (n.id === targetId ? { ...n, sculptOffsets: nextOffsets } : n))
+          );
+        }
+        isSculptingStroke = false;
+        sculptBaseSnapshot = null;
+        sculptNodeId = null;
+        orbit.enabled = true;
+        return;
+      }
+
+      if (gizmo.dragging) return;
+      const moved = Math.hypot(e.clientX - pointerDownXY.x, e.clientY - pointerDownXY.y);
+      if (moved > 5) return;
+
+      toNdc(e.clientX, e.clientY);
+      raycaster.setFromCamera(pointerNdc, camera);
+      const pickables: THREE.Object3D[] = [];
+      registryRef.current.forEach((entry) => {
+        if (entry.root.visible) pickables.push(entry.root);
+      });
+      const hits = raycaster.intersectObjects(pickables, true);
+      if (hits.length > 0) {
+        let obj: THREE.Object3D | null = hits[0].object;
+        while (obj && !obj.userData.prismaId) {
+          obj = obj.parent;
+        }
+        if (obj?.userData.prismaId) {
+          setSelectedId(obj.userData.prismaId as string);
+        }
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+
+    // ResizeObserver for crisp layout & drawer responsiveness
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect || rect.width < 10 || rect.height < 10) return;
+      camera.aspect = rect.width / rect.height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(rect.width, rect.height);
+      composer?.setSize(rect.width, rect.height);
+    });
+    ro.observe(container);
+
+    // 60FPS Render + Timeline + Physics + Particles Loop
+    let rafId = 0;
+    let lastTime = performance.now();
+    const forward = new THREE.Vector3();
+    const right = new THREE.Vector3();
+
+    const animate = (now: number) => {
+      rafId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      // Fly WASD Navigation
+      if (navModeRef.current === 'fly' && flyKeysRef.current.size > 0) {
+        const speed = 5.5 * dt;
+        camera.getWorldDirection(forward);
+        right.crossVectors(forward, camera.up).normalize();
+        const delta = new THREE.Vector3();
+        if (flyKeysRef.current.has('w')) delta.addScaledVector(forward, speed);
+        if (flyKeysRef.current.has('s')) delta.addScaledVector(forward, -speed);
+        if (flyKeysRef.current.has('d')) delta.addScaledVector(right, speed);
+        if (flyKeysRef.current.has('a')) delta.addScaledVector(right, -speed);
+        if (flyKeysRef.current.has('e') || flyKeysRef.current.has(' ')) delta.y += speed;
+        if (flyKeysRef.current.has('q')) delta.y -= speed;
+        camera.position.add(delta);
+        orbit.target.add(delta);
+      }
+
+      orbit.update();
+
+      // Advance timeline
+      let t = playheadRef.current;
+      if (isPlayingRef.current) {
+        t = (t + dt) % PRISMA_TIMELINE_DURATION;
+        playheadRef.current = t;
+        setPlayhead(t);
+      }
+
+      // Live Physics, Particle FX & Timeline Sampling
+      const currentNodes = nodesRef.current;
+      for (const node of currentNodes) {
+        const entry = registryRef.current.get(node.id);
+        if (!entry) continue;
+
+        // Particle Emitter tick
+        if (node.kind === 'particle' && node.particleConfig && entry.particleHandle) {
+          updateParticleSystemHandle(entry.particleHandle, node.particleConfig, dt);
+        }
+
+        // Animated Timeline Keyframes OR Live Physics
+        const hasKeyframes = node.keyframes && node.keyframes.length > 0;
+        if (hasKeyframes && !gizmo.dragging && (isPlayingRef.current || t > 0.001)) {
+          const sample = interpolatePrismaTransform(node, t);
+          entry.root.position.set(sample.position[0], sample.position[1], sample.position[2]);
+          entry.root.rotation.set(
+            THREE.MathUtils.degToRad(sample.rotation[0]),
+            THREE.MathUtils.degToRad(sample.rotation[1]),
+            THREE.MathUtils.degToRad(sample.rotation[2])
+          );
+          entry.root.scale.set(
+            Math.max(0.05, sample.scale[0]),
+            Math.max(0.05, sample.scale[1]),
+            Math.max(0.05, sample.scale[2])
+          );
+          if (sample.color && entry.primaryMesh) {
+            const mat = entry.primaryMesh.material as THREE.MeshPhysicalMaterial;
+            mat.color.set(sample.color);
+          }
+        } else if (node.physicsMode && node.physicsMode !== 'none' && !gizmo.dragging) {
+          let state = physicsOffsetRef.current.get(node.id);
+          if (!state) {
+            state = { yVel: 0, yOff: 0, angle: 0 };
+            physicsOffsetRef.current.set(node.id, state);
+          }
+          if (node.physicsMode === 'spin_orbit') {
+            state.angle += dt * 1.4;
+            entry.root.rotation.y = THREE.MathUtils.degToRad(node.rotation[1]) + state.angle;
+          } else if (node.physicsMode === 'hover_float') {
+            state.angle += dt * 2.2;
+            entry.root.position.y = node.position[1] + Math.sin(state.angle) * 0.25;
+          } else if (node.physicsMode === 'gravity_drop' || node.physicsMode === 'rigid_bounce') {
+            state.yVel -= 9.8 * dt;
+            state.yOff += state.yVel * dt;
+            const minGround = -(node.position[1] - Math.max(0.25, node.scale[1] * 0.5));
+            if (state.yOff < minGround) {
+              state.yOff = minGround;
+              state.yVel = node.physicsMode === 'rigid_bounce' ? Math.max(2.6, -state.yVel * 0.72) : 0;
+            }
+            entry.root.position.y = node.position[1] + state.yOff;
+          }
+        }
+      }
+
+      if (composer && postProcessRef.current.bloom) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+    };
+
+    rafId = requestAnimationFrame(animate);
 
     return () => {
-      disposed = true;
       cancelAnimationFrame(rafId);
-      if (frameTimerId !== null) clearTimeout(frameTimerId);
-      resizeObserver.disconnect();
-      transformControls.removeEventListener('dragging-changed', onDraggingChanged as never);
-      transformControls.removeEventListener('objectChange', onObjectChange);
-      orbit.removeEventListener('change', scheduleRender);
+      ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-      renderer.domElement.removeEventListener('pointerup', onPointerUp);
-      transformControls.dispose();
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
       orbit.dispose();
-      floorGeo.dispose();
-      floorMat.dispose();
-      for (const entry of meshMap.values()) {
-        entry.mesh.geometry.dispose();
-        (entry.mesh.material as THREE.Material).dispose();
-      }
-      roomEnvTexture.dispose();
-      pmrem.dispose();
+      gizmo.dispose();
+      registryRef.current.forEach((entry) => {
+        entry.ownedTexture?.dispose();
+        if (entry.videoEl) entry.videoEl.pause();
+      });
+      registryRef.current.clear();
+      composer?.dispose();
       renderer.dispose();
-      sceneHooksRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ---------------------------------------------------------
+  // 2. SYNC WORLD LIGHTING, POST-PROCESS, CAMERA & SNAP
+  // ---------------------------------------------------------
   useEffect(() => {
-    sceneHooksRef.current?.syncScene();
-  }, [nodes]);
+    const scene = sceneRef.current;
+    const lights = worldLightsRef.current;
+    const floor = floorRef.current;
+    const grid = gridRef.current;
+    const stars = starfieldRef.current;
+    if (!scene || !lights) return;
 
-  useEffect(() => {
-    sceneHooksRef.current?.updateSelectionGizmo();
-  }, [selectedId, gizmoMode, isPlaying]);
+    if (stars) stars.visible = lightingMood === 'space';
+    if (floor) floor.visible = lightingMood !== 'greenscreen';
+    if (grid) grid.visible = lightingMood !== 'greenscreen';
 
-  useEffect(() => {
-    sceneHooksRef.current?.applyMood();
-  }, [lightingMood]);
-
-  useEffect(() => {
-    if (!isPlaying) {
-      sceneHooksRef.current?.applyTimelinePose(currentTime);
+    const aoBoost = postProcess.ao ? 0.65 : 1.05;
+    if (lightingMood === 'studio') {
+      scene.background = new THREE.Color('#090D16');
+      lights.ambient.intensity = 0.85 * aoBoost;
+      lights.key.color.set('#FFFFFF');
+      lights.key.intensity = 2.4;
+      lights.rim.color.set('#6366F1');
+      lights.rim.intensity = 1.6;
+    } else if (lightingMood === 'daylight') {
+      scene.background = new THREE.Color('#93C5FD');
+      lights.ambient.intensity = 1.15 * aoBoost;
+      lights.key.color.set('#FFFBEB');
+      lights.key.intensity = 3.0;
+      lights.rim.color.set('#BAE6FD');
+      lights.rim.intensity = 0.9;
+    } else if (lightingMood === 'sunset') {
+      scene.background = new THREE.Color('#3B1D2E');
+      lights.ambient.intensity = 0.75 * aoBoost;
+      lights.key.color.set('#FB923C');
+      lights.key.intensity = 2.8;
+      lights.rim.color.set('#EC4899');
+      lights.rim.intensity = 1.8;
+    } else if (lightingMood === 'neon') {
+      scene.background = new THREE.Color('#050814');
+      lights.ambient.intensity = 0.55 * aoBoost;
+      lights.key.color.set('#22D3EE');
+      lights.key.intensity = 2.2;
+      lights.rim.color.set('#EC4899');
+      lights.rim.intensity = 2.8;
+    } else if (lightingMood === 'space') {
+      scene.background = new THREE.Color('#02040A');
+      lights.ambient.intensity = 0.45 * aoBoost;
+      lights.key.color.set('#E0F2FE');
+      lights.key.intensity = 2.7;
+      lights.rim.color.set('#818CF8');
+      lights.rim.intensity = 1.7;
+    } else {
+      // greenscreen chroma key
+      scene.background = new THREE.Color('#00B140');
+      lights.ambient.intensity = 1.15 * aoBoost;
+      lights.key.color.set('#FFFFFF');
+      lights.key.intensity = 2.3;
+      lights.rim.color.set('#FFFFFF');
+      lights.rim.intensity = 0.7;
     }
-  }, [currentTime, isPlaying]);
 
-  const handleLoadPreset = (presetId: PrismaPresetId) => {
-    const meta = PRISMA_PRESETS.find((p) => p.id === presetId);
-    const nextNodes = getPrismaPresetNodes(presetId);
-    setActivePreset(presetId);
-    setSceneTitle(meta?.label || '3D Assembly');
-    setNodes(nextNodes);
-    setSelectedId(nextNodes[0]?.id || '');
-    setCurrentTime(0);
-    setIsPlaying(false);
-    setStatusMessage(`Loaded ${meta?.label || 'preset'} assembly.`);
-  };
+    if (bloomPassRef.current) {
+      bloomPassRef.current.enabled = postProcess.bloom;
+      bloomPassRef.current.strength = postProcess.bloomStrength;
+    }
+  }, [lightingMood, postProcess]);
 
-  const handleAddPrimitive = (shape: PrismaPrimitiveShape) => {
-    const node = createPrismaNode(shape, nodes.length + 1, {
-      position: [
-        Math.round(((nodes.length % 5) - 2) * 0.45 * 100) / 100,
-        shape === 'plane' ? 0.04 : 0.75,
-        Math.round((Math.floor(nodes.length / 5) % 3) * 0.45 * 100) / 100,
-      ],
-    });
-    setNodes((prev) => [...prev, node]);
-    setSelectedId(node.id);
-    setStatusMessage(`Added ${node.name} to scene.`);
-  };
+  // Camera FOV sync
+  useEffect(() => {
+    const cam = cameraRef.current;
+    if (!cam) return;
+    cam.fov = cameraFov;
+    cam.updateProjectionMatrix();
+  }, [cameraFov]);
 
-  const handleDuplicateSelected = () => {
-    if (!selectedNode) return;
-    const copy: PrismaSceneNode = {
-      ...selectedNode,
-      id: `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-      name: `${selectedNode.name}_Copy`,
-      position: [
-        Math.round((selectedNode.position[0] + 0.6) * 100) / 100,
-        selectedNode.position[1],
-        selectedNode.position[2],
-      ],
-      rotation: [...selectedNode.rotation],
-      scale: [...selectedNode.scale],
-      keyframes: selectedNode.keyframes.map((k) => ({ ...k })),
+  // Gizmo mode & Snap & Sculpt Mode sync
+  useEffect(() => {
+    const gizmo = gizmoRef.current;
+    if (!gizmo) return;
+    gizmo.setMode(gizmoMode);
+    gizmo.setTranslationSnap(snapEnabled ? 0.25 : null);
+    gizmo.setRotationSnap(snapEnabled ? THREE.MathUtils.degToRad(15) : null);
+    gizmo.setScaleSnap(snapEnabled ? 0.1 : null);
+  }, [gizmoMode, snapEnabled]);
+
+  // Timeline scrub sync (Objects + Camera Track)
+  useEffect(() => {
+    const cam = cameraRef.current;
+    const orbit = orbitRef.current;
+    if (cameraKeyframes.length > 0 && cam && orbit) {
+      const camSample = interpolateCameraTrack(cameraKeyframes, playhead);
+      if (camSample) {
+        cam.position.set(...camSample.position);
+        orbit.target.set(...camSample.target);
+        if (Math.abs(cam.fov - camSample.fov) > 0.05) {
+          cam.fov = camSample.fov;
+          cam.updateProjectionMatrix();
+        }
+        orbit.update();
+      }
+    }
+  }, [cameraKeyframes, playhead]);
+
+  // ---------------------------------------------------------
+  // 3. SYNC SCENE NODES TO THREE.JS REGISTRY
+  // ---------------------------------------------------------
+  useEffect(() => {
+    const scene = sceneRef.current;
+    const gizmo = gizmoRef.current;
+    if (!scene) return;
+    const isSwGl = isSoftwareGlRef.current;
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+
+    // Helper: check if node and all ancestors are visible
+    const isNodeTreeVisible = (node: PrismaSceneNode): boolean => {
+      let cur: PrismaSceneNode | undefined = node;
+      let guard = 0;
+      while (cur && guard < 12) {
+        if (cur.visible === false) return false;
+        cur = cur.parentId ? nodeById.get(cur.parentId) : undefined;
+        guard++;
+      }
+      return true;
     };
-    setNodes((prev) => [...prev, copy]);
-    setSelectedId(copy.id);
-  };
 
-  const handleDeleteSelected = () => {
-    if (!selectedNode || nodes.length <= 1) {
-      setStatusMessage('Keep at least one 3D mesh inside the studio.');
-      return;
-    }
-    setNodes((prev) => {
-      const remaining = prev.filter((n) => n.id !== selectedNode.id);
-      if (remaining[0]) setSelectedId(remaining[0].id);
-      return remaining;
+    const activeIds = new Set(nodes.map((n) => n.id));
+    registryRef.current.forEach((entry, id) => {
+      if (!activeIds.has(id)) {
+        if (gizmo?.object === entry.root) gizmo.detach();
+        scene.remove(entry.root);
+        entry.ownedTexture?.dispose();
+        if (entry.videoEl) entry.videoEl.pause();
+        registryRef.current.delete(id);
+      }
     });
+
+    for (const node of nodes) {
+      let entry = registryRef.current.get(node.id);
+      if (!entry) {
+        const root = new THREE.Group();
+        root.userData.prismaId = node.id;
+        scene.add(root);
+        entry = { root };
+        registryRef.current.set(node.id, entry);
+      }
+
+      entry.root.visible = isNodeTreeVisible(node);
+      if (!gizmo?.dragging) {
+        entry.root.position.set(node.position[0], node.position[1], node.position[2]);
+        entry.root.rotation.set(
+          THREE.MathUtils.degToRad(node.rotation[0]),
+          THREE.MathUtils.degToRad(node.rotation[1]),
+          THREE.MathUtils.degToRad(node.rotation[2])
+        );
+        entry.root.scale.set(
+          Math.max(0.05, node.scale[0]),
+          Math.max(0.05, node.scale[1]),
+          Math.max(0.05, node.scale[2])
+        );
+      }
+
+      // A. LIGHT NODE
+      if (node.kind === 'light' && node.lightConfig) {
+        const cfg = node.lightConfig;
+        // Rebuild marker + Three Light if lightType changed
+        const expectedKey = `light_${cfg.lightType}`;
+        if (entry.geomKey !== expectedKey) {
+          entry.root.clear();
+          const bulbGeo = new THREE.SphereGeometry(0.45, 16, 12);
+          const bulbMat = new THREE.MeshBasicMaterial({ color: cfg.color });
+          const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+          entry.root.add(bulb);
+          entry.primaryMesh = bulb;
+
+          let light: THREE.Light;
+          if (cfg.lightType === 'spot') {
+            const spot = new THREE.SpotLight(cfg.color, cfg.intensity * 6, 32, Math.PI / 4, 0.35);
+            spot.castShadow = !isSwGl && cfg.castShadow;
+            light = spot;
+          } else if (cfg.lightType === 'directional') {
+            const sun = new THREE.DirectionalLight(cfg.color, cfg.intensity);
+            sun.castShadow = !isSwGl && cfg.castShadow;
+            light = sun;
+          } else if (cfg.lightType === 'area' && !isSwGl) {
+            light = new THREE.RectAreaLight(cfg.color, cfg.intensity * 2.5, 2.2, 2.2);
+          } else {
+            const pt = new THREE.PointLight(cfg.color, cfg.intensity * 4, 28);
+            pt.castShadow = !isSwGl && cfg.castShadow;
+            light = pt;
+          }
+          entry.root.add(light);
+          entry.lightObj = light;
+          entry.geomKey = expectedKey;
+        } else if (entry.lightObj) {
+          entry.lightObj.color.set(cfg.color);
+          entry.lightObj.intensity =
+            cfg.lightType === 'spot'
+              ? cfg.intensity * 6
+              : cfg.lightType === 'point'
+                ? cfg.intensity * 4
+                : cfg.lightType === 'area'
+                  ? cfg.intensity * 2.5
+                  : cfg.intensity;
+          entry.lightObj.castShadow = !isSwGl && cfg.castShadow;
+          if (entry.primaryMesh) {
+            (entry.primaryMesh.material as THREE.MeshBasicMaterial).color.set(cfg.color);
+          }
+        }
+        continue;
+      }
+
+      // B. PARTICLE EMITTER NODE
+      if (node.kind === 'particle' && node.particleConfig) {
+        const fx = node.particleConfig;
+        const expectedKey = `particle_${fx.effect}`;
+        if (entry.geomKey !== expectedKey) {
+          entry.root.clear();
+          const gizGeo = new THREE.OctahedronGeometry(0.45, 0);
+          const gizMat = new THREE.MeshBasicMaterial({
+            color: fx.color,
+            wireframe: true,
+          });
+          const gizMesh = new THREE.Mesh(gizGeo, gizMat);
+          entry.root.add(gizMesh);
+          entry.primaryMesh = gizMesh;
+
+          const pHandle = createParticleSystemHandle(fx);
+          entry.root.add(pHandle.points);
+          entry.particleHandle = pHandle;
+          entry.geomKey = expectedKey;
+        }
+        continue;
+      }
+
+      // C. EMPTY GROUP NODE
+      if (node.kind === 'group') {
+        if (entry.geomKey !== 'group_anchor') {
+          entry.root.clear();
+          const anchorGeo = new THREE.BoxGeometry(0.4, 0.4, 0.4);
+          const anchorMat = new THREE.MeshBasicMaterial({
+            color: '#F59E0B',
+            wireframe: true,
+            transparent: true,
+            opacity: 0.55,
+          });
+          const anchor = new THREE.Mesh(anchorGeo, anchorMat);
+          entry.root.add(anchor);
+          entry.primaryMesh = anchor;
+          entry.geomKey = 'group_anchor';
+        }
+        continue;
+      }
+
+      // D. IMPORTED 3D ASSET (.GLB / .OBJ / .STL / Merged)
+      if (node.kind === 'imported') {
+        if (entry.geomKey !== `imported_${node.id}`) {
+          entry.root.clear();
+          const assetObj = importedAssetMapRef.current.get(node.id);
+          if (assetObj) {
+            const clone = assetObj.clone();
+            let foundMesh: THREE.Mesh | undefined;
+            clone.traverse((child) => {
+              if ((child as THREE.Mesh).isMesh) {
+                const m = child as THREE.Mesh;
+                m.castShadow = !isSwGl;
+                m.receiveShadow = !isSwGl;
+                if (!foundMesh) foundMesh = m;
+              }
+            });
+            entry.root.add(clone);
+            entry.primaryMesh = foundMesh;
+          }
+          entry.geomKey = `imported_${node.id}`;
+        }
+        // Apply material tint overrides if user adjusted color/wireframe
+        const mods = node.modifiers || DEFAULT_PRISMA_MODIFIERS;
+        entry.root.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
+            if (mat && 'wireframe' in mat) {
+              mat.wireframe = mods.wireframe;
+            }
+          }
+        });
+        continue;
+      }
+
+      // E. STANDARD / SCULPTED PRIMITIVE MESH + MODIFIERS
+      const mods = { ...DEFAULT_PRISMA_MODIFIERS, ...(node.modifiers || {}) };
+      const sculptKey = node.sculptOffsets ? node.sculptOffsets.length : 0;
+      const expectedGeomKey = `${node.shape}_${mods.subdivisions}_${mods.smoothShading ? 1 : 0}_${sculptKey}`;
+
+      if (!entry.primaryMesh || entry.geomKey !== expectedGeomKey) {
+        const nextGeo = buildModifiedGeometry(node.shape, mods, node.sculptOffsets);
+        if (!entry.primaryMesh) {
+          entry.root.clear();
+          const mat = new THREE.MeshPhysicalMaterial({
+            color: node.color,
+            metalness: node.metalness,
+            roughness: node.roughness,
+            clearcoat: node.clearcoat,
+          });
+          const mesh = new THREE.Mesh(nextGeo, mat);
+          mesh.castShadow = !isSwGl;
+          mesh.receiveShadow = !isSwGl;
+          entry.root.add(mesh);
+          entry.primaryMesh = mesh;
+        } else {
+          entry.primaryMesh.geometry.dispose();
+          entry.primaryMesh.geometry = nextGeo;
+        }
+        entry.geomKey = expectedGeomKey;
+      }
+
+      // Material + Procedural / Uploaded Textures
+      const mat = entry.primaryMesh.material as THREE.MeshPhysicalMaterial;
+      mat.color.set(node.color);
+      mat.metalness = node.metalness;
+      mat.roughness = node.roughness;
+      mat.clearcoat = node.clearcoat;
+      mat.emissive.set(node.emissive);
+      mat.emissiveIntensity = node.emissiveIntensity;
+      mat.wireframe = mods.wireframe;
+      mat.side = node.shape === 'plane' ? THREE.DoubleSide : THREE.FrontSide;
+
+      const opacityVal = node.opacity ?? 1;
+      const transmissionVal = node.transmission ?? 0;
+      mat.transparent = opacityVal < 0.99 || transmissionVal > 0.05;
+      mat.opacity = isSwGl && transmissionVal > 0.05 ? Math.min(opacityVal, 0.45) : opacityVal;
+      mat.transmission = isSwGl ? 0 : transmissionVal;
+
+      const desiredTexKey = node.textureDataUrl || node.textureKind || '';
+      if (entry.textureUrlKey !== desiredTexKey) {
+        entry.ownedTexture?.dispose();
+        entry.ownedTexture = undefined;
+        if (entry.videoEl) {
+          entry.videoEl.pause();
+          entry.videoEl = undefined;
+        }
+        if (node.textureKind === 'procedural_wood') {
+          mat.map = getProceduralWoodTexture();
+        } else if (node.textureKind === 'procedural_brick') {
+          mat.map = getProceduralBrickTexture();
+        } else if (node.textureDataUrl && node.textureKind === 'video') {
+          const vid = document.createElement('video');
+          vid.src = node.textureDataUrl;
+          vid.loop = true;
+          vid.muted = true;
+          vid.playsInline = true;
+          vid.play().catch(() => {});
+          const vTex = new THREE.VideoTexture(vid);
+          vTex.colorSpace = THREE.SRGBColorSpace;
+          entry.videoEl = vid;
+          entry.ownedTexture = vTex;
+          mat.map = vTex;
+        } else if (node.textureDataUrl) {
+          const loader = new THREE.TextureLoader();
+          const imgTex = loader.load(node.textureDataUrl);
+          imgTex.colorSpace = THREE.SRGBColorSpace;
+          entry.ownedTexture = imgTex;
+          mat.map = imgTex;
+        } else {
+          mat.map = null;
+        }
+        mat.needsUpdate = true;
+        entry.textureUrlKey = desiredTexKey;
+      }
+
+      // Mirror & Array Cloner Modifiers
+      if (entry.cloneGroup) {
+        entry.root.remove(entry.cloneGroup);
+        entry.cloneGroup = undefined;
+      }
+      const needsMirror = mods.mirrorX || mods.mirrorY || mods.mirrorZ;
+      const needsArray = mods.arrayType !== 'none' && mods.arrayCount > 1;
+      if (needsMirror || needsArray) {
+        const cloneGrp = new THREE.Group();
+        const addClone = (px: number, py: number, pz: number, sx = 1, sy = 1, sz = 1, ry = 0) => {
+          const m = new THREE.Mesh(entry!.primaryMesh!.geometry, mat);
+          m.position.set(px, py, pz);
+          m.scale.set(sx, sy, sz);
+          m.rotation.y = ry;
+          m.castShadow = !isSwGl;
+          m.receiveShadow = !isSwGl;
+          cloneGrp.add(m);
+        };
+        if (mods.mirrorX) addClone(-1.4, 0, 0, -1, 1, 1);
+        if (mods.mirrorY) addClone(0, -1.4, 0, 1, -1, 1);
+        if (mods.mirrorZ) addClone(0, 0, -1.4, 1, 1, -1);
+        if (mods.arrayType === 'linear') {
+          for (let i = 1; i < mods.arrayCount; i++) {
+            addClone(i * mods.arraySpacing, 0, 0);
+          }
+        } else if (mods.arrayType === 'radial') {
+          for (let i = 1; i < mods.arrayCount; i++) {
+            const ang = (i / mods.arrayCount) * Math.PI * 2;
+            const rad = mods.arraySpacing;
+            addClone(Math.cos(ang) * rad - rad, 0, Math.sin(ang) * rad, 1, 1, 1, -ang);
+          }
+        }
+        entry.root.add(cloneGrp);
+        entry.cloneGroup = cloneGrp;
+      }
+    }
+
+    // Attach / Detach TransformControls Gizmo
+    if (gizmo) {
+      const selNode = nodeById.get(selectedId);
+      const selEntry = registryRef.current.get(selectedId);
+      if (
+        selNode &&
+        selEntry &&
+        !sculptMode &&
+        !selNode.locked &&
+        selEntry.root.visible
+      ) {
+        gizmo.attach(selEntry.root);
+      } else {
+        gizmo.detach();
+      }
+    }
+  }, [nodes, selectedId, sculptMode]);
+
+  // ---------------------------------------------------------
+  // 4. IMPORT HANDLERS (.GLB/.GLTF/.OBJ/.STL, .JSON, TEXTURE)
+  // ---------------------------------------------------------
+  const handleModelFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const baseName = file.name.replace(/\.[^.]+$/, '');
+    const buffer = await file.arrayBuffer();
+
+    const registerImportedRoot = (obj: THREE.Object3D) => {
+      // Auto-center and normalize scale to ~2m max dimension
+      const box = new THREE.Box3().setFromObject(obj);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const maxDim = Math.max(0.001, size.x, size.y, size.z);
+      const normScale = maxDim > 5 || maxDim < 0.3 ? 2.2 / maxDim : 1;
+      obj.position.set(-center.x * normScale, -box.min.y * normScale, -center.z * normScale);
+      obj.scale.multiplyScalar(normScale);
+
+      const wrapper = new THREE.Group();
+      wrapper.add(obj);
+
+      const newNode = createPrismaNode('cube', nodes.length + 1, {
+        name: baseName,
+        kind: 'imported',
+        position: [0, 0, 0],
+        scale: [1, 1, 1],
+      });
+      importedAssetMapRef.current.set(newNode.id, wrapper);
+      commitNodes((prev) => [...prev, newNode]);
+      setSelectedId(newNode.id);
+      flashNotice(`Imported ${file.name} into scene`);
+    };
+
+    try {
+      if (ext === 'glb' || ext === 'gltf') {
+        const loader = new GLTFLoader();
+        loader.parse(buffer, '', (gltf) => registerImportedRoot(gltf.scene), () => {
+          flashNotice('Could not parse GLB/GLTF file.');
+        });
+      } else if (ext === 'obj') {
+        const text = new TextDecoder().decode(buffer);
+        const obj = new OBJLoader().parse(text);
+        registerImportedRoot(obj);
+      } else if (ext === 'stl') {
+        const geo = new STLLoader().parse(buffer);
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(
+          geo,
+          new THREE.MeshStandardMaterial({ color: '#CBD5E1', roughness: 0.45, metalness: 0.35 })
+        );
+        registerImportedRoot(mesh);
+      } else {
+        flashNotice('Unsupported 3D format. Use .glb, .gltf, .obj, or .stl.');
+      }
+    } catch {
+      flashNotice('Failed to import 3D model.');
+    }
+    setOpenMenu('none');
   };
 
-  const updateSelectedNode = (patch: Partial<PrismaSceneNode>) => {
-    if (!selectedNode) return;
-    setNodes((prev) =>
-      prev.map((n) => (n.id === selectedNode.id ? { ...n, ...patch } : n))
-    );
+  const handleProjectFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const project = parseStudioProjectJson(text);
+      setSceneTitle(project.sceneTitle);
+      setLightingMood(project.lightingMood);
+      setAspectGuide(project.aspectGuide);
+      setCameraFov(project.cameraFov);
+      setPostProcess(project.postProcess);
+      setCameraKeyframes(project.cameraKeyframes);
+      commitNodes(() => project.nodes);
+      setSelectedId(project.nodes[0]?.id || '');
+      flashNotice(`Loaded project "${project.sceneTitle}"`);
+    } catch {
+      flashNotice('Invalid Studio .JSON project file.');
+    }
+    setOpenMenu('none');
   };
 
-  const handleAddKeyframe = () => {
-    if (!selectedNode) return;
-    setNodes((prev) =>
-      prev.map((n) => (n.id === selectedNode.id ? upsertPrismaKeyframe(n, currentTime) : n))
-    );
-    setStatusMessage(`Saved keyframe for ${selectedNode.name} at ${currentTime.toFixed(1)}s.`);
+  const handleQuickTextureImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedNode) return;
+    const isVideo = file.type.startsWith('video/');
+    if (isVideo) {
+      applyNodePatchWithHierarchy(selectedNode.id, {
+        textureDataUrl: URL.createObjectURL(file),
+        textureKind: 'video',
+      });
+    } else {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          applyNodePatchWithHierarchy(selectedNode.id, {
+            textureDataUrl: reader.result,
+            textureKind: 'image',
+          });
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+    setOpenMenu('none');
+    flashNotice(`Applied ${isVideo ? 'video' : 'image'} texture to ${selectedNode.name}`);
   };
 
-  const handleRemoveKeyframeAtTime = (t: number) => {
-    if (!selectedNode) return;
-    setNodes((prev) =>
-      prev.map((n) => (n.id === selectedNode.id ? removePrismaKeyframe(n, t) : n))
-    );
-  };
-
-  const handleDownloadBlenderPy = () => {
-    const blob = new Blob([blenderPythonCode], { type: 'text/x-python' });
+  // ---------------------------------------------------------
+  // 5. EXPORT HANDLERS (.GLB, .OBJ, .JSON, .PNG, .WEBM, .PY)
+  // ---------------------------------------------------------
+  const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${sceneTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'nexora_scene'}_blender.py`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    setStatusMessage('Downloaded Blender Python (.py) script.');
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
-  const handleCopyPython = async () => {
-    await navigator.clipboard.writeText(blenderPythonCode);
-    setCopiedPy(true);
-    setTimeout(() => setCopiedPy(false), 1800);
+  const buildExportGroup = (): THREE.Group => {
+    const grp = new THREE.Group();
+    grp.name = sceneTitle.replace(/[^a-zA-Z0-9_-]/g, '_') || 'NEXORA_3D';
+    registryRef.current.forEach((entry) => {
+      if (entry.root.visible) {
+        grp.add(entry.root.clone());
+      }
+    });
+    return grp;
   };
 
-  const publishHtml = useMemo(
-    () => buildStandalonePrismaWebHtml(nodes, sceneTitle, lightingMood),
+  const handleExportGlb = () => {
+    setOpenMenu('none');
+    const exporter = new GLTFExporter();
+    exporter.parse(
+      buildExportGroup(),
+      (result) => {
+        const blob =
+          result instanceof ArrayBuffer
+            ? new Blob([result], { type: 'model/gltf-binary' })
+            : new Blob([JSON.stringify(result)], { type: 'application/json' });
+        downloadBlob(blob, `${sceneTitle.replace(/\s+/g, '_')}.glb`);
+        flashNotice('Exported .GLB 3D model');
+      },
+      () => flashNotice('GLB export failed'),
+      { binary: true }
+    );
+  };
+
+  const handleExportObj = () => {
+    setOpenMenu('none');
+    const objStr = new OBJExporter().parse(buildExportGroup());
+    downloadBlob(
+      new Blob([objStr], { type: 'text/plain' }),
+      `${sceneTitle.replace(/\s+/g, '_')}.obj`
+    );
+    flashNotice('Exported .OBJ 3D mesh');
+  };
+
+  const handleExportJson = () => {
+    setOpenMenu('none');
+    const json = serializeStudioProject(buildProjectPayload());
+    downloadBlob(
+      new Blob([json], { type: 'application/json' }),
+      `${sceneTitle.replace(/\s+/g, '_')}.nexora3d.json`
+    );
+    flashNotice('Saved .JSON Studio Project');
+  };
+
+  const handleExportPng = (transparentBg: boolean) => {
+    setOpenMenu('none');
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    if (!renderer || !scene || !camera) return;
+
+    const prevBg = scene.background;
+    const prevFloor = floorRef.current?.visible ?? true;
+    const prevGrid = gridRef.current?.visible ?? true;
+    const prevGizmoVisible = gizmoRef.current ? gizmoRef.current.getHelper().visible : true;
+
+    if (gizmoRef.current) gizmoRef.current.getHelper().visible = false;
+    if (transparentBg) {
+      scene.background = null;
+      if (floorRef.current) floorRef.current.visible = false;
+      if (gridRef.current) gridRef.current.visible = false;
+      renderer.setClearAlpha(0);
+    }
+
+    renderer.render(scene, camera);
+    const dataUrl = renderer.domElement.toDataURL('image/png');
+
+    // Restore
+    scene.background = prevBg;
+    if (floorRef.current) floorRef.current.visible = prevFloor;
+    if (gridRef.current) gridRef.current.visible = prevGrid;
+    if (gizmoRef.current) gizmoRef.current.getHelper().visible = prevGizmoVisible;
+    renderer.setClearAlpha(1);
+
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${sceneTitle.replace(/\s+/g, '_')}${transparentBg ? '_transparent' : ''}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    flashNotice(transparentBg ? 'Saved transparent .PNG render' : 'Saved .PNG render');
+  };
+
+  const handleRecordWebm = () => {
+    setOpenMenu('none');
+    const canvas = canvasRef.current;
+    if (!canvas || typeof MediaRecorder === 'undefined') {
+      flashNotice('WebM recording is not supported in this browser.');
+      return;
+    }
+    const stream = canvas.captureStream(30);
+    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+      ? 'video/webm;codecs=vp9'
+      : 'video/webm';
+    const recorder = new MediaRecorder(stream, { mimeType });
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (ev) => {
+      if (ev.data.size > 0) chunks.push(ev.data);
+    };
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: 'video/webm' });
+      downloadBlob(blob, `${sceneTitle.replace(/\s+/g, '_')}_animation.webm`);
+      setIsRecordingVideo(false);
+      setIsPlaying(false);
+      flashNotice('Saved .WebM animation video');
+    };
+
+    setPlayhead(0);
+    playheadRef.current = 0;
+    setIsPlaying(true);
+    setIsRecordingVideo(true);
+    recorder.start();
+    setTimeout(() => {
+      if (recorder.state !== 'inactive') recorder.stop();
+    }, PRISMA_TIMELINE_DURATION * 1000);
+  };
+
+  // Timeline Keyframes (Object & Camera)
+  const handleAddObjectKeyframe = () => {
+    if (!selectedNode) return;
+    commitNodes((prev) =>
+      prev.map((n) =>
+        n.id === selectedNode.id ? upsertPrismaKeyframe(n, playhead, keyframeEasing) : n
+      )
+    );
+    flashNotice(`Keyframe set on ${selectedNode.name} @ ${playhead.toFixed(1)}s`);
+  };
+
+  const handleRemoveObjectKeyframe = () => {
+    if (!selectedNode) return;
+    commitNodes((prev) =>
+      prev.map((n) => (n.id === selectedNode.id ? removePrismaKeyframe(n, playhead) : n))
+    );
+  };
+
+  const handleAddCameraKeyframe = () => {
+    const cam = cameraRef.current;
+    const orbit = orbitRef.current;
+    if (!cam || !orbit) return;
+    const t = Math.round(playhead * 100) / 100;
+    const kf: PrismaCameraKeyframe = {
+      time: t,
+      position: [
+        Math.round(cam.position.x * 100) / 100,
+        Math.round(cam.position.y * 100) / 100,
+        Math.round(cam.position.z * 100) / 100,
+      ],
+      target: [
+        Math.round(orbit.target.x * 100) / 100,
+        Math.round(orbit.target.y * 100) / 100,
+        Math.round(orbit.target.z * 100) / 100,
+      ],
+      fov: Math.round(cam.fov),
+      easing: keyframeEasing,
+    };
+    setCameraKeyframes((prev) =>
+      [...prev.filter((k) => Math.abs(k.time - t) > 0.05), kf].sort((a, b) => a.time - b.time)
+    );
+    flashNotice(`Camera keyframe recorded @ ${t.toFixed(1)}s`);
+  };
+
+  const handleApplyMotionPreset = (preset: PrismaMotionPreset) => {
+    if (!selectedNode) return;
+    const frames = buildMotionPresetKeyframes(selectedNode, preset);
+    applyNodePatchWithHierarchy(selectedNode.id, {
+      motionPreset: preset,
+      keyframes: frames,
+    });
+    if (preset !== 'none') {
+      setPlayhead(0);
+      setIsPlaying(true);
+      flashNotice(`Applied "${preset.replace('_', ' ')}" clip to ${selectedNode.name}`);
+    }
+  };
+
+  const blenderPythonCode = useMemo(
+    () => generateBlenderPythonFromScene(nodes, sceneTitle, lightingMood),
     [nodes, sceneTitle, lightingMood]
   );
 
+  const standaloneUrl = '/?studio=prisma3d#handoff=nexora_prisma_handoff_v1';
+
   return (
-    <div className="flex h-full flex-col overflow-y-auto bg-slate-50 dark:bg-[#090D16]">
-      {/* Studio Header Bar */}
-      <div className="border-b border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-[#0D1321] sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2">
-              <Box className="h-5 w-5 text-indigo-600 dark:text-cyan-400" />
-              <h1 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Prisma / Blender 3D Studio
-              </h1>
-            </div>
-            <label htmlFor="prisma-scene-name" className="sr-only">
-              Scene Name
-            </label>
+    <div
+      className={`flex flex-col ${
+        standalone ? 'h-screen w-screen' : 'h-full w-full'
+      } bg-slate-950 text-slate-100 overflow-hidden`}
+    >
+      {/* Hidden File Inputs */}
+      <input
+        ref={modelImportInputRef}
+        type="file"
+        accept=".glb,.gltf,.obj,.stl"
+        onChange={handleModelFileImport}
+        className="hidden"
+      />
+      <input
+        ref={projectImportInputRef}
+        type="file"
+        accept=".json"
+        onChange={handleProjectFileImport}
+        className="hidden"
+      />
+      <input
+        ref={textureImportInputRef}
+        type="file"
+        accept="image/*,video/*"
+        onChange={handleQuickTextureImport}
+        className="hidden"
+      />
+
+      {/* TOP STUDIO TOOLBAR */}
+      <header className="h-12 px-2.5 sm:px-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0 z-30">
+        <div className="flex items-center gap-2 min-w-0">
+          {standalone && (
+            <a
+              href="/"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">NEXORA</span>
+            </a>
+          )}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-[10px] font-black tracking-wider text-white shrink-0">
+              3D PRO
+            </span>
             <input
-              id="prisma-scene-name"
               type="text"
               value={sceneTitle}
               onChange={(e) => setSceneTitle(e.target.value)}
-              className="w-40 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              aria-label="Scene Title"
+              className="w-28 sm:w-44 px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-100 focus:outline-none focus:border-indigo-500 truncate"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="hidden sm:flex items-center gap-1 pl-1 border-l border-slate-800">
             <button
               type="button"
-              onClick={() => sceneHooksRef.current?.exportGlb()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+              onClick={handleUndo}
+              disabled={historyCounts.past === 0}
+              title="Undo (Ctrl+Z)"
+              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
             >
-              <Download className="h-3.5 w-3.5" />
-              Export .GLB
+              <Undo2 className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
-              onClick={() => setShowPythonModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+              onClick={handleRedo}
+              disabled={historyCounts.future === 0}
+              title="Redo (Ctrl+Shift+Z)"
+              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
             >
-              <Code2 className="h-3.5 w-3.5" />
-              Blender .py
+              <Redo2 className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
-              onClick={() => setPublishOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-500 px-3 py-1.5 text-xs font-semibold text-white hover:opacity-95"
+              onClick={() => setSnapEnabled((s) => !s)}
+              title="Snap to Grid & 15deg Angle"
+              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                snapEnabled
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
             >
-              <GitBranch className="h-3.5 w-3.5" />
-              Publish 3D Web
+              <Magnet className="w-3.5 h-3.5" />
+              Snap
             </button>
           </div>
         </div>
 
-        {/* Modeling Add Strip & Gizmo Bar */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mr-1">
-              Add Mesh:
-            </span>
-            {PRISMA_SHAPE_CATALOG.map((item) => (
-              <button
-                key={item.shape}
-                type="button"
-                onClick={() => handleAddPrimitive(item.shape)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-400 dark:hover:text-cyan-300"
-              >
-                <Plus className="h-3 w-3" />
-                {item.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Transform Gizmo Mode */}
-            <div className="flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-900">
-              {(
-                [
-                  { id: 'translate', label: 'Move', Icon: Move },
-                  { id: 'rotate', label: 'Rotate', Icon: RotateCw },
-                  { id: 'scale', label: 'Scale', Icon: Scale },
-                ] as const
-              ).map(({ id, label, Icon }) => (
+        {/* Right Actions: Import, Export, Second-Site Direct Launch */}
+        <div className="flex items-center gap-1.5 relative">
+          {/* Import Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => (m === 'import' ? 'none' : 'import'))}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden md:inline">Import</span>
+            </button>
+            {openMenu === 'import' && (
+              <div className="absolute right-0 mt-1.5 w-52 py-1.5 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl z-50 text-xs">
                 <button
-                  key={id}
                   type="button"
-                  onClick={() => setGizmoMode(id)}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ${
-                    gizmoMode === id
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                  }`}
+                  onClick={() => modelImportInputRef.current?.click()}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-slate-200 cursor-pointer"
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{label}</span>
+                  Import .GLB / .GLTF / .OBJ / .STL
                 </button>
-              ))}
-            </div>
-
-            {/* Lighting Mood Selector */}
-            <div className="flex items-center gap-1.5">
-              <Sun className="h-3.5 w-3.5 text-amber-500" />
-              <label htmlFor="prisma-lighting" className="sr-only">
-                Studio Lighting
-              </label>
-              <select
-                id="prisma-lighting"
-                value={lightingMood}
-                onChange={(e) => setLightingMood(e.target.value as PrismaLightingMood)}
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-              >
-                <option value="studio">Studio Dark</option>
-                <option value="daylight">Soft Daylight</option>
-                <option value="sunset">Golden Sunset</option>
-                <option value="neon">Neon Rim</option>
-              </select>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Main 3D Workspace Grid: Outliner | Unobstructed 3D Viewport + Timeline | Inspector */}
-      <div className="grid flex-1 grid-cols-1 gap-3 p-3 sm:p-4 lg:grid-cols-12 lg:overflow-hidden">
-        {/* Center Viewport & Timeline First on Mobile, Middle 6 Cols on Desktop */}
-        <div className="order-1 flex flex-col gap-3 lg:order-2 lg:col-span-6 lg:min-h-0">
-          <div className="relative h-[340px] sm:h-[420px] lg:flex-1 lg:min-h-0 overflow-hidden rounded-2xl border border-slate-200 bg-[#171c26] shadow-sm dark:border-slate-800">
-            <div
-              ref={canvasMountRef}
-              data-testid="prisma-3d-canvas"
-              className="h-full w-full"
-            />
-            {statusMessage && (
-              <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-slate-900/90 px-2.5 py-1 text-xs font-medium text-cyan-300 border border-slate-700">
-                {statusMessage}
+                <button
+                  type="button"
+                  onClick={() => projectImportInputRef.current?.click()}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-slate-200 cursor-pointer"
+                >
+                  Open .JSON Studio Project
+                </button>
+                <button
+                  type="button"
+                  onClick={() => textureImportInputRef.current?.click()}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-slate-200 cursor-pointer"
+                >
+                  Wrap Image / Video Texture
+                </button>
               </div>
             )}
           </div>
 
-          {/* Animation Timeline */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-[#0D1321]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+          {/* Export Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMenu((m) => (m === 'export' ? 'none' : 'export'))}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="hidden md:inline">Export</span>
+            </button>
+            {openMenu === 'export' && (
+              <div className="absolute right-0 mt-1.5 w-56 py-1.5 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl z-50 text-xs">
                 <button
                   type="button"
-                  onClick={() => setIsPlaying((p) => !p)}
-                  aria-label={isPlaying ? 'Pause Timeline' : 'Play Timeline'}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                  onClick={handleExportGlb}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-slate-200 cursor-pointer"
                 >
-                  {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                  <span>{isPlaying ? 'Pause' : 'Play'}</span>
+                  Download .GLB (3D Scene)
                 </button>
-                <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  {currentTime.toFixed(1)}s / {PRISMA_TIMELINE_DURATION}.0s
-                </span>
+                <button
+                  type="button"
+                  onClick={handleExportObj}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-slate-200 cursor-pointer"
+                >
+                  Download .OBJ Mesh
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-slate-200 cursor-pointer"
+                >
+                  Save .JSON Studio Project
+                </button>
+                <div className="my-1 border-t border-slate-800" />
+                <button
+                  type="button"
+                  onClick={() => handleExportPng(true)}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-slate-200 cursor-pointer"
+                >
+                  Render Transparent .PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportPng(false)}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-slate-200 cursor-pointer"
+                >
+                  Render Studio .PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRecordWebm}
+                  disabled={isRecordingVideo}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-amber-300 cursor-pointer"
+                >
+                  {isRecordingVideo ? 'Recording Animation...' : 'Record .WebM Video (6s)'}
+                </button>
+                <div className="my-1 border-t border-slate-800" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu('none');
+                    setBlenderModalOpen(true);
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-indigo-300 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  Blender Python (.py)
+                </button>
               </div>
+            )}
+          </div>
+
+          {!standalone && (
+            <a
+              href={standaloneUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onMouseDown={saveHandoffSnapshot}
+              onClick={saveHandoffSnapshot}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white shadow-sm shrink-0"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Open in Full Studio (New Tab)</span>
+              <span className="sm:hidden">Full Tab</span>
+            </a>
+          )}
+        </div>
+      </header>
+
+      {/* MAIN STUDIO WORKSPACE */}
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
+        {/* LEFT OUTLINER (Desktop fixed / Mobile drawer) */}
+        {showOutliner && (
+          <aside className="hidden lg:block w-64 shrink-0 h-full overflow-hidden">
+            <PrismaOutlinerPanel
+              nodes={nodes}
+              selectedId={selectedId}
+              onSelectNode={setSelectedId}
+              onRenameNode={(id, name) => applyNodePatchWithHierarchy(id, { name })}
+              onToggleVisibility={(id) => {
+                const n = nodes.find((x) => x.id === id);
+                if (n) applyNodePatchWithHierarchy(id, { visible: n.visible === false });
+              }}
+              onToggleLock={(id) => {
+                const n = nodes.find((x) => x.id === id);
+                if (n) applyNodePatchWithHierarchy(id, { locked: !n.locked });
+              }}
+              onDuplicateNode={handleDuplicateNode}
+              onDeleteNode={handleDeleteNode}
+              onSetParent={(id, parentId) => applyNodePatchWithHierarchy(id, { parentId })}
+              onMergeGroup={handleBooleanMergeGroup}
+              onAddShape={handleAddShape}
+              onAddCharacter={handleAddCharacter}
+              onAddGroup={handleAddGroup}
+              onAddLight={handleAddLight}
+              onAddParticle={handleAddParticle}
+              onLoadPreset={handleLoadPreset}
+            />
+          </aside>
+        )}
+
+        {/* CENTER 3D VIEWPORT + TIMELINE */}
+        <div className="flex-1 min-w-0 flex flex-col h-full relative">
+          {/* Viewport Floating Mode Strip (Opaque slate-900 — zero backdrop-blur over WebGL) */}
+          <div className="px-2.5 py-1.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 flex-wrap shrink-0">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSculptMode(false);
+                  setGizmoMode('translate');
+                }}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                  !sculptMode && gizmoMode === 'translate'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                <Move className="w-3.5 h-3.5" />
+                Move
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSculptMode(false);
+                  setGizmoMode('rotate');
+                }}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                  !sculptMode && gizmoMode === 'rotate'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                Rotate
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSculptMode(false);
+                  setGizmoMode('scale');
+                }}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                  !sculptMode && gizmoMode === 'scale'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                Scale
+              </button>
 
               <button
                 type="button"
-                disabled={!selectedNode}
-                onClick={handleAddKeyframe}
-                className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 disabled:opacity-50 dark:text-cyan-300"
+                onClick={() => setSculptMode((s) => !s)}
+                className={`ml-1 flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer ${
+                  sculptMode
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-slate-800 text-amber-300 hover:bg-slate-700'
+                }`}
               >
-                <Film className="h-3.5 w-3.5" />
-                <span>+ Keyframe ({selectedNode?.name || 'None'})</span>
+                <Paintbrush className="w-3.5 h-3.5" />
+                Sculpt
               </button>
             </div>
 
-            <div className="mt-2.5 flex items-center gap-3">
-              <label htmlFor="prisma-timeline-scrubber" className="sr-only">
-                Timeline Scrubber
-              </label>
-              <input
-                id="prisma-timeline-scrubber"
-                type="range"
-                min={0}
-                max={PRISMA_TIMELINE_DURATION}
-                step={0.1}
-                value={currentTime}
-                onChange={(e) => {
-                  setIsPlaying(false);
-                  setCurrentTime(Number(e.target.value));
-                }}
-                className="w-full accent-indigo-600"
-              />
-            </div>
+            {sculptMode && (
+              <div className="flex items-center gap-2 bg-slate-950 px-2 py-1 rounded-lg border border-amber-500/40 text-[11px]">
+                {(['push', 'pull', 'smooth', 'inflate', 'flatten'] as PrismaSculptBrush[]).map(
+                  (b) => (
+                    <button
+                      key={b}
+                      type="button"
+                      onClick={() => setSculptBrush(b)}
+                      className={`px-1.5 py-0.5 rounded capitalize font-semibold cursor-pointer ${
+                        sculptBrush === b ? 'bg-amber-500 text-slate-950' : 'text-slate-300'
+                      }`}
+                    >
+                      {b}
+                    </button>
+                  )
+                )}
+                <label className="hidden sm:flex items-center gap-1 text-slate-400">
+                  Rad
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.5}
+                    step={0.05}
+                    value={sculptRadius}
+                    onChange={(e) => setSculptRadius(parseFloat(e.target.value))}
+                    className="w-14 accent-amber-400"
+                  />
+                </label>
+                <label className="hidden sm:flex items-center gap-1 text-slate-400">
+                  Str
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1.0}
+                    step={0.05}
+                    value={sculptStrength}
+                    onChange={(e) => setSculptStrength(parseFloat(e.target.value))}
+                    className="w-14 accent-amber-400"
+                  />
+                </label>
+              </div>
+            )}
 
-            {selectedNode && selectedNode.keyframes.length > 0 && (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Keyframes:
-                </span>
-                {selectedNode.keyframes.map((kf) => (
+            {/* Panel Visibility Toggles */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.innerWidth < 1024) {
+                    setMobileDrawer((d) => (d === 'outliner' ? 'none' : 'outliner'));
+                  } else {
+                    setShowOutliner((v) => !v);
+                  }
+                }}
+                title="Toggle Outliner Panel"
+                className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+              >
+                <PanelLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTimeline((v) => !v)}
+                title="Toggle Keyframe Timeline"
+                className={`p-1.5 rounded cursor-pointer ${
+                  showTimeline ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                <Film className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.innerWidth < 1024) {
+                    setMobileDrawer((d) => (d === 'inspector' ? 'none' : 'inspector'));
+                  } else {
+                    setShowInspector((v) => !v);
+                  }
+                }}
+                title="Toggle Inspector Panel"
+                className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+              >
+                <PanelRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* 3D CANVAS CONTAINER */}
+          <div className="flex-1 min-h-0 relative bg-slate-950 overflow-hidden">
+            <div ref={mountRef} className="w-full h-full touch-none" />
+
+            {/* Vignette Overlay */}
+            {postProcess.vignette && (
+              <div
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(circle at center, transparent 55%, rgba(2,6,23,0.78) 100%)',
+                }}
+              />
+            )}
+
+            {/* Camera Aspect Ratio Viewfinder Frame */}
+            {aspectGuide !== 'none' && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+                <div
+                  className="border-2 border-amber-400/80 rounded-sm relative shadow-lg"
+                  style={{
+                    aspectRatio:
+                      aspectGuide === '16:9' ? '16 / 9' : aspectGuide === '9:16' ? '9 / 16' : '1 / 1',
+                    height: aspectGuide === '9:16' ? '85%' : 'auto',
+                    width: aspectGuide === '9:16' ? 'auto' : 'min(82%, 720px)',
+                    maxHeight: '85%',
+                  }}
+                >
+                  <span className="absolute -top-5 left-0 px-1.5 py-0.5 rounded bg-amber-500 text-[10px] font-bold text-slate-950">
+                    CAM {aspectGuide}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Status Toast */}
+            {statusNotice && (
+              <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-lg bg-slate-900 border border-indigo-500/60 text-xs font-semibold text-white shadow-xl">
+                {statusNotice}
+              </div>
+            )}
+
+            {/* Recording Badge */}
+            {isRecordingVideo && (
+              <div className="pointer-events-none absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-rose-600 text-xs font-bold text-white flex items-center gap-1.5">
+                <Video className="w-3.5 h-3.5" />
+                REC .WebM
+              </div>
+            )}
+
+            {/* Viewport Footer Hint */}
+            <div className="pointer-events-none absolute bottom-2 left-2.5 px-2 py-1 rounded bg-slate-900/90 border border-slate-800 text-[10px] text-slate-300">
+              {sculptMode
+                ? `Sculpt: ${sculptBrush} (Drag on selected mesh)`
+                : navMode === 'fly'
+                  ? 'Fly Mode: WASD + Q/E + Drag Look'
+                  : 'Orbit: Drag • Zoom: Scroll • Gizmo: W/E/R'}
+            </div>
+          </div>
+
+          {/* KEYFRAME TIMELINE DOCK */}
+          {showTimeline && (
+            <div className="h-36 sm:h-40 bg-slate-900 border-t border-slate-800 px-3 py-2 flex flex-col gap-1.5 shrink-0">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5">
                   <button
-                    key={kf.time}
+                    type="button"
+                    onClick={() => setIsPlaying((p) => !p)}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white cursor-pointer"
+                  >
+                    {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                    {isPlaying ? 'Pause' : 'Play'}
+                  </button>
+                  <button
                     type="button"
                     onClick={() => {
                       setIsPlaying(false);
-                      setCurrentTime(kf.time);
+                      setPlayhead(0);
+                      playheadRef.current = 0;
                     }}
-                    title="Jump to keyframe"
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-mono text-slate-700 hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                    title="Stop & Rewind"
                   >
-                    <span>{kf.time.toFixed(1)}s</span>
-                    <span
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRemoveKeyframeAtTime(kf.time);
-                      }}
-                      className="text-slate-400 hover:text-red-500 ml-0.5 cursor-pointer"
-                    >
-                      ×
-                    </span>
+                    <Square className="w-3 h-3" />
                   </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+                  <span className="text-xs font-mono text-slate-200 px-1.5">
+                    {playhead.toFixed(2)}s / {PRISMA_TIMELINE_DURATION.toFixed(0)}s
+                  </span>
+                </div>
 
-        {/* Left Panel: Presets & Scene Outliner */}
-        <div className="order-2 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-[#0D1321] lg:order-1 lg:col-span-3 lg:overflow-y-auto">
-          <div>
-            <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
-              <span>3D Starter Scenes</span>
-            </h2>
-            <div className="mt-2 grid grid-cols-2 gap-1.5">
-              {PRISMA_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => handleLoadPreset(preset.id)}
-                  className={`rounded-xl border p-2 text-left transition-colors ${
-                    activePreset === preset.id
-                      ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-cyan-300'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <p className="text-xs font-semibold truncate">{preset.label}</p>
-                  <p className="text-[10px] opacity-75 line-clamp-1">{preset.description}</p>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
-            <div className="flex items-center justify-between">
-              <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                <Layers className="h-3.5 w-3.5 text-cyan-500" />
-                <span>Outliner ({nodes.length})</span>
-              </h2>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={handleDuplicateSelected}
-                  aria-label="Duplicate selected mesh"
-                  title="Duplicate selected mesh"
-                  className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteSelected}
-                  aria-label="Delete selected mesh"
-                  title="Delete selected mesh"
-                  className="rounded-md p-1 text-slate-500 hover:bg-red-500/10 hover:text-red-500"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <ul className="mt-2 space-y-1">
-              {nodes.map((node) => {
-                const active = node.id === selectedId;
-                return (
-                  <li key={node.id}>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <select
+                    value={keyframeEasing}
+                    onChange={(e) => setKeyframeEasing(e.target.value as PrismaEasingType)}
+                    className="px-1.5 py-1 rounded bg-slate-950 border border-slate-800 text-[11px] text-slate-200"
+                    title="Keyframe Interpolation Easing"
+                  >
+                    <option value="ease">Ease-In/Out</option>
+                    <option value="linear">Linear</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleAddObjectKeyframe}
+                    disabled={!selectedNode}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-[11px] font-semibold text-emerald-200 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Key Object
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRemoveObjectKeyframe}
+                    disabled={!selectedNode}
+                    className="p-1 rounded-lg bg-slate-800 hover:bg-rose-600/40 text-slate-300 cursor-pointer"
+                    title="Remove Object Keyframe at Playhead"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddCameraKeyframe}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-[11px] font-semibold text-sky-200 cursor-pointer"
+                  >
+                    <Camera className="w-3 h-3" />
+                    Key Cam
+                  </button>
+                  {cameraKeyframes.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setSelectedId(node.id)}
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium ${
-                        active
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-slate-50 text-slate-700 hover:bg-slate-100 dark:bg-slate-900/70 dark:text-slate-300 dark:hover:bg-slate-800'
-                      }`}
+                      onClick={() => setCameraKeyframes([])}
+                      className="text-[10px] text-slate-400 hover:text-rose-300 cursor-pointer"
                     >
-                      <span className="truncate">{node.name}</span>
-                      <span
-                        className={`text-[10px] uppercase ${
-                          active ? 'text-indigo-100' : 'text-slate-400'
-                        }`}
-                      >
-                        {node.shape}
-                      </span>
+                      Clear Cam
                     </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </div>
-
-        {/* Right Panel: Transform & PBR Material Inspector */}
-        <div className="order-3 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-[#0D1321] lg:order-3 lg:col-span-3 lg:overflow-y-auto">
-          {selectedNode ? (
-            <>
-              <div>
-                <h2 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Object Properties
-                </h2>
-                <label htmlFor="prisma-obj-name" className="mt-2 block text-[11px] font-medium text-slate-500">
-                  Name
-                </label>
-                <input
-                  id="prisma-obj-name"
-                  type="text"
-                  value={selectedNode.name}
-                  onChange={(e) => updateSelectedNode({ name: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
+                  )}
+                </div>
               </div>
 
-              {/* Numeric Position / Rotation / Scale */}
-              {(
-                [
-                  { key: 'position', label: 'Position (m)', step: 0.1 },
-                  { key: 'rotation', label: 'Rotation (°)', step: 5 },
-                  { key: 'scale', label: 'Scale', step: 0.1 },
-                ] as const
-              ).map(({ key, label, step }) => (
-                <div key={key} className="border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                    {label}
-                  </p>
-                  <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                    {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
-                      <div key={axis}>
-                        <label
-                          htmlFor={`prisma-${key}-${axis}`}
-                          className="block text-[10px] font-semibold text-slate-400"
-                        >
-                          {axis}
-                        </label>
-                        <input
-                          id={`prisma-${key}-${axis}`}
-                          type="number"
-                          step={step}
-                          value={selectedNode[key][idx]}
-                          onChange={(e) => {
-                            const num = Number(e.target.value);
-                            if (!Number.isFinite(num)) return;
-                            const nextVec = [...selectedNode[key]] as [number, number, number];
-                            nextVec[idx] = key === 'scale' ? Math.max(0.05, num) : num;
-                            updateSelectedNode({ [key]: nextVec });
-                          }}
-                          className="w-full rounded-md border border-slate-200 bg-slate-50 px-1.5 py-1 text-xs font-mono text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                        />
-                      </div>
+              {/* Scrubber */}
+              <input
+                type="range"
+                min={0}
+                max={PRISMA_TIMELINE_DURATION}
+                step={0.05}
+                value={playhead}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setIsPlaying(false);
+                  setPlayhead(val);
+                  playheadRef.current = val;
+                }}
+                className="w-full accent-indigo-500 cursor-pointer"
+              />
+
+              {/* Multi-Track Keyframe Lanes */}
+              <div className="space-y-1 text-[10px]">
+                <div className="flex items-center gap-2">
+                  <span className="w-20 truncate text-slate-400 font-semibold">
+                    {selectedNode?.name || 'Object'}
+                  </span>
+                  <div className="flex-1 h-4 rounded bg-slate-950 border border-slate-800 relative">
+                    {(selectedNode?.keyframes || []).map((kf) => (
+                      <button
+                        key={kf.time}
+                        type="button"
+                        onClick={() => {
+                          setIsPlaying(false);
+                          setPlayhead(kf.time);
+                          playheadRef.current = kf.time;
+                        }}
+                        style={{ left: `${(kf.time / PRISMA_TIMELINE_DURATION) * 100}%` }}
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 bg-emerald-400 hover:bg-white cursor-pointer"
+                        title={`Keyframe @ ${kf.time.toFixed(2)}s (${kf.easing || 'ease'})`}
+                      />
                     ))}
                   </div>
                 </div>
-              ))}
-
-              {/* PBR Material Shader Controls */}
-              <div className="border-t border-slate-100 pt-2.5 dark:border-slate-800 space-y-2.5">
-                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                  PBR Material (Principled BSDF)
-                </p>
-
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="prisma-mat-color" className="text-xs text-slate-600 dark:text-slate-300">
-                    Base Color
-                  </label>
-                  <input
-                    id="prisma-mat-color"
-                    type="color"
-                    value={selectedNode.color}
-                    onChange={(e) => updateSelectedNode({ color: e.target.value })}
-                    className="h-7 w-12 cursor-pointer rounded border border-slate-300 bg-transparent dark:border-slate-700"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] text-slate-500">
-                    <label htmlFor="prisma-mat-metal">Metallic</label>
-                    <span className="font-mono">{selectedNode.metalness.toFixed(2)}</span>
+                <div className="flex items-center gap-2">
+                  <span className="w-20 truncate text-sky-400 font-semibold flex items-center gap-1">
+                    <KeyRound className="w-2.5 h-2.5" />
+                    Camera
+                  </span>
+                  <div className="flex-1 h-4 rounded bg-slate-950 border border-slate-800 relative">
+                    {cameraKeyframes.map((kf) => (
+                      <button
+                        key={kf.time}
+                        type="button"
+                        onClick={() => {
+                          setIsPlaying(false);
+                          setPlayhead(kf.time);
+                          playheadRef.current = kf.time;
+                        }}
+                        style={{ left: `${(kf.time / PRISMA_TIMELINE_DURATION) * 100}%` }}
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 bg-sky-400 hover:bg-white cursor-pointer"
+                        title={`Cam @ ${kf.time.toFixed(2)}s (FOV ${kf.fov}°)`}
+                      />
+                    ))}
                   </div>
-                  <input
-                    id="prisma-mat-metal"
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={selectedNode.metalness}
-                    onChange={(e) => updateSelectedNode({ metalness: Number(e.target.value) })}
-                    className="w-full accent-indigo-600"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] text-slate-500">
-                    <label htmlFor="prisma-mat-rough">Roughness</label>
-                    <span className="font-mono">{selectedNode.roughness.toFixed(2)}</span>
-                  </div>
-                  <input
-                    id="prisma-mat-rough"
-                    type="range"
-                    min={0.04}
-                    max={1}
-                    step={0.02}
-                    value={selectedNode.roughness}
-                    onChange={(e) => updateSelectedNode({ roughness: Number(e.target.value) })}
-                    className="w-full accent-indigo-600"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] text-slate-500">
-                    <label htmlFor="prisma-mat-coat">Clearcoat</label>
-                    <span className="font-mono">{selectedNode.clearcoat.toFixed(2)}</span>
-                  </div>
-                  <input
-                    id="prisma-mat-coat"
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={selectedNode.clearcoat}
-                    onChange={(e) => updateSelectedNode({ clearcoat: Number(e.target.value) })}
-                    className="w-full accent-indigo-600"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <label htmlFor="prisma-mat-emissive" className="text-xs text-slate-600 dark:text-slate-300">
-                    Emission Glow
-                  </label>
-                  <input
-                    id="prisma-mat-emissive"
-                    type="color"
-                    value={selectedNode.emissive}
-                    onChange={(e) =>
-                      updateSelectedNode({
-                        emissive: e.target.value,
-                        emissiveIntensity:
-                          selectedNode.emissiveIntensity === 0 ? 1.2 : selectedNode.emissiveIntensity,
-                      })
-                    }
-                    className="h-7 w-12 cursor-pointer rounded border border-slate-300 bg-transparent dark:border-slate-700"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] text-slate-500">
-                    <label htmlFor="prisma-mat-emissive-int">Glow Strength</label>
-                    <span className="font-mono">{selectedNode.emissiveIntensity.toFixed(1)}</span>
-                  </div>
-                  <input
-                    id="prisma-mat-emissive-int"
-                    type="range"
-                    min={0}
-                    max={3}
-                    step={0.1}
-                    value={selectedNode.emissiveIntensity}
-                    onChange={(e) =>
-                      updateSelectedNode({ emissiveIntensity: Number(e.target.value) })
-                    }
-                    className="w-full accent-indigo-600"
-                  />
                 </div>
               </div>
-            </>
-          ) : (
-            <p className="text-xs text-slate-500">Select or add a 3D mesh to edit its properties.</p>
+            </div>
           )}
         </div>
+
+        {/* RIGHT INSPECTOR PANEL (Desktop fixed) */}
+        {showInspector && (
+          <aside className="hidden lg:block w-72 shrink-0 h-full overflow-hidden">
+            <PrismaInspectorPanels
+              selectedNode={selectedNode}
+              lightingMood={lightingMood}
+              aspectGuide={aspectGuide}
+              cameraFov={cameraFov}
+              navMode={navMode}
+              postProcess={postProcess}
+              sculptMode={sculptMode}
+              onPatchNode={(patch) => {
+                if (selectedNode) applyNodePatchWithHierarchy(selectedNode.id, patch);
+              }}
+              onResetTransform={() => {
+                if (selectedNode) {
+                  applyNodePatchWithHierarchy(selectedNode.id, {
+                    position: [0, 0.7, 0],
+                    rotation: [0, 0, 0],
+                    scale: [1, 1, 1],
+                  });
+                }
+              }}
+              onApplyMotionPreset={handleApplyMotionPreset}
+              onChangeLightingMood={setLightingMood}
+              onChangeAspectGuide={setAspectGuide}
+              onChangeCameraFov={setCameraFov}
+              onChangeNavMode={setNavMode}
+              onChangePostProcess={(patch) => setPostProcess((prev) => ({ ...prev, ...patch }))}
+              onResetCamera={() => {
+                if (cameraRef.current && orbitRef.current) {
+                  cameraRef.current.position.set(5.4, 3.8, 6.2);
+                  orbitRef.current.target.set(0, 1.0, 0);
+                  orbitRef.current.update();
+                }
+              }}
+            />
+          </aside>
+        )}
+
+        {/* MOBILE DRAWER OVERLAY */}
+        {mobileDrawer !== 'none' && (
+          <div className="lg:hidden fixed inset-0 z-40 flex">
+            <div className="w-72 max-w-[85vw] h-full bg-slate-900 shadow-2xl border-r border-slate-700 flex flex-col">
+              <div className="px-3 py-2 border-b border-slate-800 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase text-slate-200">
+                  {mobileDrawer === 'outliner' ? 'Scene Outliner' : 'Properties'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawer('none')}
+                  className="p-1 rounded bg-slate-800 text-slate-300"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-hidden">
+                {mobileDrawer === 'outliner' ? (
+                  <PrismaOutlinerPanel
+                    nodes={nodes}
+                    selectedId={selectedId}
+                    onSelectNode={setSelectedId}
+                    onRenameNode={(id, name) => applyNodePatchWithHierarchy(id, { name })}
+                    onToggleVisibility={(id) => {
+                      const n = nodes.find((x) => x.id === id);
+                      if (n) applyNodePatchWithHierarchy(id, { visible: n.visible === false });
+                    }}
+                    onToggleLock={(id) => {
+                      const n = nodes.find((x) => x.id === id);
+                      if (n) applyNodePatchWithHierarchy(id, { locked: !n.locked });
+                    }}
+                    onDuplicateNode={handleDuplicateNode}
+                    onDeleteNode={handleDeleteNode}
+                    onSetParent={(id, parentId) => applyNodePatchWithHierarchy(id, { parentId })}
+                    onMergeGroup={handleBooleanMergeGroup}
+                    onAddShape={handleAddShape}
+                    onAddCharacter={handleAddCharacter}
+                    onAddGroup={handleAddGroup}
+                    onAddLight={handleAddLight}
+                    onAddParticle={handleAddParticle}
+                    onLoadPreset={handleLoadPreset}
+                  />
+                ) : (
+                  <PrismaInspectorPanels
+                    selectedNode={selectedNode}
+                    lightingMood={lightingMood}
+                    aspectGuide={aspectGuide}
+                    cameraFov={cameraFov}
+                    navMode={navMode}
+                    postProcess={postProcess}
+                    sculptMode={sculptMode}
+                    onPatchNode={(patch) => {
+                      if (selectedNode) applyNodePatchWithHierarchy(selectedNode.id, patch);
+                    }}
+                    onResetTransform={() => {
+                      if (selectedNode) {
+                        applyNodePatchWithHierarchy(selectedNode.id, {
+                          position: [0, 0.7, 0],
+                          rotation: [0, 0, 0],
+                          scale: [1, 1, 1],
+                        });
+                      }
+                    }}
+                    onApplyMotionPreset={handleApplyMotionPreset}
+                    onChangeLightingMood={setLightingMood}
+                    onChangeAspectGuide={setAspectGuide}
+                    onChangeCameraFov={setCameraFov}
+                    onChangeNavMode={setNavMode}
+                    onChangePostProcess={(patch) =>
+                      setPostProcess((prev) => ({ ...prev, ...patch }))
+                    }
+                    onResetCamera={() => {
+                      if (cameraRef.current && orbitRef.current) {
+                        cameraRef.current.position.set(5.4, 3.8, 6.2);
+                        orbitRef.current.target.set(0, 1.0, 0);
+                        orbitRef.current.update();
+                      }
+                    }}
+                  />
+                )}
+              </div>
+            </div>
+            <div
+              className="flex-1 bg-slate-950/70"
+              onClick={() => setMobileDrawer('none')}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Blender Python Export Modal */}
-      {showPythonModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-[#0D1321]">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-              <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                Blender Python Script (`bpy`)
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowPythonModal(false)}
-                aria-label="Close Blender script viewer"
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="h-4 w-4" />
-              </button>
+      {/* BLENDER PYTHON SCRIPT MODAL */}
+      {blenderModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-white">
+                <Grid className="w-4 h-4 text-indigo-400" />
+                Blender Python (.py) Scene Script
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(blenderPythonCode);
+                    setCopiedCode(true);
+                    setTimeout(() => setCopiedCode(false), 1800);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white cursor-pointer"
+                >
+                  {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedCode ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadBlob(
+                      new Blob([blenderPythonCode], { type: 'text/x-python' }),
+                      `${sceneTitle.replace(/\s+/g, '_')}.py`
+                    )
+                  }
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  .py
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBlenderModalOpen(false)}
+                  className="p-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <pre className="flex-1 overflow-auto bg-slate-950 p-4 text-xs font-mono text-slate-100 leading-relaxed">
+            <pre className="flex-1 overflow-auto p-4 bg-slate-950 text-[11px] font-mono text-emerald-300 leading-relaxed">
               {blenderPythonCode}
             </pre>
-            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={handleCopyPython}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                {copiedPy ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedPy ? 'Copied' : 'Copy Code'}
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadBlenderPy}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download .py
-              </button>
-            </div>
           </div>
         </div>
       )}
-
-      {/* GitHub Pages 3D Publish Modal */}
-      <PublishGithubModal
-        open={publishOpen}
-        onClose={() => setPublishOpen(false)}
-        title={sceneTitle}
-        description={`Interactive 3D showcase sculpted in NEXORA Prisma / Blender 3D Studio (${nodes.length} objects).`}
-        engine="blender"
-        creationKind="video3d"
-        html={publishHtml}
-        files={[
-          {
-            path: 'index.html',
-            language: 'html',
-            content: publishHtml,
-          },
-          {
-            path: 'scripts/scene_blender.py',
-            language: 'python',
-            content: blenderPythonCode,
-          },
-        ]}
-        setupGuide="Open index.html for interactive WebGL preview or run scripts/scene_blender.py inside Blender Scripting."
-      />
     </div>
   );
 };

@@ -21,9 +21,7 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
-  Zap,
 } from 'lucide-react';
-import { streamThreeJsGame } from '../utils/apiClient';
 import { buildEngineWebPreviewHtml } from '../utils/enginePreviewBuilder';
 import {
   GAME_ENGINE_CATALOG,
@@ -34,6 +32,10 @@ import {
   validatePlayableGameHtml,
   validateStudioProjectOutput,
 } from '../utils/nexoraLogic';
+import {
+  isIncrementalTweakPrompt,
+  synthesizeUniversalProject,
+} from '../utils/universalProjectEngine';
 import { PublishGithubModal } from './PublishGithubModal';
 import type {
   GameCameraView,
@@ -52,15 +54,29 @@ const DIFFICULTIES: GameDifficulty[] = ['Relaxed', 'Balanced', 'Hardcore'];
 const QUICK_REFINEMENTS_GAME = [
   'Add rain reflections and volumetric mist',
   'Add AI rivals and combo multiplier',
-  'Upgrade sculpted 3D detail and boost trail',
-  'Add dynamic camera shake and impact audio',
+  'Upgrade boost trail particles and turbo speed',
+  'Add dynamic camera shake and neon night lighting',
+];
+
+const QUICK_REFINEMENTS_2D = [
+  'Add faster waves and combo multiplier',
+  'Switch to neon cyber night theme',
+  'Add boost trail and screen shake',
+  'Add rain particles and crimson colors',
+];
+
+const QUICK_REFINEMENTS_APP = [
+  'Switch to dark mode studio theme',
+  'Apply purple synthwave accent palette',
+  'Switch to clean bright light theme',
+  'Apply emerald accent colors',
 ];
 
 const QUICK_REFINEMENTS_VIDEO = [
-  'Add dramatic orbit camera pan and depth fog',
-  'Add dynamic weather particles and lens bloom',
-  'Refine character keyframes and lighting mood',
-  'Extend sequence with second camera cut',
+  'Add dramatic orbit camera pan and depth mist',
+  'Add rain particles and sunset golden hour lighting',
+  'Switch to neon cyberpunk night palette',
+  'Add emerald glowing boost trail FX',
 ];
 
 export interface StudioLaunchRequest {
@@ -81,6 +97,45 @@ interface GameStudioViewProps {
   }) => void;
 }
 
+const VALID_ENGINES: GameTargetEngine[] = [
+  'threejs',
+  'canvas2d',
+  'webapp',
+  'blender',
+  'unity',
+  'roblox',
+];
+
+const VALID_MODES: StudioCreationMode[] = ['game', 'game2d', 'webapp', 'video3d'];
+
+function normalizeEngine(val: unknown): GameTargetEngine {
+  return typeof val === 'string' && VALID_ENGINES.includes(val as GameTargetEngine)
+    ? (val as GameTargetEngine)
+    : 'threejs';
+}
+
+function normalizeMode(val: unknown, engine: GameTargetEngine): StudioCreationMode {
+  if (typeof val === 'string' && VALID_MODES.includes(val as StudioCreationMode)) {
+    return val as StudioCreationMode;
+  }
+  if (engine === 'webapp') return 'webapp';
+  if (engine === 'canvas2d') return 'game2d';
+  return 'game';
+}
+
+function formatCreationLabel(mode: StudioCreationMode): string {
+  switch (mode) {
+    case 'game2d':
+      return '2D Game';
+    case 'webapp':
+      return 'Web App';
+    case 'video3d':
+      return '3D Video';
+    default:
+      return '3D Game';
+  }
+}
+
 function loadSavedGames(): GeneratedGameProject[] {
   try {
     const raw = localStorage.getItem(GAMES_STORAGE_KEY);
@@ -90,33 +145,29 @@ function loadSavedGames(): GeneratedGameProject[] {
     return parsed
       .filter((item): item is GeneratedGameProject => {
         if (!item || typeof item !== 'object') return false;
-        const engine: GameTargetEngine =
-          item.engine === 'unity' || item.engine === 'roblox' || item.engine === 'blender'
-            ? item.engine
-            : 'threejs';
-        if (engine === 'threejs') {
+        const engine = normalizeEngine(item.engine);
+        if (engine === 'threejs' || engine === 'canvas2d' || engine === 'webapp') {
           if (typeof item.html !== 'string') return false;
           const trimmed = item.html.trim();
-          if (trimmed.length < 150) return false;
+          if (trimmed.length < 120) return false;
           return validatePlayableGameHtml(trimmed).validHtml;
         }
         return Array.isArray(item.files) && item.files.length > 0;
       })
       .map((item) => {
-        const engine: GameTargetEngine =
-          item.engine === 'unity' || item.engine === 'roblox' || item.engine === 'blender'
-            ? item.engine
-            : 'threejs';
+        const engine = normalizeEngine(item.engine);
+        const creationKind = normalizeMode(item.creationKind, engine);
         return {
           ...item,
           engine,
-          creationKind: item.creationKind === 'video3d' ? 'video3d' : 'game',
-          title: typeof item.title === 'string' && item.title.trim() ? item.title : '3D Project Build',
+          creationKind,
+          title:
+            typeof item.title === 'string' && item.title.trim()
+              ? item.title
+              : 'Interactive Project Build',
           files: Array.isArray(item.files) ? item.files : [],
           turns: Array.isArray(item.turns)
-            ? item.turns.filter(
-                (t) => t && typeof t.id === 'string' && typeof t.text === 'string'
-              )
+            ? item.turns.filter((t) => t && typeof t.id === 'string' && typeof t.text === 'string')
             : [],
           quality:
             item.quality && typeof item.quality.lineCount === 'number'
@@ -143,17 +194,18 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
   const [prompt, setPrompt] = useState('');
   const [targetEngine, setTargetEngine] = useState<GameTargetEngine>(() => {
-    const first = loadSavedGames().find((p) => p.id === (initialProjectId || '')) || loadSavedGames()[0];
+    const first =
+      loadSavedGames().find((p) => p.id === (initialProjectId || '')) || loadSavedGames()[0];
     return first?.engine || 'threejs';
   });
   const [creationKind, setCreationKind] = useState<StudioCreationMode>(() => {
-    const first = loadSavedGames().find((p) => p.id === (initialProjectId || '')) || loadSavedGames()[0];
+    const first =
+      loadSavedGames().find((p) => p.id === (initialProjectId || '')) || loadSavedGames()[0];
     return first?.creationKind || 'game';
   });
   const [difficulty, setDifficulty] = useState<GameDifficulty>('Balanced');
   const [speedMode, setSpeedMode] = useState<GameSpeedMode>('fast');
 
-  // Single-pane workspace: no split screen; Preview & Code open strictly when chosen
   const [studioPane, setStudioPane] = useState<StudioPane>('builder');
   const [selectedFileIndex, setSelectedFileIndex] = useState(0);
   const [deviceMode, setDeviceMode] = useState<'desktop' | 'mobile'>('desktop');
@@ -163,12 +215,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const [restartCounter, setRestartCounter] = useState(0);
 
   const [isBuilding, setIsBuilding] = useState(false);
-  const [streamingCode, setStreamingCode] = useState('');
-  const [elapsedMs, setElapsedMs] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  const abortRef = useRef<AbortController | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const handledLaunchRef = useRef<number>(0);
 
@@ -185,7 +234,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       setDifficulty(found.difficulty);
       setSelectedFileIndex(0);
       setShowSavedDrawer(false);
-      setStudioPane('builder');
+      setStudioPane('preview');
     }
   }, [initialProjectId]);
 
@@ -215,7 +264,12 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const safePreviewHtml = useMemo(() => {
     if (!activeProject) return '';
     const projEngine = activeProject.engine || 'threejs';
-    if (projEngine === 'threejs') {
+    if (
+      projEngine === 'threejs' ||
+      projEngine === 'canvas2d' ||
+      projEngine === 'webapp' ||
+      (projEngine === 'blender' && Boolean(activeProject.html && activeProject.html.trim()))
+    ) {
       return injectPreviewSafetyWrapper(activeProject.html);
     }
     const synthesized = buildEngineWebPreviewHtml({
@@ -240,20 +294,10 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   }, [projects]);
 
   useEffect(() => {
-    if (studioPane === 'builder' && (activeProject?.turns.length || isBuilding)) {
+    if (studioPane === 'builder' && activeProject?.turns.length) {
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [activeProject?.turns.length, isBuilding, studioPane]);
-
-  useEffect(() => {
-    if (!isBuilding) return;
-    const start = Date.now();
-    setElapsedMs(0);
-    const id = setInterval(() => {
-      setElapsedMs(Date.now() - start);
-    }, 200);
-    return () => clearInterval(id);
-  }, [isBuilding]);
+  }, [activeProject?.turns.length, studioPane]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -265,7 +309,29 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isFullscreen]);
 
-  const handleBuild = async (overrideSpec?: {
+  const handleModeChange = (nextMode: StudioCreationMode) => {
+    setCreationKind(nextMode);
+    if (nextMode === 'webapp') {
+      setTargetEngine('webapp');
+    } else if (nextMode === 'game2d') {
+      setTargetEngine('canvas2d');
+    } else if (targetEngine === 'webapp' || targetEngine === 'canvas2d') {
+      setTargetEngine('threejs');
+    }
+  };
+
+  const handleEngineChange = (nextEng: GameTargetEngine) => {
+    setTargetEngine(nextEng);
+    if (nextEng === 'webapp') {
+      setCreationKind('webapp');
+    } else if (nextEng === 'canvas2d') {
+      setCreationKind('game2d');
+    } else if (creationKind === 'webapp' || creationKind === 'game2d') {
+      setCreationKind('game');
+    }
+  };
+
+  const handleBuild = (overrideSpec?: {
     promptText?: string;
     cam?: GameCameraView;
     diff?: GameDifficulty;
@@ -278,12 +344,14 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
     const chosenEngine = overrideSpec?.eng ?? targetEngine;
     const chosenMode = overrideSpec?.mode ?? creationKind;
-    const isFresh =
-      overrideSpec?.startFresh ||
-      !activeProject ||
-      (activeProject.engine || 'threejs') !== chosenEngine ||
-      (activeProject.creationKind || 'game') !== chosenMode;
-    const baseProject = isFresh ? null : activeProject;
+    const isIncremental =
+      Boolean(activeProject) &&
+      !overrideSpec?.startFresh &&
+      (activeProject!.engine || 'threejs') === chosenEngine &&
+      (activeProject!.creationKind || 'game') === chosenMode &&
+      isIncrementalTweakPrompt(rawPrompt, activeProject?.projectState || null);
+
+    const baseProject = isIncremental ? activeProject : null;
     const targetCam =
       overrideSpec?.cam ??
       (baseProject?.cameraView && baseProject.cameraView !== 'Auto'
@@ -293,49 +361,24 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
     setError(null);
     setIsBuilding(true);
-    setStreamingCode('');
     setShowSavedDrawer(false);
     setPrompt('');
 
-    const controller = new AbortController();
-    abortRef.current = controller;
-
     try {
-      const response = await streamThreeJsGame(
+      const response = synthesizeUniversalProject(
         {
           prompt: rawPrompt,
           engine: chosenEngine,
           creationKind: chosenMode,
-          cameraView: targetCam,
-          atmosphere: 'Auto',
           difficulty: targetDiff,
+          cameraView: targetCam,
           speedMode,
-          previousHtml: chosenEngine === 'threejs' ? baseProject?.html : undefined,
-          previousFiles: chosenEngine !== 'threejs' ? baseProject?.files : undefined,
         },
-        (partialCode) => {
-          setStreamingCode(partialCode);
-        },
-        controller.signal
+        baseProject?.projectState || null
       );
 
-      const finalEngine = response.engine || chosenEngine;
-      const finalMode = response.creationKind || chosenMode;
-      const cleanHtml = (response.html || '').trim();
-      const generatedFiles =
-        response.files && response.files.length > 0
-          ? response.files
-          : cleanHtml
-            ? [{ path: 'index.html', language: 'html', content: cleanHtml }]
-            : [];
-
-      const quality = validateStudioProjectOutput(finalEngine, cleanHtml, generatedFiles);
-      if (finalEngine === 'threejs' && (!quality.validHtml || cleanHtml.length < 150)) {
-        throw new Error('Generated Three.js HTML was incomplete. Please try building again.');
-      }
-      if (finalEngine !== 'threejs' && generatedFiles.length === 0) {
-        throw new Error('Generated project scripts were empty. Please try building again.');
-      }
+      setTargetEngine(response.engine);
+      setCreationKind(response.creationKind);
 
       const now = Date.now();
       const userTurn = {
@@ -354,17 +397,18 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       if (baseProject) {
         const updated: GeneratedGameProject = {
           ...baseProject,
-          engine: finalEngine,
-          creationKind: finalMode,
+          engine: response.engine,
+          creationKind: response.creationKind,
           title: response.title || baseProject.title,
           summary: response.summary,
-          setupGuide: response.setupGuide || baseProject.setupGuide,
-          cameraView: targetCam,
+          setupGuide: response.setupGuide,
+          cameraView: response.projectState.cameraView,
           atmosphere: 'Auto',
           difficulty: targetDiff,
-          html: cleanHtml,
-          files: generatedFiles,
-          quality,
+          html: response.html,
+          files: response.files,
+          projectState: response.projectState,
+          quality: response.quality,
           turns: [...baseProject.turns, userTurn, assistantTurn],
           updatedAt: now,
         };
@@ -373,18 +417,19 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       } else {
         const created: GeneratedGameProject = {
           id: `game_${now}_${Math.random().toString(36).slice(2, 7)}`,
-          engine: finalEngine,
-          creationKind: finalMode,
-          title: response.title || 'NEXORA 3D Project',
+          engine: response.engine,
+          creationKind: response.creationKind,
+          title: response.title,
           summary: response.summary,
           setupGuide: response.setupGuide,
           prompt: rawPrompt,
-          cameraView: targetCam,
+          cameraView: response.projectState.cameraView,
           atmosphere: 'Auto',
           difficulty: targetDiff,
-          html: cleanHtml,
-          files: generatedFiles,
-          quality,
+          html: response.html,
+          files: response.files,
+          projectState: response.projectState,
+          quality: response.quality,
           turns: [userTurn, assistantTurn],
           createdAt: now,
           updatedAt: now,
@@ -395,28 +440,24 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
       setSelectedFileIndex(0);
       setRestartCounter((c) => c + 1);
+      setStudioPane('preview');
     } catch (err) {
-      if ((err as Error)?.name !== 'AbortError') {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to compile 3D project. Please try again.'
-        );
-      }
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to compile build. Please try again.'
+      );
     } finally {
       setIsBuilding(false);
-      setStreamingCode('');
-      abortRef.current = null;
     }
   };
 
-  // Trigger external launch requests (e.g. from Video Studio -> Blender / Unity / Roblox)
+  // Trigger external launch requests (e.g. from Video Studio -> Blender)
   useEffect(() => {
     if (!launchRequest || launchRequest.nonce === handledLaunchRef.current) return;
     handledLaunchRef.current = launchRequest.nonce;
     setTargetEngine(launchRequest.engine);
     setCreationKind(launchRequest.creationKind);
-    setStudioPane('builder');
     handleBuild({
       promptText: launchRequest.prompt,
       eng: launchRequest.engine,
@@ -426,19 +467,22 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   }, [launchRequest]);
 
   const handleLaunchPreset = (preset: GamePresetSpec) => {
+    const presetEngine = preset.engine || targetEngine;
+    const presetMode = preset.creationKind || creationKind;
     setDifficulty(preset.difficulty);
+    setTargetEngine(presetEngine);
+    setCreationKind(presetMode);
     handleBuild({
       promptText: preset.prompt,
       cam: preset.cameraView,
       diff: preset.difficulty,
-      eng: targetEngine,
-      mode: creationKind,
+      eng: presetEngine,
+      mode: presetMode,
       startFresh: true,
     });
   };
 
   const handleNewGameSession = () => {
-    abortRef.current?.abort();
     setActiveProjectId('');
     setPrompt('');
     setError(null);
@@ -459,14 +503,56 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   };
 
   const handleCopyCode = async () => {
-    const codeText =
-      isBuilding && streamingCode
-        ? streamingCode
-        : activeFile?.content || activeProject?.html;
+    const codeText = activeFile?.content || activeProject?.html;
     if (!codeText) return;
-    await navigator.clipboard.writeText(codeText);
+    try {
+      await navigator.clipboard.writeText(codeText);
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = codeText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      } catch {
+        // Ignore fallback copy restrictions in sandboxed environments
+      }
+    }
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const handleEditActiveCode = (newContent: string) => {
+    if (!activeProject) return;
+    setProjects((prev) =>
+      prev.map((proj) => {
+        if (proj.id !== activeProject.id) return proj;
+        const currentFiles =
+          proj.files && proj.files.length > 0
+            ? proj.files
+            : [{ path: 'index.html', language: 'html', content: proj.html }];
+        const idx = selectedFileIndex < currentFiles.length ? selectedFileIndex : 0;
+        const nextFiles = currentFiles.map((f, i) =>
+          i === idx ? { ...f, content: newContent } : f
+        );
+        const editedFile = nextFiles[idx];
+        const nextHtml =
+          editedFile &&
+          (editedFile.language === 'html' || editedFile.path.endsWith('.html'))
+            ? newContent
+            : proj.html;
+        return {
+          ...proj,
+          html: nextHtml,
+          files: nextFiles,
+          quality: validateStudioProjectOutput(proj.engine || 'threejs', nextHtml, nextFiles),
+          updatedAt: Date.now(),
+        };
+      })
+    );
   };
 
   const handleDownloadProject = () => {
@@ -475,10 +561,13 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       activeProject.title
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '') || 'nexora-3d-project';
+        .replace(/(^-|-$)/g, '') || 'nexora-build';
 
     const projEngine = activeProject.engine || 'threejs';
-    if (projEngine === 'threejs' && activeProject.html) {
+    if (
+      (projEngine === 'threejs' || projEngine === 'canvas2d' || projEngine === 'webapp') &&
+      activeProject.html
+    ) {
       const blob = new Blob([activeProject.html], { type: 'text/html;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -491,7 +580,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       return;
     }
 
-    // For multi-file Unity / Roblox / Blender projects, download current active file or combined bundle
     const targetFile = activeFile || projectFiles[0];
     if (targetFile) {
       const baseName = targetFile.path.split('/').pop() || `${safeSlug}.txt`;
@@ -507,14 +595,19 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     }
   };
 
-  const streamedLineCount = streamingCode ? streamingCode.split('\n').length : 0;
-  const elapsedSecText = `${(elapsedMs / 1000).toFixed(1)}s`;
-  const hasCodeOrProject = Boolean(activeProject || (isBuilding && streamingCode));
+  const hasCodeOrProject = Boolean(activeProject);
   const currentEngine = activeProject?.engine || targetEngine;
   const currentMode = activeProject?.creationKind || creationKind;
   const supportsWebPreview = Boolean(activeProject);
+
   const quickChips =
-    creationKind === 'video3d' ? QUICK_REFINEMENTS_VIDEO : QUICK_REFINEMENTS_GAME;
+    currentMode === 'webapp'
+      ? QUICK_REFINEMENTS_APP
+      : currentMode === 'video3d'
+        ? QUICK_REFINEMENTS_VIDEO
+        : currentMode === 'game2d'
+          ? QUICK_REFINEMENTS_2D
+          : QUICK_REFINEMENTS_GAME;
 
   return (
     <div
@@ -524,7 +617,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           : 'flex h-full w-full min-w-0 flex-col overflow-hidden bg-slate-50 dark:bg-[#090D16]'
       }
     >
-      {/* Single-Pane Studio Top Bar (No Split Screen) */}
+      {/* Single-Pane Studio Top Bar */}
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-5 dark:border-slate-800/80 dark:bg-[#0D1321]">
         <div className="hidden sm:flex min-w-0 items-center gap-2">
           {studioPane !== 'builder' && (
@@ -543,11 +636,11 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           )}
           <Gamepad2 className="h-4 w-4 shrink-0 text-indigo-600 dark:text-cyan-400" />
           <span className="truncate font-display text-xs font-semibold text-slate-900 dark:text-white sm:text-sm">
-            {activeProject ? activeProject.title : 'AI 3D Game & Scene Studio'}
+            {activeProject ? activeProject.title : 'AI Game & App Builder'}
           </span>
         </div>
 
-        {/* Center Single-Pane View Switcher: Builder | Preview | Code */}
+        {/* Workspace Switcher: Builder | Preview | Code */}
         <div
           role="tablist"
           aria-label="Game studio workspace mode"
@@ -624,7 +717,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowSavedDrawer((s) => !s)}
-                aria-label="Saved 3D projects"
+                aria-label="Saved builds"
                 className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 sm:px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   showSavedDrawer
                     ? 'border-indigo-500 bg-indigo-500/10 text-indigo-700 dark:text-cyan-300'
@@ -638,7 +731,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               <button
                 type="button"
                 onClick={handleNewGameSession}
-                aria-label="New Game"
+                aria-label="New Build"
                 className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 sm:px-2.5 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap ${
                   activeProject
                     ? 'border-indigo-500/60 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-cyan-500/50 dark:bg-cyan-500/15 dark:text-cyan-300 dark:hover:bg-cyan-500/25'
@@ -647,7 +740,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span className="sm:hidden">New</span>
-                <span className="hidden sm:inline">New Game</span>
+                <span className="hidden sm:inline">New Build</span>
               </button>
             </>
           ) : (
@@ -689,7 +782,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setRestartCounter((c) => c + 1)}
-                  aria-label="Restart game preview"
+                  aria-label="Restart preview"
                   title="Restart"
                   className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
@@ -701,14 +794,24 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 <button
                   type="button"
                   onClick={handleCopyCode}
-                  aria-label="Copy source code"
-                  title="Copy code"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  aria-label="Copy Code"
+                  title="Copy Code"
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    copiedCode
+                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                  }`}
                 >
                   {copiedCode ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    <>
+                      <Check className="h-3.5 w-3.5" />
+                      <span>Copied!</span>
+                    </>
                   ) : (
-                    <Copy className="h-3.5 w-3.5" />
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Copy Code</span>
+                    </>
                   )}
                 </button>
               )}
@@ -718,11 +821,12 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                   <button
                     type="button"
                     onClick={handleDownloadProject}
-                    aria-label="Download project script"
+                    aria-label="Download project file"
                     title={`Download .${activeEngineSpec.fileExt}`}
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">.{activeEngineSpec.fileExt}</span>
                   </button>
                   <button
                     type="button"
@@ -747,7 +851,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       {/* SINGLE PANE CONTENT */}
       {studioPane === 'builder' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {/* Spec Selector Strip (Multi-Engine + Game / 3D Video · Auto Camera & Lighting) */}
+          {/* Spec Selector Strip */}
           <div className="border-b border-slate-200/80 bg-white/70 px-4 py-2.5 dark:border-slate-800/80 dark:bg-[#0D1321]/70 sm:px-6">
             <div className="mx-auto grid max-w-4xl grid-cols-2 gap-2 sm:grid-cols-4">
               <div>
@@ -760,10 +864,12 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 <select
                   id="game-mode"
                   value={creationKind}
-                  onChange={(e) => setCreationKind(e.target.value as StudioCreationMode)}
+                  onChange={(e) => handleModeChange(e.target.value as StudioCreationMode)}
                   className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                 >
                   <option value="game">3D Game</option>
+                  <option value="game2d">2D Game</option>
+                  <option value="webapp">Functional Web App</option>
                   <option value="video3d">3D Video / Cutscene</option>
                 </select>
               </div>
@@ -777,7 +883,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 <select
                   id="game-engine"
                   value={targetEngine}
-                  onChange={(e) => setTargetEngine(e.target.value as GameTargetEngine)}
+                  onChange={(e) => handleEngineChange(e.target.value as GameTargetEngine)}
                   className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                 >
                   {GAME_ENGINE_CATALOG.map((eng) => (
@@ -820,21 +926,21 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                   onChange={(e) => setSpeedMode(e.target.value as GameSpeedMode)}
                   className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                 >
-                  <option value="fast">Fast Turbo</option>
-                  <option value="quality">Pro Detail</option>
+                  <option value="fast">Instant Local (Free)</option>
+                  <option value="quality">Pro Detail (Free)</option>
                 </select>
               </div>
             </div>
           </div>
 
-          {/* Scrollable Builder Conversation / Templates / Saved Drawer */}
+          {/* Scrollable Builder Area */}
           <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
             <div className="mx-auto max-w-3xl space-y-4">
               {showSavedDrawer ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                      Saved 3D Builds
+                      Saved Builds
                     </h2>
                     <button
                       type="button"
@@ -847,7 +953,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                   {projects.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-800">
                       <p className="text-sm text-slate-500 dark:text-slate-400">
-                        No saved 3D builds yet. Pick a template or describe your own below.
+                        No saved builds yet. Pick a preset or describe any game or app below.
                       </p>
                     </div>
                   ) : (
@@ -881,7 +987,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                                 {proj.title}
                               </p>
                               <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                                {projSpec.shortLabel} · {proj.creationKind === 'video3d' ? '3D Video' : '3D Game'} · {proj.quality.lineCount} lines
+                                {projSpec.shortLabel} · {formatCreationLabel(proj.creationKind || 'game')} · {proj.quality.lineCount} lines
                               </p>
                             </button>
                             <button
@@ -902,12 +1008,16 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 <div className="space-y-5 pt-2">
                   <div className="text-center">
                     <h1 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
-                      {creationKind === 'video3d'
-                        ? `Create 3D Videos in ${getEngineSpec(targetEngine).shortLabel}`
-                        : `Build Ultra-Realistic 3D Games in ${getEngineSpec(targetEngine).shortLabel}`}
+                      {creationKind === 'webapp'
+                        ? 'Build Functional Web Apps — 100% Free & Local'
+                        : creationKind === 'game2d'
+                          ? 'Build 60fps HTML5 2D Games Instantly'
+                          : creationKind === 'video3d'
+                            ? `Create 3D Videos in ${getEngineSpec(targetEngine).shortLabel}`
+                            : `Build Playable 3D Games & Apps (${getEngineSpec(targetEngine).shortLabel})`}
                     </h1>
                     <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400 sm:text-sm">
-                      Generate sculpted 3D games or cinematic 3D animations for Three.js Web, Roblox Studio Luau, Blender Python, or Unity C# — preview live right here in your browser.
+                      Zero credits required. Synthesize complete single-file 3D games, 2D arcade games, interactive calculators/beat makers/dashboards, or Blender Python scripts with instant live preview.
                     </p>
                   </div>
 
@@ -929,7 +1039,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           </span>
                         </div>
                         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                          {getEngineSpec(targetEngine).shortLabel} · Auto Camera & Lighting
+                          {getEngineSpec(preset.engine || targetEngine).shortLabel} · Zero-Credit Instant Build
                         </p>
                       </button>
                     ))}
@@ -950,7 +1060,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                     </div>
                   ))}
 
-                  {/* Project Ready Action Card (Optional Preview / Code / Publish to GitHub on Demand) */}
+                  {/* Project Ready Card */}
                   <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#101726]">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0">
@@ -958,7 +1068,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           {activeProject.title}
                         </p>
                         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                          {activeEngineSpec.shortLabel} · {currentMode === 'video3d' ? '3D Video' : '3D Game'} · {projectFiles.length} {projectFiles.length === 1 ? 'file' : 'files'} · {activeProject.quality.lineCount} lines
+                          {activeEngineSpec.shortLabel} · {formatCreationLabel(currentMode)} ·{' '}
+                          {projectFiles.length} {projectFiles.length === 1 ? 'file' : 'files'} ·{' '}
+                          {activeProject.quality.lineCount} lines
                         </p>
                       </div>
 
@@ -977,7 +1089,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
                         >
                           <Code2 className="h-3.5 w-3.5" />
-                          <span>View Code</span>
+                          <span>Edit Code</span>
                         </button>
                         {onOpenInEditor && (
                           <button
@@ -993,7 +1105,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
                           >
                             <Sparkles className="h-3.5 w-3.5 text-cyan-500" />
-                            <span>Edit Code</span>
+                            <span>Studio Editor</span>
                           </button>
                         )}
                         <button
@@ -1010,7 +1122,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-cyan-500/40 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20 whitespace-nowrap"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                          <span>New Game</span>
+                          <span>New Build</span>
                         </button>
                       </div>
                     </div>
@@ -1020,7 +1132,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                   {!isBuilding && (
                     <div>
                       <p className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                        Iterate on this {activeEngineSpec.shortLabel} build
+                        Upgrade this {activeEngineSpec.shortLabel} build
                       </p>
                       <div className="flex flex-wrap gap-2">
                         {quickChips.map((chip) => (
@@ -1036,43 +1148,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                       </div>
                     </div>
                   )}
-                </div>
-              )}
-
-              {/* Live Streaming Build Status */}
-              {isBuilding && (
-                <div className="rounded-2xl border border-indigo-500/30 bg-indigo-500/5 p-4 dark:border-cyan-500/30 dark:bg-cyan-500/10">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-600 dark:text-cyan-400" />
-                      <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                        {streamedLineCount > 0
-                          ? `Streaming ${getEngineSpec(targetEngine).shortLabel} · ${streamedLineCount} lines`
-                          : `Generating ${getEngineSpec(targetEngine).shortLabel} ${creationKind === 'video3d' ? '3D Video' : 'Game'}...`}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                        {elapsedSecText}
-                      </span>
-                      {streamedLineCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setStudioPane('code')}
-                          className="text-xs font-medium text-indigo-600 hover:underline dark:text-cyan-400"
-                        >
-                          Watch Code
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => abortRef.current?.abort()}
-                        className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
                 </div>
               )}
               <div ref={chatEndRef} />
@@ -1106,20 +1181,24 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                   }}
                   placeholder={
                     activeProject
-                      ? `Describe updates to this ${activeEngineSpec.shortLabel} project...`
-                      : creationKind === 'video3d'
-                        ? `Describe your 3D video/cutscene for ${getEngineSpec(targetEngine).shortLabel}...`
-                        : `Describe your 3D game for ${getEngineSpec(targetEngine).shortLabel}...`
+                      ? `Type a new game/app (e.g. "3D supercar racing", "Workout tracker") OR an update ("Add rain", "Dark mode")...`
+                      : creationKind === 'webapp'
+                        ? 'Describe any web app (e.g. "Scientific calculator", "Beat maker", "Pomodoro timer", "Markdown notes", "Workout log")...'
+                        : creationKind === 'game2d'
+                          ? 'Describe any 2D Canvas game (snake, flappy bird, brick breaker, space shooter, platformer)...'
+                          : creationKind === 'video3d'
+                            ? `Describe your 3D video/cutscene for ${getEngineSpec(targetEngine).shortLabel}...`
+                            : `Describe any 3D game or app (racing, FPS shooter, soccer, zombie survival, calculator, piano)...`
                   }
-                  aria-label="3D studio builder prompt"
+                  aria-label="Universal game and web app builder prompt"
                   className="min-h-[48px] w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
                 />
                 <div className="mt-2 flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <span className="truncate">
-                      {activeProject
-                        ? `Editing ${activeEngineSpec.shortLabel} build`
-                        : `${getEngineSpec(targetEngine).label} · ${creationKind === 'video3d' ? '3D Video' : '3D Game'}`}
+                      {activeProject && (!prompt.trim() || isIncrementalTweakPrompt(prompt, activeProject.projectState))
+                        ? `Updating ${activeEngineSpec.shortLabel} build · Zero credits`
+                        : `${getEngineSpec(targetEngine).label} · ${formatCreationLabel(creationKind)} · Free`}
                     </span>
                     {activeProject && (
                       <button
@@ -1128,7 +1207,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                         className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 dark:border-cyan-500/40 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20 whitespace-nowrap shrink-0"
                       >
                         <Plus className="h-3 w-3" />
-                        <span>Make New Game</span>
+                        <span>New Build</span>
                       </button>
                     )}
                   </div>
@@ -1146,11 +1225,17 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                       <>
                         <Send className="h-3.5 w-3.5" />
                         <span>
-                          {activeProject
+                          {activeProject && (!prompt.trim() || isIncrementalTweakPrompt(prompt, activeProject.projectState))
                             ? 'Update Build'
-                            : creationKind === 'video3d'
-                              ? 'Build 3D Video'
-                              : 'Build 3D Game'}
+                            : prompt.trim()
+                              ? 'Generate Build'
+                              : creationKind === 'webapp'
+                                ? 'Build Web App'
+                                : creationKind === 'game2d'
+                                  ? 'Build 2D Game'
+                                  : creationKind === 'video3d'
+                                    ? 'Build 3D Video'
+                                    : 'Build 3D Game'}
                         </span>
                       </>
                     )}
@@ -1169,10 +1254,10 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               <div className="flex h-full w-full items-center justify-center bg-slate-200 p-4 dark:bg-[#080C14]">
                 <div className="h-[min(800px,100%)] w-[390px] max-w-full overflow-hidden rounded-[28px] border-[6px] border-slate-800 bg-[#09111f] shadow-2xl">
                   <iframe
-                    key={`${activeProject.id}-mobile-${restartCounter}`}
+                    key={`${activeProject.id}-mobile-${restartCounter}-${activeProject.updatedAt}`}
                     title={`${activeProject.title} Mobile Preview`}
                     srcDoc={safePreviewHtml}
-                    sandbox="allow-scripts allow-pointer-lock"
+                    sandbox="allow-scripts allow-pointer-lock allow-forms"
                     allow="fullscreen; gamepad"
                     className="h-full w-full border-0 bg-[#09111f]"
                   />
@@ -1180,10 +1265,10 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               </div>
             ) : (
               <iframe
-                key={`${activeProject.id}-desktop-${restartCounter}`}
+                key={`${activeProject.id}-desktop-${restartCounter}-${activeProject.updatedAt}`}
                 title={activeProject.title}
                 srcDoc={safePreviewHtml}
-                sandbox="allow-scripts allow-pointer-lock"
+                sandbox="allow-scripts allow-pointer-lock allow-forms"
                 allow="fullscreen; gamepad"
                 className="h-full w-full border-0 bg-[#09111f]"
               />
@@ -1205,8 +1290,8 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
       {studioPane === 'code' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0B101B]">
-          {!isBuilding && projectFiles.length > 1 && (
-            <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-slate-800 bg-[#0D1321] px-4 py-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0D1321] px-4 py-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto">
               {projectFiles.map((file, idx) => {
                 const selected = idx === selectedFileIndex;
                 return (
@@ -1226,32 +1311,46 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 );
               })}
             </div>
-          )}
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                {(activeFile?.content || activeProject?.html || '').split('\n').length} lines · Live Editable
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyCode}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  copiedCode
+                    ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                    : 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                }`}
+              >
+                {copiedCode ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Copy Code</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
 
-          <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-            {isBuilding && streamingCode ? (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-medium text-cyan-300">
-                  <Zap className="h-3.5 w-3.5" />
-                  <span>
-                    Streaming live ({streamedLineCount} lines · {elapsedSecText})
-                  </span>
-                </div>
-                <pre className="w-max min-w-full font-mono text-xs leading-relaxed text-slate-200">
-                  <code>{streamingCode}</code>
-                </pre>
-              </div>
-            ) : activeFile?.content ? (
-              <pre className="w-max min-w-full font-mono text-xs leading-relaxed text-slate-200">
-                <code>{activeFile.content}</code>
-              </pre>
-            ) : activeProject?.html ? (
-              <pre className="w-max min-w-full font-mono text-xs leading-relaxed text-slate-200">
-                <code>{activeProject.html}</code>
-              </pre>
+          <div className="min-h-0 flex-1 overflow-hidden p-3 sm:p-4">
+            {activeFile || activeProject?.html ? (
+              <textarea
+                aria-label="Editable source code"
+                spellCheck={false}
+                value={activeFile?.content ?? activeProject?.html ?? ''}
+                onChange={(e) => handleEditActiveCode(e.target.value)}
+                className="h-full w-full resize-none rounded-xl border border-slate-800 bg-[#080C14] p-4 font-mono text-xs leading-relaxed text-slate-100 focus:border-cyan-500 focus:outline-none"
+              />
             ) : (
               <div className="flex h-full items-center justify-center text-center text-xs text-slate-400">
-                No source code generated yet. Build a 3D game or video in the Builder tab first.
+                No source code generated yet. Build a game or web app in the Builder tab first.
               </div>
             )}
           </div>

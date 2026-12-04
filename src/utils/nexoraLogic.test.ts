@@ -59,6 +59,11 @@ import {
   extractEngineSceneBlueprint,
 } from './enginePreviewBuilder';
 import {
+  isIncrementalTweakPrompt,
+  parseUniversalPrompt,
+  synthesizeUniversalProject,
+} from './universalProjectEngine';
+import {
   buildUnifiedHistory,
   filterUnifiedHistory,
 } from './creationHistory';
@@ -67,9 +72,17 @@ import {
   generateNexoraChatReply,
 } from './nexoraChatbot';
 import {
+  applySculptBrushToPositions,
+  buildMotionPresetKeyframes,
+  createArticulatedCharacterNodes,
+  DEFAULT_POST_PROCESS,
   generateBlenderPythonFromScene,
+  getNodeDescendants,
   getPrismaPresetNodes,
+  interpolateCameraTrack,
   interpolatePrismaTransform,
+  parseStudioProjectJson,
+  serializeStudioProject,
   upsertPrismaKeyframe,
 } from './prismaStudioLogic';
 import {
@@ -1021,4 +1034,245 @@ test('videoNleLogic splits video & audio clips accurately, resolves playback tim
   assert.ok(srt.includes('00:00:00,000 --> 00:00:03,000'));
   assert.ok(srt.includes('First quick scene'));
 });
+
+test('prismaStudioLogic Pro supports sculpt brush deformation, character rigs, motion clips, camera tracks, hierarchy, and project JSON round-trip', () => {
+  // 1. Sculpt brush vertex deformation
+  const positions = new Float32Array([0, 0, 0, 0.2, 0, 0, 5, 5, 5]);
+  const normals = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]);
+  const hit = applySculptBrushToPositions(positions, normals, [0, 0, 0], 'push', 0.6, 0.8);
+  assert.equal(hit, true);
+  assert.ok(positions[1] > 0.01); // inside radius deformed along +Y normal
+  assert.ok(positions[4] > 0.005); // second vertex inside radius deformed
+  assert.equal(positions[7], 5); // outside radius untouched
+
+  // 2. Articulated humanoid character & parent descendants
+  const charNodes = createArticulatedCharacterNodes(1);
+  assert.ok(charNodes.length >= 7);
+  const rootId = charNodes[0].id;
+  const descendants = getNodeDescendants(charNodes, rootId);
+  assert.equal(descendants.size, charNodes.length - 1);
+
+  // 3. Motion preset clips & linear easing color interpolation
+  const turretFrames = buildMotionPresetKeyframes(charNodes[0], 'turntable');
+  assert.equal(turretFrames.length, 3);
+  const animatedNode = {
+    ...charNodes[1],
+    keyframes: [
+      { time: 0, position: [0, 0, 0] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], scale: [1, 1, 1] as [number, number, number], color: '#000000', easing: 'linear' as const },
+      { time: 2, position: [4, 2, 0] as [number, number, number], rotation: [0, 180, 0] as [number, number, number], scale: [2, 2, 2] as [number, number, number], color: '#FFFFFF', easing: 'linear' as const },
+    ],
+  };
+  const mid = interpolatePrismaTransform(animatedNode, 1.0);
+  assert.ok(Math.abs(mid.position[0] - 2) < 0.01);
+  assert.ok(Math.abs(mid.rotation[1] - 90) < 0.1);
+  assert.equal(mid.color?.toLowerCase(), '#808080');
+
+  // 4. Camera keyframe interpolation
+  const camSample = interpolateCameraTrack(
+    [
+      { time: 0, position: [0, 2, 10], target: [0, 0, 0], fov: 40, easing: 'linear' },
+      { time: 4, position: [8, 6, 10], target: [0, 2, 0], fov: 60, easing: 'linear' },
+    ],
+    2
+  );
+  assert.ok(camSample);
+  assert.ok(Math.abs(camSample.position[0] - 4) < 0.01);
+  assert.ok(Math.abs(camSample.fov - 50) < 0.01);
+
+  // 5. Project JSON serialize/parse round-trip
+  const raw = serializeStudioProject({
+    version: 2,
+    sceneTitle: 'Cyber Hero Scene',
+    lightingMood: 'neon',
+    aspectGuide: '16:9',
+    cameraFov: 52,
+    postProcess: DEFAULT_POST_PROCESS,
+    cameraKeyframes: [],
+    nodes: charNodes,
+  });
+  const parsed = parseStudioProjectJson(raw);
+  assert.equal(parsed.sceneTitle, 'Cyber Hero Scene');
+  assert.equal(parsed.lightingMood, 'neon');
+  assert.equal(parsed.aspectGuide, '16:9');
+  assert.equal(parsed.nodes.length, charNodes.length);
+});
+
+test('universalProjectEngine synthesizes complete untruncated 3D games, 2D Canvas games, Web Apps, and Blender bpy zero-credit builds', () => {
+  // 1. 3D Racing build + incremental Update Build preservation
+  const racingRes = synthesizeUniversalProject({
+    prompt: 'Sunny coastal supercar street racing game with nitro',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(racingRes.engine, 'threejs');
+  assert.equal(racingRes.projectState.category, 'racing');
+  assert.ok(racingRes.html.startsWith('<!DOCTYPE html>'));
+  assert.ok(racingRes.html.trim().endsWith('</html>'));
+  assert.ok(!/TODO|rest of code here/i.test(racingRes.html));
+  assert.equal(racingRes.quality.validHtml, true);
+  assert.equal(racingRes.quality.usesThreeJs, true);
+  assert.equal(racingRes.quality.hasTouchControls, true);
+  assert.equal(racingRes.quality.hasCollisionLogic, true);
+
+  // Incremental Update Build preserves category while adding weather & multiplier
+  const updatedRacing = synthesizeUniversalProject(
+    {
+      prompt: 'Add rain reflections and combo multiplier',
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    },
+    racingRes.projectState
+  );
+  assert.equal(updatedRacing.projectState.category, 'racing');
+  assert.equal(updatedRacing.projectState.weather, 'rain');
+  assert.equal(updatedRacing.projectState.hasComboMultiplier, true);
+  assert.equal(updatedRacing.projectState.hasBoostTrail, true);
+
+  // 2. HTML5 2D Canvas shooter
+  const canvas2dRes = synthesizeUniversalProject({
+    prompt: 'Arcade space laser shooter with drone waves',
+    engine: 'canvas2d',
+    creationKind: 'game2d',
+    difficulty: 'Hardcore',
+  });
+  assert.equal(canvas2dRes.engine, 'canvas2d');
+  assert.equal(canvas2dRes.projectState.category, 'shooter');
+  assert.ok(canvas2dRes.html.includes('<canvas'));
+  assert.equal(canvas2dRes.quality.validHtml, true);
+  assert.equal(canvas2dRes.quality.hasTouchControls, true);
+
+  // 3. Functional Web App (Scientific Calculator + Beat Sequencer + To-Do) — must bypass 3D canvas polling overlay
+  const calcRes = synthesizeUniversalProject({
+    prompt: 'Scientific calculator with history',
+    engine: 'webapp',
+    creationKind: 'webapp',
+    difficulty: 'Balanced',
+  });
+  assert.equal(calcRes.engine, 'webapp');
+  assert.equal(calcRes.projectState.category, 'calculator');
+  assert.ok(calcRes.html.startsWith('<!DOCTYPE html>'));
+  assert.ok(calcRes.html.trim().endsWith('</html>'));
+  assert.equal(calcRes.quality.validHtml, true);
+  const safeCalcHtml = injectPreviewSafetyWrapper(calcRes.html);
+  assert.ok(!safeCalcHtml.includes('nx-boot-guard'), 'DOM Web Apps must not inject blocking 3D canvas polling guard');
+
+  const beatRes = synthesizeUniversalProject({
+    prompt: '16-step beat maker drum sequencer with BPM',
+    engine: 'webapp',
+    creationKind: 'webapp',
+    difficulty: 'Balanced',
+  });
+  assert.equal(beatRes.projectState.category, 'beatmaker');
+  assert.ok(beatRes.html.includes('AudioContext'));
+
+  // 4. Blender Python (bpy) builds include both runnable Python script and matching Three.js visual preview HTML
+  const blenderRes = synthesizeUniversalProject({
+    prompt: 'Medieval knight duel arena in Blender',
+    engine: 'blender',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(blenderRes.engine, 'blender');
+  assert.ok(blenderRes.files[0].path.endsWith('.py'));
+  assert.ok(blenderRes.files[0].content.includes('import bpy'));
+  assert.ok(blenderRes.files[0].content.includes('keyframe_insert'));
+  assert.ok(blenderRes.html.includes('THREE.WebGLRenderer'));
+});
+
+test('parseUniversalPrompt auto-detects web apps and 2D/3D game genres accurately', () => {
+  const s1 = parseUniversalPrompt('Pomodoro focus timer with stopwatch', 'threejs', 'game', 'Balanced');
+  assert.equal(s1.category, 'timer');
+  assert.equal(s1.kind, 'webapp');
+  assert.equal(s1.engine, 'webapp');
+
+  const s2 = parseUniversalPrompt('Open world driving simulator', 'threejs', 'game', 'Relaxed');
+  assert.equal(s2.category, 'racing');
+  assert.equal(s2.kind, 'game');
+  assert.equal(s2.engine, 'threejs');
+});
+
+test('fresh prompt intent overrides stale dashboard/webapp session and eliminates Interactive Web App Studio boilerplate', () => {
+  // 1. User starts with a dashboard web app open
+  const prevDashboard = synthesizeUniversalProject({
+    prompt: 'Sales analytics dashboard',
+    engine: 'webapp',
+    creationKind: 'webapp',
+    difficulty: 'Balanced',
+  });
+  assert.equal(prevDashboard.projectState.category, 'dashboard');
+  assert.ok(!prevDashboard.html.includes('Total Output') && !prevDashboard.html.includes('Interactive Web App Studio'));
+
+  // 2. Typing a totally new 3D game prompt even with creationKind="webapp" must switch cleanly to a 3D game
+  assert.equal(
+    isIncrementalTweakPrompt('Make an ultra-realistic 3D supercar highway racing game', prevDashboard.projectState),
+    false
+  );
+  const carRes = synthesizeUniversalProject(
+    {
+      prompt: 'Make an ultra-realistic 3D supercar highway racing game',
+      engine: 'webapp',
+      creationKind: 'webapp',
+      difficulty: 'Balanced',
+    },
+    prevDashboard.projectState
+  );
+  assert.equal(carRes.engine, 'threejs');
+  assert.equal(carRes.creationKind, 'game');
+  assert.equal(carRes.projectState.category, 'racing');
+  assert.equal(carRes.projectState.subArchetype, 'supercar');
+  // Must contain sculpted geometry + procedural bump maps + RoomEnvironment + software-WebGL pacing
+  assert.ok(carRes.html.includes('ExtrudeGeometry'));
+  assert.ok(carRes.html.includes('RoomEnvironment'));
+  assert.ok(carRes.html.includes('bumpMap'));
+  assert.ok(carRes.html.includes('afterDraw'));
+
+  // 3. FPS tactical shooter renders FPS viewmodel & hover drones
+  const fpsRes = synthesizeUniversalProject({
+    prompt: '3D first person sci-fi drone shooter on Mars',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Hardcore',
+  });
+  assert.equal(fpsRes.projectState.subArchetype, 'fps_shooter');
+  assert.equal(fpsRes.projectState.worldBiome, 'space');
+  assert.ok(fpsRes.html.includes('fpsBlaster'));
+
+  // 4. Custom arbitrary Web App requests generate bespoke workspaces seeded by prompt keywords
+  const workoutApp = synthesizeUniversalProject({
+    prompt: 'Workout and calorie logbook app',
+    engine: 'webapp',
+    creationKind: 'webapp',
+    difficulty: 'Balanced',
+  });
+  assert.equal(workoutApp.engine, 'webapp');
+  assert.equal(workoutApp.projectState.subArchetype, 'fitness');
+  assert.ok(workoutApp.html.includes('Workout Sets, Calories & Activity Log'));
+
+  const customRecipeApp = synthesizeUniversalProject({
+    prompt: 'Personal book reading list tracker web app',
+    engine: 'webapp',
+    creationKind: 'webapp',
+    difficulty: 'Balanced',
+  });
+  assert.equal(customRecipeApp.projectState.category, 'custom_app');
+  assert.ok(!customRecipeApp.html.includes('Interactive Web App Studio'));
+  assert.ok(!customRecipeApp.html.includes('Total Output'));
+  assert.ok(customRecipeApp.html.includes('__nxStore'));
+
+  // 5. Distinct 2D Canvas games generate specialized loops
+  const snakeRes = synthesizeUniversalProject({
+    prompt: 'Neon snake arcade game',
+    engine: 'canvas2d',
+    creationKind: 'game2d',
+    difficulty: 'Balanced',
+  });
+  assert.equal(snakeRes.engine, 'canvas2d');
+  assert.equal(snakeRes.projectState.subArchetype, 'snake');
+  assert.ok(snakeRes.html.includes('snakeBody') && snakeRes.html.includes('snakeFood'));
+});
+
+
+
 

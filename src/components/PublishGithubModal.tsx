@@ -248,7 +248,13 @@ export const PublishGithubModal: React.FC<PublishGithubModalProps> = ({
               <span>Publish Website via GitHub</span>
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {engineSpec.shortLabel} · {creationKind === 'video3d' ? '3D Video / Showcase' : 'Playable Website'} · Auto-enables GitHub Pages
+              {engineSpec.shortLabel} ·{' '}
+              {creationKind === 'video3d'
+                ? '3D Video / Showcase'
+                : creationKind === 'webapp'
+                  ? 'Functional Web App'
+                  : 'Playable Website'}{' '}
+              · Auto-enables GitHub Pages
             </p>
           </div>
           <button
@@ -377,7 +383,7 @@ export const PublishGithubModal: React.FC<PublishGithubModalProps> = ({
             </p>
           </div>
 
-          {engine !== 'threejs' && (
+          {engine !== 'threejs' && engine !== 'canvas2d' && engine !== 'webapp' && (
             <p className="text-xs text-slate-600 dark:text-slate-400">
               This {engineSpec.shortLabel} project will push all generated scripts plus an interactive website viewer (<span className="font-mono">index.html</span>) directly to GitHub Pages.
             </p>

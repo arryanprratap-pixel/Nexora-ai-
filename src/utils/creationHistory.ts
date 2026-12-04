@@ -60,8 +60,19 @@ export interface HistoryRawStores {
 }
 
 function formatEngineTag(engine?: GameTargetEngine, kind?: StudioCreationMode): string {
-  const modeLabel = kind === 'video3d' ? '3D Video' : '3D Game';
+  const modeLabel =
+    kind === 'video3d'
+      ? '3D Video'
+      : kind === 'webapp'
+        ? 'Web App'
+        : kind === 'game2d'
+          ? '2D Game'
+          : '3D Game';
   switch (engine) {
+    case 'canvas2d':
+      return `HTML5 2D · ${modeLabel}`;
+    case 'webapp':
+      return `Web App · ${modeLabel}`;
     case 'unity':
       return `Unity C# · ${modeLabel}`;
     case 'roblox':
