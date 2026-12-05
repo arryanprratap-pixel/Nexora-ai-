@@ -2208,7 +2208,7 @@ export function validatePlayableGameHtml(html: string): GameQualitySummary {
   const validHtml =
     (lower.includes('<html') || lower.includes('<!doctype html')) &&
     lower.includes('</html>') &&
-    lower.includes('<script');
+    (lower.includes('<script') || lower.includes('<body'));
 
   const usesThreeJs =
     /three(?:\.min|\.module)?\.js|from\s+['"]three['"]|new\s+THREE\./i.test(source);

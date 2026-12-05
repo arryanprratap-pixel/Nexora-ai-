@@ -76,6 +76,7 @@ import {
   applySculptBrushToPositions,
   buildMotionPresetKeyframes,
   createArticulatedCharacterNodes,
+  createPrismaCameraNode,
   DEFAULT_POST_PROCESS,
   generateBlenderPythonFromScene,
   getNodeDescendants,
@@ -86,22 +87,30 @@ import {
   serializeStudioProject,
   upsertPrismaKeyframe,
 } from './prismaStudioLogic';
+import { buildModifiedGeometry } from './prismaProAssets';
 import {
   calculateAudioGainAtTime,
   createDefaultNleProject,
   exportCaptionsToSrt,
+  getClipEffectiveDuration,
+  NLE_FILTER_PRESETS,
   resolveVideoClipAtTime,
   splitAudioAtTime,
   splitClipAtTime,
   splitScriptIntoTimedCaptions,
 } from './videoNleLogic';
+import { buildFilterCss } from './nleMediaEngine';
 import {
   BLENDSWAP_DAILY_LIMIT,
   BlendSwapDailyQuotaTracker,
+  deriveAssetQueriesForState,
+  deriveAssetSlotsForVideoStoryboard,
   filterFreeBlendSwapAssets,
   filterFreeSketchfabModels,
   isAllowedAssetDownloadUrl,
 } from './assetLibraryLogic';
+import { synthesizeLocalVideoStoryboard } from './localVideoDirector';
+import { extractDirectTypedCode } from './directCodeRunner';
 import type { VideoScene, VideoStoryboard } from '../types/nexora';
 
 function makeMockScene(overrides: Partial<VideoScene> = {}): VideoScene {
@@ -1422,8 +1431,225 @@ test('assetLibraryLogic strictly filters free Sketchfab/BlendSwap assets, enforc
   assert.equal(isAllowedAssetDownloadUrl('https://evil.example.com/payload.glb'), false);
 });
 
+test('synthesizeLocalVideoStoryboard creates zero-credit multi-scene 3D storyboards without paid APIs', () => {
+  const board = synthesizeLocalVideoStoryboard({
+    topic: 'Cyberpunk robot and drone chase through rainy neon city at midnight',
+    durationSeconds: 120,
+    videoType: '3d_animation',
+    style: 'Cinematic 3D',
+    aspectRatio: '16:9',
+    language: 'English',
+    cameraOverride: 'auto',
+  });
+  assert.ok(board.scenes.length >= 4);
+  assert.equal(board.totalDurationSeconds, 120);
+  assert.ok(board.scenes[0].actors.some((a) => a.role === 'robot' || a.role === 'drone'));
+  assert.equal(board.scenes[0].mood, 'night_neon');
+  assert.equal(board.scenes[0].weather, 'rain');
+  assert.equal(board.qualityReport?.passed, true);
 
+  const hindiBoard = synthesizeLocalVideoStoryboard({
+    topic: 'Ek supercar raat mein rain city mein race kar rahi hai',
+    durationSeconds: 60,
+    videoType: '3d_animation',
+    style: 'Realistic 3D',
+    aspectRatio: '9:16',
+    language: 'Hindi',
+  });
+  assert.equal(hindiBoard.totalDurationSeconds, 60);
+  assert.ok(hindiBoard.scenes[0].actors.some((a) => a.role === 'car'));
+});
 
+test('extractDirectTypedCode & synthesizeUniversalProject preserve exact user-typed code verbatim', () => {
+  const rawHtmlFragment = '<div id="exact-user-build">Only My Code</div><script>window.__ranExact = true;</script>';
+  const directHtml = extractDirectTypedCode(rawHtmlFragment, 'webapp');
+  assert.equal(directHtml.detected, true);
+  assert.equal(directHtml.kind, 'html');
+  assert.ok(directHtml.html.includes('id="exact-user-build"'));
+  assert.ok(directHtml.html.includes('window.__ranExact = true;'));
 
+  const project = synthesizeUniversalProject({
+    prompt: rawHtmlFragment,
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.ok(project.html.includes('id="exact-user-build"'));
+  assert.ok(project.html.includes('Only My Code'));
+  assert.equal(project.quality.validHtml, true);
 
+  const rawThreeJs = `const scene = new THREE.Scene();\nconst cam = new THREE.PerspectiveCamera(60, 1, 0.1, 100);\nconst r = new THREE.WebGLRenderer();`;
+  const directThree = extractDirectTypedCode(rawThreeJs, 'threejs');
+  assert.equal(directThree.detected, true);
+  assert.equal(directThree.kind, 'javascript_threejs');
+  assert.ok(directThree.html.includes('new THREE.PerspectiveCamera(60, 1, 0.1, 100)'));
+
+  const rawBpy = `import bpy\nbpy.ops.mesh.primitive_cube_add(size=2)\nprint("MY_EXACT_BPY")`;
+  const bpyProject = synthesizeUniversalProject({
+    prompt: rawBpy,
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(bpyProject.engine, 'blender');
+  assert.equal(bpyProject.files[0].content, rawBpy);
+});
+
+test('Prisma 3D Pro supports Camera Rig outliner nodes, Blender camera export, and Twist/Taper geometry modifiers', () => {
+  const camNode = createPrismaCameraNode(5);
+  assert.equal(camNode.kind, 'camera');
+  assert.ok(camNode.name.startsWith('CameraRig'));
+
+  const bpy = generateBlenderPythonFromScene([camNode], 'Camera Test', 'studio');
+  assert.ok(bpy.includes('bpy.ops.object.camera_add('));
+  assert.ok(bpy.includes(camNode.name));
+
+  const baseGeo = buildModifiedGeometry('cube', { twistDeg: 0, taperAmount: 0 });
+  const deformedGeo = buildModifiedGeometry('cube', { twistDeg: 90, taperAmount: 0.6 });
+  const basePos = Array.from(baseGeo.attributes.position.array);
+  const defPos = Array.from(deformedGeo.attributes.position.array);
+  assert.notDeepEqual(defPos, basePos);
+  baseGeo.dispose();
+  deformedGeo.dispose();
+});
+
+test('CapCut / VN NLE Studio supports vhs & teal_orange filter presets and 4.0x playback speed', () => {
+  assert.ok(NLE_FILTER_PRESETS.some((p) => p.id === 'vhs'));
+  assert.ok(NLE_FILTER_PRESETS.some((p) => p.id === 'teal_orange'));
+
+  const proj = createDefaultNleProject();
+  const clip = {
+    ...proj.clips[0],
+    trimStartSec: 0,
+    trimEndSec: 8,
+    speed: 4,
+    filterPreset: 'vhs' as const,
+  };
+  assert.equal(getClipEffectiveDuration(clip), 2);
+  assert.ok(buildFilterCss(clip).includes('sepia(22%)'));
+  assert.ok(buildFilterCss({ ...clip, filterPreset: 'teal_orange' }).includes('contrast(116%)'));
+});
+
+test('Distinct game prompts switch cleanly without sticky previous state and embed GLB auto-import hooks', () => {
+  const gta = synthesizeUniversalProject({
+    prompt: 'GTA 6 open world gangster city',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(gta.projectState.subArchetype, 'open_world_gta');
+  assert.ok(gta.html.includes('NEXORA_LOAD_GLB'));
+  assert.ok(gta.html.includes('GLTFLoader'));
+
+  // Passing a completely different short prompt while prevState is GTA must NOT stick to GTA!
+  const minecraft = synthesizeUniversalProject(
+    {
+      prompt: 'Minecraft',
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    },
+    gta.projectState
+  );
+  assert.equal(minecraft.projectState.subArchetype, 'voxel_sandbox');
+  assert.ok(minecraft.html.includes('_voxelPlaceAtTarget'));
+  assert.ok(minecraft.html.includes('Grass'));
+
+  const granny = synthesizeUniversalProject(
+    {
+      prompt: 'Granny horror house escape',
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    },
+    minecraft.projectState
+  );
+  assert.equal(granny.projectState.subArchetype, 'horror_survival');
+  assert.ok(granny.html.includes('horrorFlashlight'));
+
+  const parkour = synthesizeUniversalProject(
+    {
+      prompt: 'Rooftop parkour obby',
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    },
+    granny.projectState
+  );
+  assert.equal(parkour.projectState.subArchetype, 'parkour');
+  assert.ok(parkour.html.includes('getPlatformSupportY'));
+
+  const tank = synthesizeUniversalProject(
+    {
+      prompt: 'Tank battle war game',
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    },
+    parkour.projectState
+  );
+  assert.equal(tank.projectState.subArchetype, 'tank_war');
+  assert.ok(tank.html.includes('makeBattleTank'));
+
+  const maze = synthesizeUniversalProject(
+    {
+      prompt: '3D Maze Escape',
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    },
+    tank.projectState
+  );
+  assert.equal(maze.projectState.subArchetype, 'maze_puzzle');
+  assert.ok(maze.html.includes('exitPortal'));
+
+  const cricket = synthesizeUniversalProject(
+    {
+      prompt: 'Cricket world cup game',
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    },
+    maze.projectState
+  );
+  assert.equal(cricket.projectState.subArchetype, 'cricket');
+  assert.ok(cricket.html.includes('SIXER') || cricket.html.includes('BOWL'));
+});
+
+test('deriveAssetQueriesForState & deriveAssetSlotsForVideoStoryboard map 3D prompts to free Sketchfab queries', () => {
+  const gtaState = parseUniversalPrompt(
+    'GTA lamborghini police chase',
+    'threejs',
+    'game',
+    'Balanced'
+  );
+  const gtaSlots = deriveAssetQueriesForState(gtaState);
+  assert.ok(gtaSlots.some((s) => s.slot === 'vehicle' && s.queries.some((q) => q.includes('lamborghini'))));
+  assert.ok(gtaSlots.some((s) => s.slot === 'enemy'));
+
+  const webappState = parseUniversalPrompt(
+    'Scientific calculator web app',
+    'webapp',
+    'webapp',
+    'Balanced'
+  );
+  assert.deepEqual(deriveAssetQueriesForState(webappState), []);
+
+  const videoBoard = synthesizeLocalVideoStoryboard({
+    topic: 'A dragon and medieval knight quest in an ancient castle',
+    durationSeconds: 60,
+    videoType: '3d_animation',
+    style: 'Realistic 3D',
+    aspectRatio: '16:9',
+    language: 'English',
+  });
+  const videoSlots = deriveAssetSlotsForVideoStoryboard(
+    'A dragon and medieval knight quest in an ancient castle',
+    videoBoard.scenes
+  );
+  assert.ok(videoSlots.length >= 1);
+  assert.ok(
+    videoSlots.some((s) => s.queries.some((q) => q.includes('knight') || q.includes('dragon')))
+  );
+});
 

@@ -607,34 +607,61 @@ export const CapCutEditorWorkspace: React.FC = () => {
         audioMimeType = blob.type || 'audio/wav';
       }
 
-      const result = await generateAiCaptions({
-        audioBase64: audioBase64 || undefined,
-        audioMimeType: audioBase64 ? audioMimeType : undefined,
-        topicOrScript: mode === 'script' ? ccScriptInput : ccScriptInput || project.title,
-        durationSeconds: totalDuration,
-        language: ccLanguage,
-      });
-
-      if (!result.captions.length) {
-        throw new Error('AI returned no caption segments. Try adding more detail to your script or audio.');
+      let captionInputs: Array<{ text: string; startSec: number; endSec: number }> = [];
+      let usedLocalZeroCredit = false;
+      try {
+        const result = await generateAiCaptions({
+          audioBase64: audioBase64 || undefined,
+          audioMimeType: audioBase64 ? audioMimeType : undefined,
+          topicOrScript: mode === 'script' ? ccScriptInput : ccScriptInput || project.title,
+          durationSeconds: totalDuration,
+          language: ccLanguage,
+        });
+        captionInputs = result.captions || [];
+      } catch {
+        usedLocalZeroCredit = true;
       }
 
       const style = activeCaption?.style || 'capcut-pop';
       const preset = NLE_CAPTION_PRESETS.find((p) => p.id === style) || NLE_CAPTION_PRESETS[0];
-      const mapped: NleCaption[] = result.captions.map((c, idx) => ({
-        id: `cap_ai_${Date.now().toString(36)}_${idx}`,
-        text: c.text,
-        startSec: c.startSec,
-        endSec: c.endSec,
-        style,
-        position: 'bottom',
-        fontSize: 38,
-        highlightColor: preset.highlightColor,
-      }));
+
+      let mapped: NleCaption[];
+      if (captionInputs.length > 0) {
+        mapped = captionInputs.map((c, idx) => ({
+          id: `cap_ai_${Date.now().toString(36)}_${idx}`,
+          text: c.text,
+          startSec: c.startSec,
+          endSec: c.endSec,
+          style,
+          position: 'bottom',
+          fontSize: 38,
+          highlightColor: preset.highlightColor,
+        }));
+      } else {
+        usedLocalZeroCredit = true;
+        const fallbackSource =
+          ccScriptInput.trim() ||
+          `${project.title}. ${project.clips.map((c) => c.name).join('. ')}.`;
+        mapped = splitScriptIntoTimedCaptions(
+          fallbackSource,
+          0,
+          Math.max(4, totalDuration),
+          5,
+          style
+        );
+      }
+
+      if (!mapped.length) {
+        throw new Error('Could not build captions. Enter a topic or script line first.');
+      }
 
       commitProject((prev) => ({ ...prev, captions: mapped }));
       setSelectedCaptionId(mapped[0].id);
-      setCcStatusMsg(`Generated ${mapped.length} synced AI CC cues.`);
+      setCcStatusMsg(
+        usedLocalZeroCredit
+          ? `Generated ${mapped.length} zero-credit synced CC cues locally.`
+          : `Generated ${mapped.length} synced AI CC cues.`
+      );
     } catch (err) {
       setCcErrorMsg(err instanceof Error ? err.message : 'Failed to generate AI captions.');
     } finally {
@@ -689,93 +716,106 @@ export const CapCutEditorWorkspace: React.FC = () => {
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Canvas 2D unavailable.');
 
+      let combinedStream: MediaStream | null = null;
       const canvasStream = canvas.captureStream(30);
-      const combinedStream = new MediaStream(canvasStream.getVideoTracks());
+      combinedStream = new MediaStream(canvasStream.getVideoTracks());
 
       // Route AudioContext mix if audio tracks exist
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       let exportAudioCtx: AudioContext | null = null;
       const exportSources: AudioBufferSourceNode[] = [];
-      if (AudioCtx && project.audioTracks.some((t) => !t.muted)) {
-        exportAudioCtx = new AudioCtx();
-        const dest = exportAudioCtx.createMediaStreamDestination();
-        for (const tr of project.audioTracks) {
-          if (tr.muted) continue;
-          try {
-            const resp = await fetch(tr.audioUrl);
-            const buf = await resp.arrayBuffer();
-            const decoded = await exportAudioCtx.decodeAudioData(buf);
-            const src = exportAudioCtx.createBufferSource();
-            src.buffer = decoded;
-            const gain = exportAudioCtx.createGain();
-            gain.gain.setValueAtTime(Math.max(0, Math.min(2, tr.volume)), exportAudioCtx.currentTime);
-            src.connect(gain);
-            gain.connect(dest);
-            src.start(exportAudioCtx.currentTime + tr.startSec, tr.trimStartSec, tr.durationSec);
-            exportSources.push(src);
-          } catch {
-            // Skip undecodable audio buffer cleanly
+      try {
+        if (AudioCtx && project.audioTracks.some((t) => !t.muted)) {
+          exportAudioCtx = new AudioCtx();
+          const dest = exportAudioCtx.createMediaStreamDestination();
+          for (const tr of project.audioTracks) {
+            if (tr.muted) continue;
+            try {
+              const resp = await fetch(tr.audioUrl);
+              const buf = await resp.arrayBuffer();
+              const decoded = await exportAudioCtx.decodeAudioData(buf);
+              const src = exportAudioCtx.createBufferSource();
+              src.buffer = decoded;
+              const gain = exportAudioCtx.createGain();
+              gain.gain.setValueAtTime(Math.max(0, Math.min(2, tr.volume)), exportAudioCtx.currentTime);
+              src.connect(gain);
+              gain.connect(dest);
+              src.start(exportAudioCtx.currentTime + tr.startSec, tr.trimStartSec, tr.durationSec);
+              exportSources.push(src);
+            } catch {
+              // Skip undecodable audio buffer cleanly
+            }
           }
+          dest.stream.getAudioTracks().forEach((track) => combinedStream?.addTrack(track));
         }
-        dest.stream.getAudioTracks().forEach((track) => combinedStream.addTrack(track));
-      }
 
-      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-        ? 'video/webm;codecs=vp9'
-        : 'video/webm';
-      const recorder = new MediaRecorder(combinedStream, { mimeType: mime, videoBitsPerSecond: 3_500_000 });
-      const chunks: Blob[] = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunks.push(ev.data);
-      };
-
-      const dur = getTotalProjectDuration(project);
-      await new Promise<void>((resolve) => {
-        recorder.onstop = () => resolve();
-        recorder.start(200);
-        const startWall = performance.now();
-
-        const renderTick = () => {
-          const elapsed = (performance.now() - startWall) / 1000;
-          const clamped = Math.min(dur, elapsed);
-          renderNleCompositeFrame(
-            ctx,
-            dims.width,
-            dims.height,
-            project,
-            clamped,
-            videoElementsRef.current,
-            imageElementsRef.current
-          );
-          setExportProgress(Math.round((clamped / dur) * 100));
-          if (elapsed < dur) {
-            requestAnimationFrame(renderTick);
-          } else {
-            recorder.stop();
-          }
+        const supportedMime =
+          ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((m) =>
+            MediaRecorder.isTypeSupported(m)
+          ) || '';
+        const recorder = supportedMime
+          ? new MediaRecorder(combinedStream, { mimeType: supportedMime, videoBitsPerSecond: 3_500_000 })
+          : new MediaRecorder(combinedStream);
+        const chunks: Blob[] = [];
+        recorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) chunks.push(ev.data);
         };
-        requestAnimationFrame(renderTick);
-      });
 
-      exportSources.forEach((s) => {
-        try {
-          s.stop();
-        } catch {
-          // ignore
+        const dur = getTotalProjectDuration(project);
+        await new Promise<void>((resolve) => {
+          recorder.onstop = () => resolve();
+          recorder.start(200);
+          const startWall = performance.now();
+
+          const renderTick = () => {
+            const elapsed = (performance.now() - startWall) / 1000;
+            const clamped = Math.min(dur, elapsed);
+            renderNleCompositeFrame(
+              ctx,
+              dims.width,
+              dims.height,
+              project,
+              clamped,
+              videoElementsRef.current,
+              imageElementsRef.current
+            );
+            setExportProgress(Math.round((clamped / dur) * 100));
+            if (elapsed < dur) {
+              requestAnimationFrame(renderTick);
+            } else if (recorder.state !== 'inactive') {
+              recorder.stop();
+            }
+          };
+          requestAnimationFrame(renderTick);
+        });
+
+        if (chunks.length === 0) {
+          throw new Error('No video frames were captured during export.');
         }
-      });
-      if (exportAudioCtx) {
-        void exportAudioCtx.close().catch(() => {});
-      }
 
-      const finalBlob = new Blob(chunks, { type: 'video/webm' });
-      const dlUrl = URL.createObjectURL(finalBlob);
-      const a = document.createElement('a');
-      a.href = dlUrl;
-      a.download = `${project.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'nexora-capcut-edit'}.webm`;
-      a.click();
-      URL.revokeObjectURL(dlUrl);
-      setExportMessage('Exported .webm video successfully.');
+        const finalMime = recorder.mimeType || supportedMime || 'video/webm';
+        const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
+        const finalBlob = new Blob(chunks, { type: finalMime });
+        const dlUrl = URL.createObjectURL(finalBlob);
+        const a = document.createElement('a');
+        a.href = dlUrl;
+        a.download = `${project.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'nexora-capcut-edit'}.${ext}`;
+        a.click();
+        URL.revokeObjectURL(dlUrl);
+        setExportMessage(`Exported .${ext} video successfully.`);
+      } finally {
+        combinedStream?.getTracks().forEach((t) => t.stop());
+        exportSources.forEach((s) => {
+          try {
+            s.stop();
+          } catch {
+            // ignore
+          }
+        });
+        if (exportAudioCtx) {
+          void exportAudioCtx.close().catch(() => {});
+        }
+      }
     } catch (err) {
       setExportMessage(err instanceof Error ? err.message : 'Export failed.');
     } finally {
@@ -1151,7 +1191,7 @@ export const CapCutEditorWorkspace: React.FC = () => {
                       <input
                         type="range"
                         min={0.25}
-                        max={3}
+                        max={4}
                         step={0.05}
                         value={activeClip.speed}
                         onChange={(e) => updateActiveClip({ speed: Number(e.target.value) })}

@@ -47,6 +47,7 @@ import {
   applySculptBrushToPositions,
   buildMotionPresetKeyframes,
   createArticulatedCharacterNodes,
+  createPrismaCameraNode,
   createPrismaGroupNode,
   createPrismaLightNode,
   createPrismaNode,
@@ -427,6 +428,13 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
     setSelectedId(grp.id);
   };
 
+  const handleAddCamera = () => {
+    const camNode = createPrismaCameraNode(nodes.length + 1);
+    commitNodes((prev) => [...prev, camNode]);
+    setSelectedId(camNode.id);
+    flashNotice(`Added ${camNode.name}`);
+  };
+
   const handleAddLight = (lightType: PrismaLightType) => {
     const lt = createPrismaLightNode(lightType, nodes.length + 1);
     commitNodes((prev) => [...prev, lt]);
@@ -574,6 +582,22 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
         if (e.key.toLowerCase() === 'w') setGizmoMode('translate');
         if (e.key.toLowerCase() === 'e') setGizmoMode('rotate');
         if (e.key.toLowerCase() === 'r') setGizmoMode('scale');
+        if (e.key.toLowerCase() === 'f' && selectedIdRef.current) {
+          const entry = registryRef.current.get(selectedIdRef.current);
+          const orbit = orbitRef.current;
+          const cam = cameraRef.current;
+          if (entry && orbit && cam) {
+            const targetPos = new THREE.Vector3();
+            entry.root.getWorldPosition(targetPos);
+            const offset = cam.position.clone().sub(orbit.target);
+            if (offset.length() > 9 || offset.length() < 1.5) {
+              offset.normalize().multiplyScalar(4.8);
+            }
+            orbit.target.copy(targetPos);
+            cam.position.copy(targetPos).add(offset);
+            orbit.update();
+          }
+        }
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -1242,6 +1266,41 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
         continue;
       }
 
+      // C2. CAMERA RIG NODE
+      if (node.kind === 'camera') {
+        if (entry.geomKey !== 'camera_rig') {
+          entry.root.clear();
+          const bodyGeo = new THREE.BoxGeometry(0.62, 0.42, 0.78);
+          const bodyMat = new THREE.MeshStandardMaterial({
+            color: '#0EA5E9',
+            metalness: 0.65,
+            roughness: 0.25,
+          });
+          const body = new THREE.Mesh(bodyGeo, bodyMat);
+          const lensGeo = new THREE.CylinderGeometry(0.18, 0.22, 0.34, 16);
+          lensGeo.rotateX(Math.PI / 2);
+          const lens = new THREE.Mesh(
+            lensGeo,
+            new THREE.MeshStandardMaterial({ color: '#0F172A', metalness: 0.85, roughness: 0.15 })
+          );
+          lens.position.set(0, 0, -0.48);
+          const frustumGeo = new THREE.ConeGeometry(0.85, 1.4, 4, 1, true);
+          frustumGeo.rotateX(Math.PI / 2);
+          frustumGeo.rotateZ(Math.PI / 4);
+          const frustum = new THREE.Mesh(
+            frustumGeo,
+            new THREE.MeshBasicMaterial({ color: '#38BDF8', wireframe: true, transparent: true, opacity: 0.55 })
+          );
+          frustum.position.set(0, 0, -1.25);
+          entry.root.add(body);
+          entry.root.add(lens);
+          entry.root.add(frustum);
+          entry.primaryMesh = body;
+          entry.geomKey = 'camera_rig';
+        }
+        continue;
+      }
+
       // D. IMPORTED 3D ASSET (.GLB / .OBJ / .STL / Merged)
       if (node.kind === 'imported') {
         if (entry.geomKey !== `imported_${node.id}`) {
@@ -1279,7 +1338,7 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       // E. STANDARD / SCULPTED PRIMITIVE MESH + MODIFIERS
       const mods = { ...DEFAULT_PRISMA_MODIFIERS, ...(node.modifiers || {}) };
       const sculptKey = node.sculptOffsets ? node.sculptOffsets.length : 0;
-      const expectedGeomKey = `${node.shape}_${mods.subdivisions}_${mods.smoothShading ? 1 : 0}_${sculptKey}`;
+      const expectedGeomKey = `${node.shape}_${mods.subdivisions}_${mods.smoothShading ? 1 : 0}_${sculptKey}_${Math.round(mods.twistDeg || 0)}_${Math.round((mods.taperAmount || 0) * 100)}`;
 
       if (!entry.primaryMesh || entry.geomKey !== expectedGeomKey) {
         const nextGeo = buildModifiedGeometry(node.shape, mods, node.sculptOffsets);
@@ -1652,31 +1711,41 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
     setOpenMenu('none');
     const canvas = canvasRef.current;
     if (!canvas || typeof MediaRecorder === 'undefined') {
-      flashNotice('WebM recording is not supported in this browser.');
+      flashNotice('Video recording is not supported in this browser.');
       return;
     }
     const stream = canvas.captureStream(30);
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
-      : 'video/webm';
-    const recorder = new MediaRecorder(stream, { mimeType });
+    const supportedMime =
+      ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((m) =>
+        MediaRecorder.isTypeSupported(m)
+      ) || '';
+    const recorder = supportedMime
+      ? new MediaRecorder(stream, { mimeType: supportedMime })
+      : new MediaRecorder(stream);
     const chunks: BlobPart[] = [];
     recorder.ondataavailable = (ev) => {
       if (ev.data.size > 0) chunks.push(ev.data);
     };
     recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: 'video/webm' });
-      downloadBlob(blob, `${sceneTitle.replace(/\s+/g, '_')}_animation.webm`);
+      stream.getTracks().forEach((t) => t.stop());
       setIsRecordingVideo(false);
       setIsPlaying(false);
-      flashNotice('Saved .WebM animation video');
+      if (chunks.length === 0) {
+        flashNotice('No animation frames recorded.');
+        return;
+      }
+      const actualMime = recorder.mimeType || supportedMime || 'video/webm';
+      const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(chunks, { type: actualMime });
+      downloadBlob(blob, `${sceneTitle.replace(/\s+/g, '_')}_animation.${ext}`);
+      flashNotice(`Saved .${ext} animation video`);
     };
 
     setPlayhead(0);
     playheadRef.current = 0;
     setIsPlaying(true);
     setIsRecordingVideo(true);
-    recorder.start();
+    recorder.start(250);
     setTimeout(() => {
       if (recorder.state !== 'inactive') recorder.stop();
     }, PRISMA_TIMELINE_DURATION * 1000);
@@ -2013,6 +2082,7 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
               onAddShape={handleAddShape}
               onAddCharacter={handleAddCharacter}
               onAddGroup={handleAddGroup}
+              onAddCamera={handleAddCamera}
               onAddLight={handleAddLight}
               onAddParticle={handleAddParticle}
               onLoadPreset={handleLoadPreset}
@@ -2453,6 +2523,7 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
                     onAddShape={handleAddShape}
                     onAddCharacter={handleAddCharacter}
                     onAddGroup={handleAddGroup}
+                    onAddCamera={handleAddCamera}
                     onAddLight={handleAddLight}
                     onAddParticle={handleAddParticle}
                     onLoadPreset={handleLoadPreset}

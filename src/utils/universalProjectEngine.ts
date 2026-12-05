@@ -3,6 +3,8 @@ import {
   synthesizeCompleteCanvas2dHtml,
   synthesizeCompleteWebAppHtml,
 } from './synthesizeCanvas2dAndApps';
+import { buildEngineWebPreviewHtml } from './enginePreviewBuilder';
+import { extractDirectTypedCode } from './directCodeRunner';
 import { inferAutoGameCamera, validatePlayableGameHtml } from './nexoraLogic';
 import type {
   GameCameraView,
@@ -119,13 +121,17 @@ const WEB_APP_KEYWORDS: Array<{
 
 const MULTILINGUAL_LEXICON: Array<[RegExp, string]> = [
   // Hindi / Hinglish / Urdu
-  [/(?:जीटीए|gta|चोर\s*पुलिस|गैंगस्टर|माफिया|गुंडा|crime city|desi crime|gunda|chor\s*police|shahar|shehar|sheher)/i, ' open_world_gta gangster crime city sandbox game '],
-  [/(?:गाड़ी|कार|रेसिंग|बाइक|मोटरसाइकिल|ट्रक|gaadi|gadi|auto\s*rickshaw|tez\s*daud)/i, ' supercar racing car highway game '],
-  [/(?:बंदूक|गोली|शूटर|लड़ाई|तलवार|जंग|फौजी|bandook|goli|goliyan|ladai|talwar|yudh|kushti)/i, ' shooter gun combat fighting game '],
-  [/(?:ज़ॉम्बी|भूत|चुड़ैल|राक्षस|जंगल|बचाव|bhoot|rakshas|jungle|zinda)/i, ' zombie survival horror forest game '],
-  [/(?:फुटबॉल|क्रिकेट|बास्केटबॉल|मैच|गोल|maidan|khel)/i, ' soccer football sports stadium game '],
-  [/(?:हवाई\s*जहाज|विमान|रॉकेट|अंतरिक्ष|असमान|hawai\s*jahaz|viman|antariksh)/i, ' flight plane space jet simulator game '],
-  [/(?:सांप|saanp|saap)/i, ' snake 2d arcade game '],
+  [/(?:जीटीए|\bgta\b|चोर\s*पुलिस|गैंगस्टर|माफिया|गुंडा|\bcrime city\b|\bdesi crime\b|\bgunda\b|\bchor\s*police\b|\bshahar\b|\bshehar\b|\bsheher\b)/i, ' open_world_gta gangster crime city sandbox game '],
+  [/(?:गाड़ी|कार|रेसिंग|बाइक|मोटरसाइकिल|ट्रक|\bgaadi\b|\bgadi\b|\bauto\s*rickshaw\b|\btez\s*daud\b)/i, ' supercar racing car highway game '],
+  [/(?:टैंक|तोप|गोला|\btank\b|\bartillery\b)/i, ' tank_war armored tank warfare game '],
+  [/(?:माइनक्राफ्ट|ब्लॉक|ब्लाक|\bminecraft\b|\bvoxel\b)/i, ' voxel_sandbox minecraft block builder game '],
+  [/(?:बंदूक|गोली|शूटर|लड़ाई|तलवार|जंग|फौजी|\bbandook\b|\bgoli\b|\bgoliyan\b|\bladai\b|\btalwar\b|\byudh\b|\bkushti\b)/i, ' shooter gun combat fighting game '],
+  [/(?:ग्रैनी|भूत|चुड़ैल|डरावना|खौफ|\bbhoot\b|\bchudail\b|\bdarawna\b|\bgranny\b)/i, ' horror_survival haunted escape game '],
+  [/(?:ज़ॉम्बी|राक्षस|जंगल|बचाव|\brakshas\b|\bjungle\b|\bzinda\b)/i, ' zombie survival forest game '],
+  [/(?:क्रिकेट|बैट|बॉल|विकेट|\bcricket\b|\bipl\b)/i, ' cricket sports stadium game '],
+  [/(?:फुटबॉल|बास्केटबॉल|मैच|गोल|\bmaidan\b|\bkhel\b)/i, ' soccer football sports stadium game '],
+  [/(?:हवाई\s*जहाज|विमान|रॉकेट|अंतरिक्ष|असमान|\bhawai\s*jahaz\b|\bviman\b|\bantariksh\b)/i, ' flight plane space jet simulator game '],
+  [/(?:सांप|\bsaanp\b|\bsaap\b)/i, ' snake 2d arcade game '],
   [/(?:उड़ने|चिड़िया|पक्षी|udna|chidiya)/i, ' flappy bird 2d game '],
   [/(?:कैलकुलेटर|हिसाब|जोड़|hisab|ganit)/i, ' calculator web app '],
   [/(?:पियानो|संगीत|गाना|डीजे|sangeet|gaana|baja)/i, ' piano beatmaker music web app '],
@@ -207,10 +213,22 @@ const GAME_KEYWORDS: Array<{
     title: 'Neon Vice Open World',
   },
   {
+    category: 'sandbox',
+    subArchetype: 'voxel_sandbox',
+    rx: /\b(voxel_sandbox|minecraft|voxel|block\s*craft|block\s*builder|craft\s*world|cube\s*world|mine\s*and\s*build|block\s*world)\b/i,
+    title: 'Voxel Craft 3D World',
+  },
+  {
     category: 'racing',
     subArchetype: 'supercar',
-    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|bike|driving|open[- ]world driv|lamborghini|ferrari)\b/i,
+    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|bike|driving|open[- ]world driv|lamborghini|ferrari|bugatti|porsche)\b/i,
     title: 'Apex Supercar Circuit',
+  },
+  {
+    category: 'shooter',
+    subArchetype: 'tank_war',
+    rx: /\b(tank_war|tank|panzer|artillery|armored\s*war|world\s*of\s*tanks|battle\s*tank)\b/i,
+    title: 'Iron Vanguard Tank War',
   },
   {
     category: 'shooter',
@@ -232,15 +250,33 @@ const GAME_KEYWORDS: Array<{
   },
   {
     category: 'survival',
+    subArchetype: 'horror_survival',
+    rx: /\b(horror_survival|horror|granny|fnaf|backrooms|slender|haunted|ghost|nightmare|scary|escape\s*house|monster\s*house)\b/i,
+    title: 'Midnight Manor Escape',
+  },
+  {
+    category: 'survival',
     subArchetype: 'zombie_survival',
-    rx: /\b(zombie|undead|apocalypse|horror|monster|surviv(?:al|e)|island|forest|craft|horde|wilderness)\b/i,
+    rx: /\b(zombie|undead|apocalypse|monster|surviv(?:al|e)|island|forest|craft|horde|wilderness)\b/i,
     title: 'Dawn Horizon Survival',
+  },
+  {
+    category: 'runner',
+    subArchetype: 'parkour',
+    rx: /\b(endless runner|runner|parkour|subway(?:\s*surfer)?|temple(?:\s*run)?|rooftop|vault|dash|sprint|obstacle|obby|spider[- ]?man|spiderman|web[- ]?swing)\b/i,
+    title: 'Skyline Vault Parkour',
   },
   {
     category: 'fighting',
     subArchetype: 'knight_duel',
-    rx: /\b(fight(?:ing|er)?|duel|brawl|arena|gladiator|knight|sword|samurai|ninja|martial|boxing|karate|spider[- ]?man|superhero|hero|wwe)\b/i,
+    rx: /\b(fight(?:ing|er)?|duel|brawl|arena|gladiator|knight|sword|samurai|ninja|martial|boxing|karate|superhero|hero|wwe)\b/i,
     title: 'Titan Arena Combat',
+  },
+  {
+    category: 'sports',
+    subArchetype: 'cricket',
+    rx: /\b(cricket|ipl|batting|wicket)\b/i,
+    title: 'Pro Stadium Cricket',
   },
   {
     category: 'sports',
@@ -251,7 +287,7 @@ const GAME_KEYWORDS: Array<{
   {
     category: 'sports',
     subArchetype: 'basketball',
-    rx: /\b(sport|basketball|nba|dunk|tennis|golf|hockey|cricket|baseball|bowling)\b/i,
+    rx: /\b(sport|basketball|nba|dunk|tennis|golf|hockey|baseball|bowling)\b/i,
     title: 'Champions Stadium Pro',
   },
   {
@@ -261,15 +297,9 @@ const GAME_KEYWORDS: Array<{
     title: 'Aero Flight & World Sim',
   },
   {
-    category: 'runner',
-    subArchetype: 'parkour',
-    rx: /\b(endless runner|runner|parkour|subway|temple|rooftop|vault|dash|sprint|obstacle)\b/i,
-    title: 'Skyline Vault Parkour',
-  },
-  {
     category: 'platformer',
     subArchetype: 'platformer_2d',
-    rx: /\b(platformer|side[- ]?scroller|jump|mario|obby|ledge|coin collect|sonic)\b/i,
+    rx: /\b(platformer|side[- ]?scroller|jump|mario|ledge|coin collect|sonic)\b/i,
     title: 'Horizon Jump Obby',
   },
   {
@@ -281,7 +311,7 @@ const GAME_KEYWORDS: Array<{
   {
     category: 'sandbox',
     subArchetype: 'sandbox_world',
-    rx: /\b(sandbox|open[- ]world|explore|voxel|builder|world|playground|minecraft|free roam|roblox)\b/i,
+    rx: /\b(sandbox|open[- ]world|explore|builder|world|playground|free roam|roblox)\b/i,
     title: 'Infinite Horizon Sandbox',
   },
 ];
@@ -458,10 +488,10 @@ function detectWorldBiome(
   if (/\b(beach|island|ocean|sea|coast|tropical|water|boat)\b/.test(lower)) {
     return 'coastal';
   }
-  if (/\b(desert|sand|dune|canyon|egypt|pyramid)\b/.test(lower)) {
+  if (/\b(desert|sand|dune|canyon|egypt|pyramid)\b/.test(lower) || subArchetype === 'tank_war') {
     return 'desert';
   }
-  if (/\b(stadium|pitch|field|soccer|football|basketball|court|match)\b/.test(lower) || category === 'sports') {
+  if (/\b(stadium|pitch|field|soccer|football|basketball|court|match|cricket)\b/.test(lower) || category === 'sports') {
     return 'stadium';
   }
   if (/\b(colosseum|arena|gladiator|dojo|knight|medieval|castle)\b/.test(lower) || category === 'fighting') {
@@ -470,7 +500,7 @@ function detectWorldBiome(
   if (/\b(cyber|neon grid|matrix|synthwave|tron|sci-?fi|futuristic)\b/.test(lower)) {
     return 'cyber_grid';
   }
-  if (/\b(forest|jungle|woods|park|nature|trees|zombie|survival)\b/.test(lower) || category === 'survival') {
+  if (/\b(forest|jungle|woods|park|nature|trees|zombie|survival|minecraft|voxel)\b/.test(lower) || category === 'survival' || subArchetype === 'voxel_sandbox') {
     return 'forest';
   }
   if (/\b(city|street|highway|town|rooftop|urban|traffic|subway)\b/.test(lower) || category === 'racing' || category === 'runner') {
@@ -593,12 +623,8 @@ export function parseUniversalPrompt(
     category = 'custom_app';
     subArchetype = 'custom_app';
     fallbackTitle = deriveNiceTitle(text, 'Custom Interactive Workspace');
-  } else if (prevState && wordsCount(text) <= 3 && !/\b(make|build|create)\b/.test(lower)) {
-    category = prevState.category;
-    subArchetype = prevState.subArchetype || 'supercar';
-    fallbackTitle = prevState.title;
   } else {
-    // Default rich playable 3D adventure matching whatever prompt was typed
+    // Default rich playable 3D adventure matching whatever prompt was typed (never reuse stale prevState)
     category = mode === 'game2d' || engine === 'canvas2d' ? 'shooter' : 'sandbox';
     subArchetype = mode === 'game2d' || engine === 'canvas2d' ? 'shooter_2d' : 'sandbox_world';
     fallbackTitle = deriveNiceTitle(text, 'Horizon 3D World');
@@ -615,7 +641,7 @@ export function parseUniversalPrompt(
   let resolvedKind: StudioCreationMode;
   if (isApp) {
     resolvedKind = 'webapp';
-  } else if (mode === 'video3d' && !/\b(playable|2d|web ?app)\b/.test(lower)) {
+  } else if (mode === 'video3d' && !explicitNewGameIntent && !/\b(playable|2d|web ?app)\b/.test(lower)) {
     resolvedKind = 'video3d';
   } else if ((mode === 'game2d' || engine === 'canvas2d' || asks2D) && !/\b3d\b/.test(lower)) {
     resolvedKind = 'game2d';
@@ -701,9 +727,11 @@ export function parseUniversalPrompt(
     prevState?.cameraView &&
     !/\b(first[- ]?person|fps|chase|isometric|third[- ]?person)\b/.test(lower)
       ? prevState.cameraView
-      : subArchetype === 'open_world_gta'
+      : subArchetype === 'open_world_gta' || subArchetype === 'voxel_sandbox' || subArchetype === 'tank_war'
         ? 'Third-Person'
-        : inferAutoGameCamera(lower || category);
+        : subArchetype === 'parkour' && !/\b(first[- ]?person|fps)\b/.test(lower)
+          ? 'Third-Person'
+          : inferAutoGameCamera(lower || category);
 
   const upgradesSet = new Set<string>(incremental ? prevState?.upgrades || [] : []);
   if (incremental && prevState && text) {
@@ -728,7 +756,7 @@ export function parseUniversalPrompt(
     title,
     rawPrompt: text || prevState?.rawPrompt || title,
     promptKeywords: promptKeywords.length > 0 ? promptKeywords : prevState?.promptKeywords || [],
-    themeMode,
+    themeMode: subArchetype === 'horror_survival' && !/\b(daylight|sunny|bright)\b/.test(lower) ? 'neon_night' : themeMode,
     cameraView,
     difficulty,
     weather,
@@ -743,10 +771,6 @@ export function parseUniversalPrompt(
     features: Array.from(featuresSet),
     promptHistory: incremental && prevState ? [...prevState.promptHistory, text].filter(Boolean) : [text].filter(Boolean),
   };
-}
-
-function wordsCount(s: string): number {
-  return s.trim().split(/\s+/).filter(Boolean).length;
 }
 
 function hexToRgbFloatTuple(hex: string): string {
@@ -993,6 +1017,74 @@ export function synthesizeUniversalProject(
   },
   previousState?: UniversalProjectState | null
 ): UniversalSynthesisResult {
+  const direct = extractDirectTypedCode(params.prompt, params.engine);
+  if (direct.detected) {
+    if (direct.kind === 'html' || direct.kind === 'javascript_threejs') {
+      const hasThree = /THREE\.|three(?:\.min|\.module)?\.js|from\s+['"]three['"]|new\s+THREE\./i.test(
+        direct.html
+      );
+      const hasCanvas2d = /getContext\(['"]2d['"]\)/i.test(direct.html) && !hasThree;
+      const derivedEngine: GameTargetEngine =
+        params.engine === 'webapp' && !hasThree && !/<canvas\b/i.test(direct.html)
+          ? 'webapp'
+          : hasCanvas2d
+            ? 'canvas2d'
+            : hasThree || /<canvas\b/i.test(direct.html)
+              ? 'threejs'
+              : 'webapp';
+      const derivedKind: StudioCreationMode =
+        derivedEngine === 'webapp' ? 'webapp' : derivedEngine === 'canvas2d' ? 'game2d' : 'game';
+      const state = parseUniversalPrompt(
+        direct.title,
+        derivedEngine,
+        derivedKind,
+        params.difficulty,
+        null
+      );
+      state.title = direct.title;
+      return {
+        title: direct.title,
+        summary: `Running your exact typed code ("${direct.title}") verbatim — zero modifications applied.`,
+        html: direct.html,
+        files: direct.files,
+        setupGuide: 'Your exact typed source code is active in Preview and Code.',
+        engine: derivedEngine,
+        creationKind: derivedKind,
+        projectState: state,
+        quality: validatePlayableGameHtml(direct.html),
+      };
+    }
+
+    const derivedEngine: GameTargetEngine =
+      direct.kind === 'python_bpy'
+        ? 'blender'
+        : direct.kind === 'lua_roblox'
+          ? 'roblox'
+          : 'unity';
+    const previewHtml = buildEngineWebPreviewHtml({
+      engine: derivedEngine,
+      creationKind: 'game',
+      title: direct.title,
+      prompt: params.prompt,
+      summary: `Exact user script (${derivedEngine})`,
+      difficulty: params.difficulty,
+      files: direct.files,
+    });
+    const state = parseUniversalPrompt(direct.title, derivedEngine, 'game', params.difficulty, null);
+    state.title = direct.title;
+    return {
+      title: direct.title,
+      summary: `Preserved your exact ${derivedEngine.toUpperCase()} script verbatim.`,
+      html: previewHtml,
+      files: direct.files,
+      setupGuide: 'Your exact typed script is ready in the Code tab.',
+      engine: derivedEngine,
+      creationKind: 'game',
+      projectState: state,
+      quality: validatePlayableGameHtml(previewHtml),
+    };
+  }
+
   const projectState = parseUniversalPrompt(
     params.prompt,
     params.engine,

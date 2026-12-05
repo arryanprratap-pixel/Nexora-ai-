@@ -19,6 +19,8 @@ import {
   isAllowedAssetDownloadUrl,
   isValidAssetUid,
   sanitizeSearchQuery,
+  type AssetSlotKey,
+  type FreeAssetItem,
 } from './src/utils/assetLibraryLogic.ts';
 import type {
   GameTargetEngine,
@@ -3521,6 +3523,120 @@ async function fetchAllowlistedModelBinary(
   throw err;
 }
 
+app.use('/api/assets', (req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
+const AUTO_RESOLVE_CACHE_TTL_MS = 15 * 60 * 1000;
+const AUTO_RESOLVE_NEGATIVE_TTL_MS = 3 * 60 * 1000;
+const autoResolveQueryCache = new Map<
+  string,
+  { expiresAt: number; item: (FreeAssetItem & { downloadUrl: string }) | null }
+>();
+
+function setAutoResolveCache(
+  queryKey: string,
+  item: (FreeAssetItem & { downloadUrl: string }) | null
+) {
+  if (autoResolveQueryCache.size >= 200) {
+    const oldestKey = autoResolveQueryCache.keys().next().value;
+    if (oldestKey) autoResolveQueryCache.delete(oldestKey);
+  }
+  autoResolveQueryCache.set(queryKey, {
+    expiresAt: Date.now() + (item ? AUTO_RESOLVE_CACHE_TTL_MS : AUTO_RESOLVE_NEGATIVE_TTL_MS),
+    item,
+  });
+}
+
+async function resolveBestFreeSketchfabModel(
+  query: string,
+  token: string
+): Promise<(FreeAssetItem & { downloadUrl: string }) | null> {
+  const cacheKey = query.toLowerCase();
+  const cached = autoResolveQueryCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.item;
+  }
+
+  const searchUrl = new URL('https://api.sketchfab.com/v3/search');
+  searchUrl.searchParams.set('type', 'models');
+  searchUrl.searchParams.set('q', query);
+  searchUrl.searchParams.set('downloadable', 'true');
+  searchUrl.searchParams.set('archives_flavours', 'false');
+  searchUrl.searchParams.set('count', '12');
+
+  const resp = await fetch(searchUrl.toString(), {
+    method: 'GET',
+    signal: AbortSignal.timeout(10_000),
+    headers: {
+      Authorization: `Token ${token}`,
+      Accept: 'application/json',
+      'User-Agent': 'NEXORA-AI-Studio',
+    },
+  });
+  if (!resp.ok) {
+    setAutoResolveCache(cacheKey, null);
+    return null;
+  }
+
+  const data = (await resp.json().catch(() => ({}))) as { results?: unknown[] };
+  const freeItems = filterFreeSketchfabModels(Array.isArray(data.results) ? data.results : []);
+  if (freeItems.length === 0) {
+    setAutoResolveCache(cacheKey, null);
+    return null;
+  }
+
+  const ranked = [...freeItems].sort((a, b) => {
+    const aFit = a.vertexCount > 100 && a.vertexCount <= 85_000 ? 0 : 1;
+    const bFit = b.vertexCount > 100 && b.vertexCount <= 85_000 ? 0 : 1;
+    if (aFit !== bFit) return aFit - bFit;
+    return (a.vertexCount || 50_000) - (b.vertexCount || 50_000);
+  });
+
+  for (const candidate of ranked.slice(0, 3)) {
+    try {
+      const dlResp = await fetch(
+        `https://api.sketchfab.com/v3/models/${encodeURIComponent(candidate.id)}/download`,
+        {
+          method: 'GET',
+          signal: AbortSignal.timeout(9_000),
+          headers: {
+            Authorization: `Token ${token}`,
+            Accept: 'application/json',
+            'User-Agent': 'NEXORA-AI-Studio',
+          },
+        }
+      );
+      if (!dlResp.ok) continue;
+      const dlJson = (await dlResp.json().catch(() => ({}))) as {
+        glb?: { url?: string; size?: number };
+      };
+      const glbUrl = dlJson.glb?.url;
+      const glbSize = Number(dlJson.glb?.size || 0);
+      if (glbUrl && isAllowedAssetDownloadUrl(glbUrl) && (glbSize <= 0 || glbSize <= 18 * 1024 * 1024)) {
+        const resolvedItem: FreeAssetItem & { downloadUrl: string } = {
+          ...candidate,
+          downloadUrl: `/api/assets/sketchfab/${encodeURIComponent(candidate.id)}/download`,
+        };
+        setAutoResolveCache(cacheKey, resolvedItem);
+        return resolvedItem;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  setAutoResolveCache(cacheKey, null);
+  return null;
+}
+
 app.get('/api/assets/status', (_req, res) => {
   const sketchfabConfigured = Boolean((process.env.SKETCHFAB_API_TOKEN || '').trim());
   const blendswapConfigured = Boolean((process.env.BLENDSWAP_API_KEY || '').trim());
@@ -3529,6 +3645,55 @@ app.get('/api/assets/status', (_req, res) => {
     blendswapConfigured,
     blendswapQuota: blendSwapQuota.getStatus(),
   });
+});
+
+app.post('/api/assets/auto-resolve', async (req, res) => {
+  try {
+    const token = (process.env.SKETCHFAB_API_TOKEN || '').trim();
+    if (!token) {
+      res.json({ configured: false, freeOnly: true, resolved: {} });
+      return;
+    }
+
+    const rawSlots = Array.isArray((req.body as { slots?: unknown })?.slots)
+      ? ((req.body as { slots: Array<{ slot?: unknown; queries?: unknown }> }).slots).slice(0, 4)
+      : [];
+
+    const validSlotNames = new Set<AssetSlotKey>(['hero', 'enemy', 'vehicle', 'prop']);
+    const parsedSlots = rawSlots
+      .map((entry) => {
+        const slot = typeof entry?.slot === 'string' && validSlotNames.has(entry.slot as AssetSlotKey)
+          ? (entry.slot as AssetSlotKey)
+          : null;
+        const queries = Array.isArray(entry?.queries)
+          ? entry.queries.map((q) => sanitizeSearchQuery(q)).filter(Boolean).slice(0, 3)
+          : [];
+        return slot && queries.length > 0 ? { slot, queries } : null;
+      })
+      .filter((s): s is { slot: AssetSlotKey; queries: string[] } => Boolean(s));
+
+    const resolved: Partial<Record<AssetSlotKey, FreeAssetItem & { downloadUrl: string }>> = {};
+
+    await Promise.all(
+      parsedSlots.map(async ({ slot, queries }) => {
+        for (const q of queries) {
+          const item = await resolveBestFreeSketchfabModel(q, token);
+          if (item) {
+            resolved[slot] = item;
+            return;
+          }
+        }
+      })
+    );
+
+    res.json({
+      configured: true,
+      freeOnly: true,
+      resolved,
+    });
+  } catch {
+    res.json({ configured: true, freeOnly: true, resolved: {} });
+  }
 });
 
 app.get('/api/assets/sketchfab', async (req, res) => {

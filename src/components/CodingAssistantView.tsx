@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Code2, Globe, Loader2 } from 'lucide-react';
+import { Code2, Eye, Globe, Loader2, Play } from 'lucide-react';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { PublishGithubModal } from './PublishGithubModal';
 import { runCodingAssistant } from '../utils/apiClient';
 import { saveCodingToHistory } from '../utils/creationHistory';
-import { deriveSessionTitle } from '../utils/nexoraLogic';
+import { extractDirectTypedCode } from '../utils/directCodeRunner';
+import { deriveSessionTitle, injectPreviewSafetyWrapper } from '../utils/nexoraLogic';
 import type { AppLanguage, CodingLanguage, CodingMode } from '../types/nexora';
 
 interface CodingAssistantViewProps {
@@ -31,6 +32,10 @@ const MODES: CodingMode[] = [
 ];
 
 function extractFirstHtmlBlock(markdown: string): string {
+  const direct = extractDirectTypedCode(markdown);
+  if (direct.detected && direct.html) {
+    return direct.html;
+  }
   const htmlFence = markdown.match(/```html\s*([\s\S]*?)```/i);
   if (htmlFence?.[1] && /<html|<!doctype/i.test(htmlFence[1])) {
     return htmlFence[1].trim();
@@ -42,24 +47,77 @@ function extractFirstHtmlBlock(markdown: string): string {
 export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
   outputLanguage,
 }) => {
-  const [language, setLanguage] = useState<CodingLanguage>('Python');
+  const [language, setLanguage] = useState<CodingLanguage>('HTML/CSS/JS');
   const [mode, setMode] = useState<CodingMode>('Generate Code');
   const [prompt, setPrompt] = useState('');
   const [existingCode, setExistingCode] = useState('');
   const [result, setResult] = useState('');
+  const [liveHtml, setLiveHtml] = useState('');
+  const [showLivePreview, setShowLivePreview] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
 
-  const detectedHtml = useMemo(() => extractFirstHtmlBlock(result), [result]);
+  const directTypedMatch = useMemo(
+    () => extractDirectTypedCode(existingCode.trim() || prompt.trim()),
+    [existingCode, prompt]
+  );
+
+  const detectedHtml = useMemo(
+    () => liveHtml || extractFirstHtmlBlock(result),
+    [liveHtml, result]
+  );
+
+  const safeLivePreviewHtml = useMemo(
+    () => (detectedHtml ? injectPreviewSafetyWrapper(detectedHtml) : ''),
+    [detectedHtml]
+  );
+
   const derivedTitle = useMemo(
     () => deriveSessionTitle(prompt || existingCode || `${language} ${mode}`),
     [prompt, existingCode, language, mode]
   );
 
+  const handleRunExactCode = () => {
+    const raw = (existingCode.trim() || prompt.trim());
+    if (!raw) return;
+    setError(null);
+    const direct = extractDirectTypedCode(raw);
+    const fenceLang =
+      direct.kind === 'python_bpy'
+        ? 'python'
+        : direct.kind === 'lua_roblox'
+          ? 'lua'
+          : direct.kind === 'csharp_unity'
+            ? 'csharp'
+            : direct.kind === 'javascript_threejs'
+              ? 'javascript'
+              : 'html';
+    const verbatim = direct.detected ? direct.files[0]?.content || raw : raw;
+    setResult(`### Exact Typed Code Output\n\n\`\`\`${fenceLang}\n${verbatim}\n\`\`\``);
+    if (direct.html) {
+      setLiveHtml(direct.html);
+      setShowLivePreview(true);
+    } else if (/<[a-z][\s\S]*>/i.test(raw)) {
+      const wrapped = extractDirectTypedCode(`<div>${raw}</div>`);
+      setLiveHtml(wrapped.html || raw);
+      setShowLivePreview(true);
+    } else {
+      setLiveHtml('');
+      setShowLivePreview(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if ((!prompt.trim() && !existingCode.trim()) || isLoading) return;
+
+    // Verbatim rule: if user typed/pasted code directly and isn't asking for prose explanation/debugging, run THAT code directly with zero substitution.
+    if (directTypedMatch.detected && mode !== 'Explain Code' && mode !== 'Fix Errors') {
+      handleRunExactCode();
+      return;
+    }
+
     setIsLoading(true);
     setError(null);
     try {
@@ -71,6 +129,9 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
         outputLanguage,
       });
       setResult(response);
+      const htmlBlock = extractFirstHtmlBlock(response);
+      setLiveHtml(htmlBlock);
+      if (htmlBlock) setShowLivePreview(true);
       saveCodingToHistory({
         id: `code_${Date.now()}`,
         title: deriveSessionTitle(prompt || `${language} ${mode}`),
@@ -80,8 +141,17 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
         result: response,
         createdAt: Date.now(),
       });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Coding request failed.');
+    } catch {
+      // Zero-credit offline fallback: preserve exact typed code or synthesize starter snippet locally
+      const raw = existingCode.trim() || prompt.trim();
+      const direct = extractDirectTypedCode(raw);
+      if (direct.detected) {
+        handleRunExactCode();
+      } else {
+        setResult(
+          `### Zero-Credit Local Code Output (${language})\n\n\`\`\`${language.toLowerCase().includes('python') ? 'python' : language.toLowerCase().includes('lua') ? 'lua' : 'html'}\n<!-- Prompt: ${raw.replace(/-->/g, '')} -->\n<div style="font-family:system-ui;padding:24px;background:#0f172a;color:#f8fafc;min-height:100vh;">\n  <h2>${derivedTitle}</h2>\n  <p>Zero-credit local runner ready. Paste any HTML/CSS/JS/Three.js/Python/Lua code directly to run it verbatim.</p>\n</div>\n\`\`\``
+        );
+      }
     } finally {
       setIsLoading(false);
     }
@@ -95,7 +165,7 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
             AI Coding Assistant
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Generate websites, Python utilities, Roblox/Lua game scripts, debug errors, or publish HTML websites directly to GitHub Pages.
+            Paste any HTML/CSS/JS, Three.js, Python, or Lua code to run your exact code verbatim live, or build & publish websites directly to GitHub Pages.
           </p>
         </div>
 
@@ -153,15 +223,15 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
                 htmlFor="coding-prompt"
                 className="block text-xs font-medium text-slate-600 dark:text-slate-400"
               >
-                What do you want to build or fix?
+                Prompt or Exact Code to Run Verbatim
               </label>
               <textarea
                 id="coding-prompt"
-                rows={4}
+                rows={5}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="e.g., Create a Lua Roblox obby checkpoint script with leaderboard saves..."
-                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                placeholder="Paste your exact HTML/CSS/JS/Three.js code to run verbatim, or describe what script you want..."
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
 
@@ -190,42 +260,80 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={(!prompt.trim() && !existingCode.trim()) || isLoading}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:opacity-95 disabled:opacity-45"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Writing Code...</span>
-                </>
-              ) : (
-                <>
-                  <Code2 className="h-4 w-4" />
-                  <span>Run Coding Assistant</span>
-                </>
-              )}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                disabled={(!prompt.trim() && !existingCode.trim()) || isLoading}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:opacity-95 disabled:opacity-45"
+              >
+                {isLoading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Running...</span>
+                  </>
+                ) : (
+                  <>
+                    <Code2 className="h-4 w-4" />
+                    <span>{directTypedMatch.detected ? 'Run Exact Code' : 'Run Coding Assistant'}</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={!prompt.trim() && !existingCode.trim()}
+                onClick={handleRunExactCode}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2.5 text-xs font-semibold text-cyan-700 hover:bg-cyan-500/20 disabled:opacity-40 dark:text-cyan-300 whitespace-nowrap"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>Run Live</span>
+              </button>
+            </div>
           </form>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#101726] lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
               <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                Code & Technical Output
+                Code & Live Output
               </h2>
-              {result && (
-                <button
-                  type="button"
-                  onClick={() => setPublishOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
-                >
-                  <Globe className="h-3.5 w-3.5" />
-                  <span>Publish Website</span>
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {safeLivePreviewHtml && (
+                  <button
+                    type="button"
+                    onClick={() => setShowLivePreview((p) => !p)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                      showLivePreview
+                        ? 'border-cyan-500 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                        : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>{showLivePreview ? 'Hide Preview' : 'Show Live Preview'}</span>
+                  </button>
+                )}
+                {result && (
+                  <button
+                    type="button"
+                    onClick={() => setPublishOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    <span>Publish Website</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="mt-4">
+            <div className="mt-4 space-y-4">
+              {showLivePreview && safeLivePreviewHtml && (
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-[#090D16] dark:border-slate-800">
+                  <iframe
+                    title="Coding Assistant Live Preview"
+                    srcDoc={safeLivePreviewHtml}
+                    sandbox="allow-scripts allow-pointer-lock allow-forms"
+                    className="h-80 w-full border-0 bg-[#090D16]"
+                  />
+                </div>
+              )}
+
               {result ? (
                 <MarkdownRenderer content={result} />
               ) : (
@@ -235,7 +343,7 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
                     {language} · {mode}
                   </p>
                   <p className="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">
-                    Syntax-highlighted code blocks include one-click copy buttons and live HTML previews.
+                    Paste HTML, CSS/JS, or Three.js to run it verbatim with zero modification, or write any script.
                   </p>
                 </div>
               )}

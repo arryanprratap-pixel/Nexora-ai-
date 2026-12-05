@@ -1,6 +1,15 @@
+import type { UniversalProjectState, VideoScene } from '../types/nexora';
+
 export const BLENDSWAP_DAILY_LIMIT = 5;
 
 export type FreeAssetSource = 'sketchfab' | 'blendswap';
+
+export type AssetSlotKey = 'hero' | 'enemy' | 'vehicle' | 'prop';
+
+export interface AssetSlotQuery {
+  slot: AssetSlotKey;
+  queries: string[];
+}
 
 export interface FreeAssetItem {
   id: string;
@@ -318,3 +327,247 @@ export class BlendSwapDailyQuotaTracker {
     };
   }
 }
+
+function dedupeQueries(list: Array<string | null | undefined>, max = 3): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    const clean = sanitizeSearchQuery(item).toLowerCase();
+    if (!clean || clean.length < 2 || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function extractPromptAssetHints(rawPrompt: string): Partial<Record<AssetSlotKey, string[]>> {
+  const lower = (rawPrompt || '').toLowerCase();
+  const hints: Partial<Record<AssetSlotKey, string[]>> = {};
+
+  const carMatch = /\b(lamborghini|ferrari|bugatti|porsche|mustang|bmw|audi|supra|gt-?r|mclaren|thar|scorpio|bike|motorcycle|ducati|harley)\b/.exec(lower);
+  if (carMatch) {
+    hints.vehicle = [`${carMatch[1]} low poly`, `${carMatch[1]} 3d`];
+  } else if (/\b(police car|cop car)\b/.test(lower)) {
+    hints.enemy = ['police car low poly'];
+  }
+
+  if (/\b(dragon|wyvern)\b/.test(lower)) {
+    hints.enemy = ['dragon low poly', 'fantasy dragon'];
+  } else if (/\b(zombie|undead|ghoul)\b/.test(lower)) {
+    hints.enemy = ['zombie low poly', 'zombie character'];
+  } else if (/\b(granny|ghost|demon|slender|clown|horror monster)\b/.test(lower)) {
+    hints.enemy = ['horror monster low poly', 'creepy monster'];
+  } else if (/\b(goblin|orc|troll|skeleton)\b/.test(lower)) {
+    hints.enemy = ['skeleton warrior low poly', 'fantasy monster'];
+  }
+
+  if (/\b(spider-?man|iron\s?man|batman|superhero)\b/.test(lower)) {
+    hints.hero = ['superhero character low poly', 'parkour character'];
+  } else if (/\b(astronaut|spaceman|space marine)\b/.test(lower)) {
+    hints.hero = ['astronaut low poly'];
+  } else if (/\b(knight|samurai|ninja|paladin)\b/.test(lower)) {
+    hints.hero = ['knight warrior low poly', 'samurai character'];
+  } else if (/\b(robot|mech|cyborg|android)\b/.test(lower)) {
+    hints.hero = ['sci fi robot low poly', 'mech robot'];
+  } else if (/\b(steve|creeper|minecraft|voxel)\b/.test(lower)) {
+    hints.hero = ['voxel character', 'blocky character'];
+  } else if (/\b(soldier|commando|marine|sniper)\b/.test(lower)) {
+    hints.hero = ['soldier character low poly'];
+  }
+
+  if (/\b(fighter jet|f-?16|f-?22|jet|plane|airplane|helicopter|chopper)\b/.test(lower)) {
+    hints.hero = ['fighter jet low poly', 'airplane low poly'];
+  } else if (/\b(spaceship|starfighter|x-wing|ufo|rocket)\b/.test(lower)) {
+    hints.hero = ['spaceship low poly', 'starfighter 3d'];
+  } else if (/\b(tank|panzer|abrams)\b/.test(lower)) {
+    hints.hero = ['battle tank low poly', 'military tank'];
+    hints.enemy = ['enemy tank low poly', 'armored tank'];
+  }
+
+  if (/\b(rifle|ak-?47|blaster|pistol|gun|shotgun)\b/.test(lower)) {
+    hints.prop = ['sci fi rifle low poly', 'assault rifle low poly'];
+  } else if (/\b(treasure chest|golden key|trophy|cup)\b/.test(lower)) {
+    hints.prop = ['treasure chest low poly', 'golden key'];
+  }
+
+  return hints;
+}
+
+export function deriveAssetQueriesForState(state: UniversalProjectState): AssetSlotQuery[] {
+  if (state.engine !== 'threejs' && state.engine !== 'blender') {
+    return [];
+  }
+  const hints = extractPromptAssetHints(state.rawPrompt || '');
+  const slots: AssetSlotQuery[] = [];
+  const pushSlot = (slot: AssetSlotKey, defaults: string[]) => {
+    const queries = dedupeQueries([...(hints[slot] || []), ...defaults], 3);
+    if (queries.length > 0) slots.push({ slot, queries });
+  };
+
+  switch (state.subArchetype) {
+    case 'open_world_gta':
+      pushSlot('vehicle', ['sports car low poly', 'supercar 3d']);
+      pushSlot('enemy', ['police car low poly', 'sedan car low poly']);
+      pushSlot('hero', ['street character low poly', 'action character']);
+      break;
+    case 'supercar':
+    case 'open_world_drive':
+      pushSlot('hero', ['sports car low poly', 'supercar']);
+      pushSlot('enemy', ['race car low poly', 'sedan car low poly']);
+      break;
+    case 'tank_war':
+      pushSlot('hero', ['battle tank low poly', 'military tank']);
+      pushSlot('enemy', ['armored tank low poly', 'military vehicle']);
+      break;
+    case 'horror_survival':
+      pushSlot('enemy', ['horror monster low poly', 'creepy creature']);
+      pushSlot('prop', ['vintage key low poly', 'lantern low poly']);
+      break;
+    case 'voxel_sandbox':
+      pushSlot('hero', ['voxel character', 'blocky character']);
+      pushSlot('prop', ['voxel tree', 'treasure chest low poly']);
+      break;
+    case 'parkour':
+      pushSlot('hero', ['parkour character low poly', 'runner character']);
+      pushSlot('prop', ['checkpoint flag low poly', 'trophy cup']);
+      break;
+    case 'maze_puzzle':
+      pushSlot('hero', ['explorer character low poly', 'knight character']);
+      pushSlot('prop', ['glowing crystal low poly', 'treasure chest']);
+      break;
+    case 'cricket':
+      pushSlot('prop', ['cricket bat ball', 'sports trophy']);
+      break;
+    case 'soccer':
+      pushSlot('prop', ['soccer ball', 'football ball']);
+      pushSlot('hero', ['soccer player low poly']);
+      break;
+    case 'basketball':
+      pushSlot('prop', ['basketball', 'basketball hoop']);
+      break;
+    case 'knight_duel':
+      pushSlot('hero', ['medieval knight low poly', 'warrior character']);
+      pushSlot('enemy', ['dark knight low poly', 'skeleton warrior']);
+      break;
+    case 'zombie_survival':
+      pushSlot('hero', ['survivor character low poly', 'soldier character']);
+      pushSlot('enemy', ['zombie low poly', 'mutant monster']);
+      break;
+    case 'fps_shooter':
+      pushSlot('enemy', ['sci fi drone low poly', 'combat robot low poly']);
+      pushSlot('prop', ['sci fi blaster low poly', 'ammo crate']);
+      break;
+    case 'space_shooter':
+      pushSlot('hero', ['spaceship low poly', 'starfighter']);
+      pushSlot('enemy', ['alien spaceship low poly', 'ufo low poly']);
+      break;
+    case 'flight_sim':
+      pushSlot('hero', ['fighter jet low poly', 'airplane low poly']);
+      pushSlot('prop', ['floating ring checkpoint', 'island rock']);
+      break;
+    default:
+      pushSlot('hero', ['stylized character low poly', 'adventure hero']);
+      pushSlot('enemy', ['stylized robot low poly', 'drone low poly']);
+      break;
+  }
+
+  return slots.slice(0, 3);
+}
+
+function mapVideoRoleToQuery(role?: string): string[] {
+  switch ((role || '').toLowerCase()) {
+    case 'dragon':
+      return ['dragon low poly', 'fantasy dragon'];
+    case 'car':
+      return ['sports car low poly', 'supercar'];
+    case 'spaceship':
+      return ['spaceship low poly', 'space shuttle'];
+    case 'robot':
+      return ['robot character low poly', 'mech bot'];
+    case 'wizard':
+      return ['wizard character low poly', 'mage character'];
+    case 'knight':
+      return ['medieval knight low poly'];
+    case 'soldier':
+      return ['soldier character low poly'];
+    case 'drone':
+      return ['sci fi drone low poly'];
+    case 'monster':
+      return ['fantasy monster low poly'];
+    case 'cat':
+      return ['cat low poly', 'stylized cat'];
+    case 'dog':
+      return ['dog low poly', 'stylized dog'];
+    case 'bird':
+      return ['bird low poly', 'eagle low poly'];
+    case 'boat':
+      return ['wooden boat low poly', 'ship low poly'];
+    case 'train':
+      return ['locomotive train low poly'];
+    default:
+      return ['stylized character low poly', 'adventure hero'];
+  }
+}
+
+export function deriveAssetSlotsForVideoStoryboard(
+  topic: string,
+  scenes: VideoScene[]
+): AssetSlotQuery[] {
+  const hints = extractPromptAssetHints(topic || '');
+  const primaryScene = scenes[0];
+  const actors = primaryScene?.actors || [];
+  const slots: AssetSlotQuery[] = [];
+
+  const leadActor = actors[0];
+  const leadQueries = dedupeQueries(
+    [
+      ...(hints.hero || []),
+      ...(hints.vehicle || []),
+      ...(leadActor ? mapVideoRoleToQuery(leadActor.role) : []),
+    ],
+    3
+  );
+  if (leadQueries.length > 0) {
+    slots.push({ slot: 'hero', queries: leadQueries });
+  }
+
+  const secondaryActor = actors[1];
+  if (secondaryActor || hints.enemy) {
+    const secQueries = dedupeQueries(
+      [
+        ...(hints.enemy || []),
+        ...(secondaryActor ? mapVideoRoleToQuery(secondaryActor.role) : []),
+      ],
+      3
+    );
+    if (secQueries.length > 0) {
+      slots.push({ slot: 'enemy', queries: secQueries });
+    }
+  }
+
+  const leadProp = primaryScene?.props?.[0];
+  const propMap: Record<string, string[]> = {
+    castle: ['medieval castle low poly'],
+    tower: ['tower low poly'],
+    pyramid: ['egyptian pyramid low poly'],
+    ship: ['pirate ship low poly', 'wooden boat'],
+    planet: ['stylized planet 3d'],
+    chest: ['treasure chest low poly'],
+    portal: ['magic portal low poly'],
+    monument: ['ancient statue low poly'],
+  };
+  const propQueries = dedupeQueries(
+    [
+      ...(hints.prop || []),
+      ...(leadProp && propMap[leadProp.kind] ? propMap[leadProp.kind] : []),
+    ],
+    2
+  );
+  if (propQueries.length > 0) {
+    slots.push({ slot: 'prop', queries: propQueries });
+  }
+
+  return slots.slice(0, 3);
+}
+

@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { buildEngineWebPreviewHtml } from '../utils/enginePreviewBuilder';
+import { extractDirectTypedCode } from '../utils/directCodeRunner';
 import {
   GAME_ENGINE_CATALOG,
   GAME_STUDIO_PRESETS,
@@ -41,6 +42,11 @@ import {
   isIncrementalTweakPrompt,
   synthesizeUniversalProject,
 } from '../utils/universalProjectEngine';
+import { deriveAssetQueriesForState } from '../utils/assetLibraryLogic';
+import {
+  autoResolveFreeSketchfabAssets,
+  fetchCachedAssetGlbBuffer,
+} from '../utils/apiClient';
 import { PublishGithubModal } from './PublishGithubModal';
 import type {
   GameCameraView,
@@ -174,7 +180,7 @@ function loadSavedGames(): GeneratedGameProject[] {
         if (engine === 'threejs' || engine === 'canvas2d' || engine === 'webapp') {
           if (typeof item.html !== 'string') return false;
           const trimmed = item.html.trim();
-          if (trimmed.length < 120) return false;
+          if (trimmed.length < 12) return false;
           return validatePlayableGameHtml(trimmed).validHtml;
         }
         return Array.isArray(item.files) && item.files.length > 0;
@@ -259,10 +265,21 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const [isListening, setIsListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [autoAssetInfo, setAutoAssetInfo] = useState<{
+    projectId: string;
+    status: 'idle' | 'resolving' | 'ready' | 'procedural';
+    labels: string[];
+  }>({ projectId: '', status: 'idle', labels: [] });
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const handledLaunchRef = useRef<number>(0);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const autoAssetsRef = useRef<{
+    projectId: string;
+    items: Array<{ slot: string; name: string; buffer: ArrayBuffer }>;
+  }>({ projectId: '', items: [] });
+  const autoAssetReqRef = useRef<number>(0);
 
   const speedMode: GameSpeedMode = buildTier === 'max' ? 'quality' : 'fast';
 
@@ -367,11 +384,114 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isFullscreen, showSettingsModal, showStylePopover]);
 
+  const pushAutoGlbsToIframe = (expectedProjectId?: string) => {
+    const win = previewIframeRef.current?.contentWindow;
+    const bundle = autoAssetsRef.current;
+    if (!win || !bundle.projectId || bundle.items.length === 0) return;
+    if (expectedProjectId && bundle.projectId !== expectedProjectId) return;
+    for (const item of bundle.items) {
+      try {
+        const copy = item.buffer.slice(0);
+        win.postMessage(
+          { type: 'NEXORA_LOAD_GLB', slot: item.slot, name: item.name, buffer: copy },
+          '*',
+          [copy]
+        );
+      } catch {
+        // Ignore cross-frame transfer error while iframe initializes
+      }
+    }
+  };
+
   useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.data && ev.data.type === 'NEXORA_GAME_READY') {
+        pushAutoGlbsToIframe();
+      }
+    };
+    window.addEventListener('message', onMessage);
     return () => {
+      window.removeEventListener('message', onMessage);
       recognitionRef.current?.stop();
     };
   }, []);
+
+  const triggerAutoSketchfabForProject = async (proj: GeneratedGameProject) => {
+    const eng = proj.engine || 'threejs';
+    if ((eng !== 'threejs' && eng !== 'blender') || !proj.projectState) {
+      autoAssetsRef.current = { projectId: proj.id, items: [] };
+      setAutoAssetInfo({ projectId: proj.id, status: 'idle', labels: [] });
+      return;
+    }
+
+    const slots = deriveAssetQueriesForState(proj.projectState);
+    if (slots.length === 0) {
+      autoAssetsRef.current = { projectId: proj.id, items: [] };
+      setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
+      return;
+    }
+
+    const reqId = ++autoAssetReqRef.current;
+    autoAssetsRef.current = { projectId: proj.id, items: [] };
+    setAutoAssetInfo({ projectId: proj.id, status: 'resolving', labels: [] });
+
+    try {
+      const res = await autoResolveFreeSketchfabAssets(slots);
+      if (autoAssetReqRef.current !== reqId) return;
+      if (!res.configured) {
+        setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
+        return;
+      }
+
+      const entries = Object.entries(res.resolved || {}).filter(
+        (pair): pair is [string, NonNullable<(typeof res.resolved)[keyof typeof res.resolved]>] =>
+          Boolean(pair[1])
+      );
+      if (entries.length === 0) {
+        setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
+        return;
+      }
+
+      const fetched = await Promise.all(
+        entries.map(async ([slot, asset]) => {
+          try {
+            const buffer = await fetchCachedAssetGlbBuffer(asset);
+            return { slot, name: asset.name, buffer };
+          } catch {
+            return null;
+          }
+        })
+      );
+      if (autoAssetReqRef.current !== reqId) return;
+
+      const valid = fetched.filter(
+        (x): x is { slot: string; name: string; buffer: ArrayBuffer } => Boolean(x)
+      );
+      if (valid.length === 0) {
+        setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
+        return;
+      }
+
+      autoAssetsRef.current = { projectId: proj.id, items: valid };
+      setAutoAssetInfo({
+        projectId: proj.id,
+        status: 'ready',
+        labels: valid.map((v) => v.name),
+      });
+      pushAutoGlbsToIframe(proj.id);
+    } catch {
+      if (autoAssetReqRef.current === reqId) {
+        setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!activeProject) return;
+    if (autoAssetsRef.current.projectId !== activeProject.id) {
+      void triggerAutoSketchfabForProject(activeProject);
+    }
+  }, [activeProject?.id]);
 
   const handleModeChange = (nextMode: StudioCreationMode) => {
     setCreationKind(nextMode);
@@ -445,7 +565,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
     const chosenEngine = overrideSpec?.eng ?? targetEngine;
     const chosenMode = overrideSpec?.mode ?? creationKind;
+    const isDirectCode = extractDirectTypedCode(rawPrompt, chosenEngine).detected;
     const isIncremental =
+      !isDirectCode &&
       Boolean(activeProject) &&
       !overrideSpec?.startFresh &&
       (activeProject!.engine || 'threejs') === chosenEngine &&
@@ -469,7 +591,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
     try {
       const enrichedPrompt =
-        buildTier === 'plan' && !isIncremental
+        !isDirectCode && buildTier === 'plan' && !isIncremental
           ? `${rawPrompt} (multi-feature structured progression & atmospheric lighting)`
           : rawPrompt;
 
@@ -522,6 +644,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         };
         setProjects((prev) => [updated, ...prev.filter((p) => p.id !== baseProject.id)]);
         setActiveProjectId(updated.id);
+        void triggerAutoSketchfabForProject(updated);
       } else {
         const created: GeneratedGameProject = {
           id: `game_${now}_${Math.random().toString(36).slice(2, 7)}`,
@@ -544,6 +667,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         };
         setProjects((prev) => [created, ...prev]);
         setActiveProjectId(created.id);
+        void triggerAutoSketchfabForProject(created);
       }
 
       setSelectedFileIndex(0);
@@ -1369,6 +1493,17 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           {projectFiles.length} {projectFiles.length === 1 ? 'file' : 'files'} ·{' '}
                           {activeProject.quality.lineCount} lines
                         </p>
+                        {(currentEngine === 'threejs' || currentEngine === 'blender') &&
+                          autoAssetInfo.projectId === activeProject.id &&
+                          autoAssetInfo.status !== 'idle' && (
+                            <p className="mt-0.5 text-[11px] text-emerald-600 dark:text-emerald-400 truncate">
+                              {autoAssetInfo.status === 'resolving'
+                                ? 'Resolving free 3D assets automatically...'
+                                : autoAssetInfo.status === 'ready' && autoAssetInfo.labels.length > 0
+                                  ? `Auto-imported free 3D assets: ${autoAssetInfo.labels.join(', ')}`
+                                  : 'Procedural PBR 3D meshes active (zero-credit)'}
+                            </p>
+                          )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -1455,9 +1590,11 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               <div className="flex h-full w-full items-center justify-center bg-slate-200 p-4 dark:bg-[#080C14]">
                 <div className="h-[min(800px,100%)] w-[390px] max-w-full overflow-hidden rounded-[28px] border-[6px] border-slate-800 bg-[#09111f] shadow-2xl">
                   <iframe
+                    ref={previewIframeRef}
                     key={`${activeProject.id}-mobile-${restartCounter}-${activeProject.updatedAt}`}
                     title={`${activeProject.title} Mobile Preview`}
                     srcDoc={safePreviewHtml}
+                    onLoad={() => window.setTimeout(() => pushAutoGlbsToIframe(activeProject.id), 90)}
                     sandbox="allow-scripts allow-pointer-lock allow-forms"
                     allow="fullscreen; gamepad"
                     className="h-full w-full border-0 bg-[#09111f]"
@@ -1466,9 +1603,11 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               </div>
             ) : (
               <iframe
+                ref={previewIframeRef}
                 key={`${activeProject.id}-desktop-${restartCounter}-${activeProject.updatedAt}`}
                 title={activeProject.title}
                 srcDoc={safePreviewHtml}
+                onLoad={() => window.setTimeout(() => pushAutoGlbsToIframe(activeProject.id), 90)}
                 sandbox="allow-scripts allow-pointer-lock allow-forms"
                 allow="fullscreen; gamepad"
                 className="h-full w-full border-0 bg-[#09111f]"

@@ -61,6 +61,8 @@ export interface PrismaModifiers {
   arrayType: 'none' | 'linear' | 'radial';
   arrayCount: number; // 1..10
   arraySpacing: number; // 0.5..5.0
+  twistDeg?: number; // -360..360
+  taperAmount?: number; // -0.8..1.2
 }
 
 export interface PrismaLightConfig {
@@ -146,6 +148,8 @@ export const DEFAULT_PRISMA_MODIFIERS: PrismaModifiers = {
   arrayType: 'none',
   arrayCount: 3,
   arraySpacing: 1.8,
+  twistDeg: 0,
+  taperAmount: 0,
 };
 
 export const DEFAULT_POST_PROCESS: PrismaPostProcessSettings = {
@@ -403,6 +407,21 @@ export function createPrismaGroupNode(indexNumber: number, name?: string): Prism
     kind: 'group',
     position: [0, 0, 0],
     scale: [1, 1, 1],
+  });
+}
+
+export function createPrismaCameraNode(indexNumber: number): PrismaSceneNode {
+  return createPrismaNode('cube', indexNumber, {
+    name: `CameraRig.${String(indexNumber).padStart(2, '0')}`,
+    kind: 'camera',
+    position: [3.2, 2.2, 4.2],
+    rotation: [-12, 34, 0],
+    scale: [0.65, 0.45, 0.85],
+    color: '#38BDF8',
+    metalness: 0.7,
+    roughness: 0.25,
+    emissive: '#0EA5E9',
+    emissiveIntensity: 0.4,
   });
 }
 
@@ -1513,6 +1532,15 @@ export function generateBlenderPythonFromScene(
       lines.push(`${varName}.name = ${JSON.stringify(node.name)}`);
       lines.push(`${varName}.data.color = (${lr}, ${lg}, ${lb})`);
       lines.push(`${varName}.data.energy = ${round3(node.lightConfig.intensity * 100)}`);
+      return;
+    }
+
+    if (node.kind === 'camera') {
+      lines.push(``);
+      lines.push(`bpy.ops.object.camera_add(location=(${bx}, ${by}, ${bz}))`);
+      lines.push(`${varName} = bpy.context.active_object`);
+      lines.push(`${varName}.name = ${JSON.stringify(node.name)}`);
+      lines.push(`${varName}.rotation_euler = (math.radians(${rx}), math.radians(${ry}), math.radians(${rz}))`);
       return;
     }
 

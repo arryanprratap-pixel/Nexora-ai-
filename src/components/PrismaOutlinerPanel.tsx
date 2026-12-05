@@ -17,6 +17,7 @@ import {
   Trash2,
   Unlock,
   UserPlus,
+  Video,
 } from 'lucide-react';
 import {
   PRISMA_PRESETS,
@@ -42,6 +43,7 @@ interface PrismaOutlinerPanelProps {
   onAddShape: (shape: PrismaPrimitiveShape) => void;
   onAddCharacter: () => void;
   onAddGroup: () => void;
+  onAddCamera: () => void;
   onAddLight: (lightType: PrismaLightType) => void;
   onAddParticle: (effect: PrismaParticleEffect) => void;
   onLoadPreset: (preset: PrismaPresetId) => void;
@@ -77,6 +79,7 @@ export const PrismaOutlinerPanel: React.FC<PrismaOutlinerPanelProps> = ({
   onAddShape,
   onAddCharacter,
   onAddGroup,
+  onAddCamera,
   onAddLight,
   onAddParticle,
   onLoadPreset,
@@ -187,6 +190,14 @@ export const PrismaOutlinerPanel: React.FC<PrismaOutlinerPanelProps> = ({
                 Empty Group
               </button>
             </div>
+            <button
+              type="button"
+              onClick={onAddCamera}
+              className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-[11px] font-semibold text-sky-200 cursor-pointer"
+            >
+              <Video className="w-3.5 h-3.5 text-sky-300" />
+              + Camera Rig
+            </button>
             <div>
               <p className="text-[10px] font-semibold text-slate-400 mb-1 flex items-center gap-1">
                 <Lightbulb className="w-3 h-3 text-amber-400" />
@@ -321,9 +332,11 @@ export const PrismaOutlinerPanel: React.FC<PrismaOutlinerPanelProps> = ({
                           ? node.lightConfig?.color || '#FEF08A'
                           : node.kind === 'particle'
                             ? node.particleConfig?.color || '#F97316'
-                            : node.kind === 'group'
-                              ? '#F59E0B'
-                              : node.color,
+                            : node.kind === 'camera'
+                              ? '#38BDF8'
+                              : node.kind === 'group'
+                                ? '#F59E0B'
+                                : node.color,
                     }}
                   />
                   {editingId === node.id ? (

@@ -119,7 +119,7 @@ export class ProceduralAudioEngine {
   private running = false;
   private lastCueSceneId = '';
 
-  public startLive(scene: VideoScene) {
+  public unlock() {
     if (typeof window === 'undefined' || typeof AudioContext === 'undefined') return;
     if (!this.ctx) {
       this.ctx = new AudioContext();
@@ -130,6 +130,12 @@ export class ProceduralAudioEngine {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+  }
+
+  public startLive(scene: VideoScene) {
+    if (typeof window === 'undefined' || typeof AudioContext === 'undefined') return;
+    this.unlock();
+    if (!this.ctx || !this.masterGain) return;
 
     this.activeScene = scene;
     if (this.running) {

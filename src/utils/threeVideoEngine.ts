@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import type { AutoGlbAssetPayload } from './motion2DEngine';
 import {
   computeLipSyncAperture,
   groundHeightAt,
@@ -1154,7 +1156,13 @@ export class ThreeVideoEngine {
   private baseSunIntensity = 2.2;
   private baseSunColor = 0xfffbeb;
   private activeActors: ActorRig[] = [];
+  private activeMixers: THREE.AnimationMixer[] = [];
+  private autoGlbAssets: AutoGlbAssetPayload[] = [];
+  private autoGlbEpoch = 0;
+  private gltfLoader: GLTFLoader;
+  private dracoLoader: DRACOLoader;
   private customPropRoot: THREE.Group | null = null;
+  private autoPropRoot: THREE.Group | null = null;
   private activeSceneId = '';
   private activeBiome: VideoBiome = 'forest';
   private activeMood: VideoMood = 'daylight';
@@ -1184,6 +1192,10 @@ export class ThreeVideoEngine {
     this.container = container;
     this.onTimeAdvance = onTimeAdvance;
     this.isSoftwareGl = detectSoftwareWebGL();
+    this.dracoLoader = new DRACOLoader();
+    this.dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+    this.gltfLoader = new GLTFLoader();
+    this.gltfLoader.setDRACOLoader(this.dracoLoader);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -1504,8 +1516,8 @@ export class ThreeVideoEngine {
     }
   };
 
-  private disposeWorldGroup() {
-    this.worldGroup.traverse((obj) => {
+  private disposeObjectResources(root: THREE.Object3D) {
+    root.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.geometry?.dispose();
@@ -1513,13 +1525,22 @@ export class ThreeVideoEngine {
         for (const m of mats) {
           if (!m) continue;
           const std = m as THREE.MeshStandardMaterial;
-          std.map?.dispose();
-          m.dispose();
+          std.map?.dispose?.();
+          m.dispose?.();
         }
       }
     });
+  }
+
+  private disposeWorldGroup() {
+    for (const mixer of this.activeMixers) {
+      mixer.stopAllAction();
+    }
+    this.activeMixers = [];
+    this.disposeObjectResources(this.worldGroup);
     this.worldGroup.clear();
     this.activeActors = [];
+    this.autoPropRoot = null;
     this.cloudGroups = [];
     this.swayProps = [];
     this.fireFlames = [];
@@ -1903,6 +1924,10 @@ export class ThreeVideoEngine {
     this.worldGroup.add(inst);
     this.particlesMesh = inst;
 
+    if (this.autoGlbAssets.length > 0) {
+      this.applyAutoGlbToWorld();
+    }
+
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -1917,6 +1942,9 @@ export class ThreeVideoEngine {
   ) {
     const intensity = this.renderOptions.animationIntensity;
     const speedMult = intensity === 'subtle' ? 0.72 : intensity === 'cinematic' ? 1.25 : 1.0;
+    for (const mixer of this.activeMixers) {
+      mixer.update(dt * speedMult);
+    }
 
     // 1. Animate all 3D actors along their paths + facial expressions + lip sync + physics motion
     let heroFocusX = 0;
@@ -2234,20 +2262,139 @@ export class ThreeVideoEngine {
     }
   }
 
+  public setAutoGlbAssets(assets: AutoGlbAssetPayload[]) {
+    if (this.disposed) return;
+    this.autoGlbAssets = Array.isArray(assets) ? assets : [];
+    this.autoGlbEpoch += 1;
+    if (this.storyboard) {
+      this.applyAutoGlbToWorld();
+    }
+  }
+
+  private applyAutoGlbToWorld() {
+    if (this.disposed || this.autoGlbAssets.length === 0) return;
+    const epoch = this.autoGlbEpoch;
+    const sceneKey = this.activeSceneId;
+
+    const mountGlbIntoActor = (rig: ActorRig, rawBuf: ArrayBuffer, targetSpan: number) => {
+      const copy = rawBuf.slice(0);
+      this.gltfLoader.parse(
+        copy,
+        '',
+        (gltf) => {
+          if (this.disposed || epoch !== this.autoGlbEpoch || sceneKey !== this.activeSceneId) {
+            this.disposeObjectResources(gltf.scene);
+            return;
+          }
+          const obj = gltf.scene;
+          const box = new THREE.Box3().setFromObject(obj);
+          const size = new THREE.Vector3();
+          const center = new THREE.Vector3();
+          box.getSize(size);
+          box.getCenter(center);
+          const maxDim = Math.max(0.05, size.x, size.y, size.z);
+          const s = targetSpan / maxDim;
+          obj.position.set(-center.x * s, -box.min.y * s, -center.z * s);
+          obj.scale.multiplyScalar(s);
+          obj.traverse((child) => {
+            if ((child as THREE.Mesh).isMesh) {
+              child.castShadow = !this.isSoftwareGl;
+              child.receiveShadow = !this.isSoftwareGl;
+            }
+          });
+
+          // Remove procedural subparts inside rig.group while keeping rig.group transform intact
+          this.disposeObjectResources(rig.group);
+          rig.group.clear();
+          rig.leftLeg = undefined;
+          rig.rightLeg = undefined;
+          rig.leftArm = undefined;
+          rig.rightArm = undefined;
+          rig.head = undefined;
+          rig.mouth = undefined;
+          rig.eyeL = undefined;
+          rig.eyeR = undefined;
+          rig.browL = undefined;
+          rig.browR = undefined;
+          rig.chassis = undefined;
+          rig.staffOrb = undefined;
+          rig.tail = undefined;
+          rig.leftWing = undefined;
+          rig.rightWing = undefined;
+          rig.wheels = undefined;
+          rig.rotors = undefined;
+          rig.extraLegs = undefined;
+          rig.flame = undefined;
+
+          rig.group.add(obj);
+          if (gltf.animations && gltf.animations.length > 0) {
+            const mixer = new THREE.AnimationMixer(obj);
+            mixer.clipAction(gltf.animations[0]).play();
+            this.activeMixers.push(mixer);
+          }
+          this.scheduleSingleDraw();
+        },
+        () => {
+          // keep procedural actor mesh on GLB parse failure
+        }
+      );
+    };
+
+    for (const asset of this.autoGlbAssets) {
+      if ((asset.slot === 'hero' || asset.slot === 'vehicle') && this.activeActors[0]) {
+        mountGlbIntoActor(this.activeActors[0], asset.buffer, 2.25);
+      } else if (asset.slot === 'enemy' && this.activeActors[1]) {
+        mountGlbIntoActor(this.activeActors[1], asset.buffer, 2.15);
+      } else if (asset.slot === 'prop') {
+        const copy = asset.buffer.slice(0);
+        this.gltfLoader.parse(
+          copy,
+          '',
+          (gltf) => {
+            if (this.disposed || epoch !== this.autoGlbEpoch || sceneKey !== this.activeSceneId) {
+              this.disposeObjectResources(gltf.scene);
+              return;
+            }
+            if (this.autoPropRoot) {
+              this.disposeObjectResources(this.autoPropRoot);
+              this.worldGroup.remove(this.autoPropRoot);
+              this.autoPropRoot = null;
+            }
+            const obj = gltf.scene;
+            const box = new THREE.Box3().setFromObject(obj);
+            const size = new THREE.Vector3();
+            const center = new THREE.Vector3();
+            box.getSize(size);
+            box.getCenter(center);
+            const maxDim = Math.max(0.05, size.x, size.y, size.z);
+            const s = 2.4 / maxDim;
+            obj.position.set(-center.x * s, -box.min.y * s, -center.z * s);
+            obj.scale.multiplyScalar(s);
+            const holder = new THREE.Group();
+            holder.add(obj);
+            const gy = groundHeightAt(this.activeBiome, 2.8, -3.5);
+            holder.position.set(2.8, gy, -3.5);
+            this.worldGroup.add(holder);
+            this.autoPropRoot = holder;
+            if (gltf.animations && gltf.animations.length > 0) {
+              const mixer = new THREE.AnimationMixer(obj);
+              mixer.clipAction(gltf.animations[0]).play();
+              this.activeMixers.push(mixer);
+            }
+            this.scheduleSingleDraw();
+          },
+          () => {
+            // keep procedural props
+          }
+        );
+      }
+    }
+  }
+
   public setCustomGlbProp(buffer: ArrayBuffer | null) {
     if (this.disposed) return;
     if (this.customPropRoot) {
-      this.customPropRoot.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = obj as THREE.Mesh;
-          m.geometry?.dispose();
-          const mats = Array.isArray(m.material) ? m.material : [m.material];
-          for (const mat of mats) {
-            (mat as THREE.MeshStandardMaterial)?.map?.dispose?.();
-            mat?.dispose?.();
-          }
-        }
-      });
+      this.disposeObjectResources(this.customPropRoot);
       this.scene.remove(this.customPropRoot);
       this.customPropRoot = null;
     }
@@ -2257,9 +2404,8 @@ export class ThreeVideoEngine {
       return;
     }
 
-    const loader = new GLTFLoader();
-    loader.parse(
-      buffer,
+    this.gltfLoader.parse(
+      buffer.slice(0),
       '',
       (gltf) => {
         if (this.disposed) return;
@@ -2297,9 +2443,12 @@ export class ThreeVideoEngine {
   public dispose() {
     this.disposed = true;
     this.isPlaying = false;
+    this.autoGlbAssets = [];
+    this.autoGlbEpoch += 1;
     this.setCustomGlbProp(null);
     this.cancelPendingFrames();
     this.disposeWorldGroup();
+    this.dracoLoader.dispose();
     this.shadowTex.dispose();
     const skyMat = this.skyMesh.material as THREE.MeshBasicMaterial;
     skyMat.map?.dispose();

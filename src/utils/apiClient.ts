@@ -668,4 +668,73 @@ export async function fetchFreeAssetGlbBuffer(
   return response.arrayBuffer();
 }
 
+export type AutoResolvedAssetMap = Partial<
+  Record<
+    import('./assetLibraryLogic').AssetSlotKey,
+    import('./assetLibraryLogic').FreeAssetItem
+  >
+>;
+
+export async function autoResolveFreeSketchfabAssets(
+  slots: import('./assetLibraryLogic').AssetSlotQuery[]
+): Promise<{
+  configured: boolean;
+  freeOnly: boolean;
+  resolved: AutoResolvedAssetMap;
+}> {
+  if (!slots || slots.length === 0) {
+    return { configured: true, freeOnly: true, resolved: {} };
+  }
+  try {
+    const response = await fetch('/api/assets/auto-resolve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slots }),
+    });
+    if (!response.ok) {
+      return { configured: false, freeOnly: true, resolved: {} };
+    }
+    const data = (await response.json()) as {
+      configured?: boolean;
+      freeOnly?: boolean;
+      resolved?: AutoResolvedAssetMap;
+    };
+    return {
+      configured: Boolean(data.configured),
+      freeOnly: true,
+      resolved: data.resolved || {},
+    };
+  } catch {
+    return { configured: false, freeOnly: true, resolved: {} };
+  }
+}
+
+const glbBufferCache = new Map<string, Promise<ArrayBuffer>>();
+const MAX_CACHED_GLBS = 20;
+
+export function fetchCachedAssetGlbBuffer(
+  item: import('./assetLibraryLogic').FreeAssetItem
+): Promise<ArrayBuffer> {
+  const cacheKey = `${item.source}:${item.id}`;
+  const existing = glbBufferCache.get(cacheKey);
+  if (existing) {
+    // refresh LRU position
+    glbBufferCache.delete(cacheKey);
+    glbBufferCache.set(cacheKey, existing);
+    return existing;
+  }
+
+  if (glbBufferCache.size >= MAX_CACHED_GLBS) {
+    const oldestKey = glbBufferCache.keys().next().value;
+    if (oldestKey) glbBufferCache.delete(oldestKey);
+  }
+
+  const pending = fetchFreeAssetGlbBuffer(item).catch((err) => {
+    glbBufferCache.delete(cacheKey);
+    throw err;
+  });
+  glbBufferCache.set(cacheKey, pending);
+  return pending;
+}
+
 export type { BrainstormResult };

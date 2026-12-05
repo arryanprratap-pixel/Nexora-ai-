@@ -22,6 +22,8 @@ export function buildFilterCss(clip: NleClip): string {
   if (clip.filterPreset === 'vintage') extra = ' sepia(28%)';
   if (clip.filterPreset === 'noir') extra = ' grayscale(100%)';
   if (clip.filterPreset === 'neon') extra = ' hue-rotate(-8deg)';
+  if (clip.filterPreset === 'vhs') extra = ' sepia(22%) hue-rotate(-14deg)';
+  if (clip.filterPreset === 'teal_orange') extra = ' hue-rotate(-10deg) contrast(116%)';
   return `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturate}%) blur(${blur}px)${extra}`;
 }
 

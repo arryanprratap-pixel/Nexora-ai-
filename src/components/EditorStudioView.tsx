@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { generateVectorArtwork } from '../utils/apiClient';
 import { loadAllHistoryStores, saveImageToHistory, saveVideoToHistory } from '../utils/creationHistory';
+import { extractDirectTypedCode } from '../utils/directCodeRunner';
 import { buildEngineWebPreviewHtml } from '../utils/enginePreviewBuilder';
 import { renderPhotoRemixCanvas } from '../utils/imageRemixRenderer';
 import {
@@ -537,6 +538,10 @@ export const EditorStudioView: React.FC<EditorStudioViewProps> = ({
   };
 
   const safeCodePreviewHtml = useMemo(() => {
+    const direct = extractDirectTypedCode(codeSource, codeEngine);
+    if (direct.detected && direct.html) {
+      return injectPreviewSafetyWrapper(direct.html);
+    }
     const trimmed = codeSource.trim();
     if (codeEngine === 'threejs' || trimmed.startsWith('<')) {
       return injectPreviewSafetyWrapper(codeSource);

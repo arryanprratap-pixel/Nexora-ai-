@@ -10,10 +10,18 @@ import type {
   VideoWeatherType,
 } from '../types/nexora';
 
+export interface AutoGlbAssetPayload {
+  slot: 'hero' | 'enemy' | 'vehicle' | 'prop';
+  role?: string;
+  name?: string;
+  buffer: ArrayBuffer;
+}
+
 export interface VideoEngineController {
   resize: () => void;
   setRenderOptions?: (opts: Partial<CinemaRenderOptions>) => void;
   setCustomGlbProp?: (buffer: ArrayBuffer | null, label?: string) => void;
+  setAutoGlbAssets?: (assets: AutoGlbAssetPayload[]) => void;
   syncTimeline: (storyboard: VideoStoryboard, currentTime: number, playing: boolean) => void;
   captureCompositeFrame: (
     exportCtx: CanvasRenderingContext2D,

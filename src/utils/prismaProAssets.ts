@@ -215,6 +215,38 @@ export function buildModifiedGeometry(
     geo = flat;
   }
 
+  const twistDeg = Number(mods.twistDeg || 0);
+  const taperAmount = Number(mods.taperAmount || 0);
+  if (Math.abs(twistDeg) > 0.01 || Math.abs(taperAmount) > 0.005) {
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const arr = pos.array as Float32Array;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 1; i < arr.length; i += 3) {
+      if (arr[i] < minY) minY = arr[i];
+      if (arr[i] > maxY) maxY = arr[i];
+    }
+    const spanY = Math.max(0.001, maxY - minY);
+    const twistRad = THREE.MathUtils.degToRad(twistDeg);
+    for (let i = 0; i < arr.length; i += 3) {
+      const normY = (arr[i + 1] - minY) / spanY - 0.5;
+      const taperScale = Math.max(0.15, 1 + normY * taperAmount);
+      const sx = arr[i] * taperScale;
+      const sz = arr[i + 2] * taperScale;
+      if (Math.abs(twistRad) > 0.0001) {
+        const ang = normY * twistRad;
+        const c = Math.cos(ang);
+        const s = Math.sin(ang);
+        arr[i] = sx * c - sz * s;
+        arr[i + 2] = sx * s + sz * c;
+      } else {
+        arr[i] = sx;
+        arr[i + 2] = sz;
+      }
+    }
+    pos.needsUpdate = true;
+  }
+
   if (sculptOffsets && sculptOffsets.length > 0) {
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const len = Math.min(pos.array.length, sculptOffsets.length);

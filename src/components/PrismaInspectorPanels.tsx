@@ -364,6 +364,39 @@ export const PrismaInspectorPanels: React.FC<PrismaInspectorPanelsProps> = ({
                       </div>
                     )}
                   </div>
+
+                  <div className="space-y-2 pt-1.5 border-t border-slate-800/80">
+                    <label className="block text-[11px] text-slate-300">
+                      <div className="flex justify-between mb-0.5">
+                        <span className="text-slate-400">Twist Angle</span>
+                        <span className="font-mono text-indigo-300">{Math.round(modifiers.twistDeg || 0)}°</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-360}
+                        max={360}
+                        step={5}
+                        value={modifiers.twistDeg || 0}
+                        onChange={(e) => updateModifiers({ twistDeg: parseFloat(e.target.value) })}
+                        className="w-full accent-indigo-500"
+                      />
+                    </label>
+                    <label className="block text-[11px] text-slate-300">
+                      <div className="flex justify-between mb-0.5">
+                        <span className="text-slate-400">Taper</span>
+                        <span className="font-mono text-indigo-300">{(modifiers.taperAmount || 0).toFixed(2)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-0.8}
+                        max={1.2}
+                        step={0.05}
+                        value={modifiers.taperAmount || 0}
+                        onChange={(e) => updateModifiers({ taperAmount: parseFloat(e.target.value) })}
+                        className="w-full accent-indigo-500"
+                      />
+                    </label>
+                  </div>
                 </div>
               </>
             )}

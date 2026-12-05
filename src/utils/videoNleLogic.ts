@@ -6,7 +6,9 @@ export type NleFilterPreset =
   | 'cinema'
   | 'vintage'
   | 'neon'
-  | 'noir';
+  | 'noir'
+  | 'vhs'
+  | 'teal_orange';
 
 export type NleTransitionType =
   | 'none'
@@ -134,6 +136,8 @@ export const NLE_FILTER_PRESETS: Array<{
   { id: 'vintage', label: 'Warm Film', adjustments: { brightness: 104, contrast: 95, saturate: 82, blur: 0 } },
   { id: 'neon', label: 'Cyber Neon', adjustments: { brightness: 102, contrast: 128, saturate: 165, blur: 0 } },
   { id: 'noir', label: 'B&W Noir', adjustments: { brightness: 98, contrast: 135, saturate: 0, blur: 0 } },
+  { id: 'vhs', label: 'VHS Retro', adjustments: { brightness: 105, contrast: 112, saturate: 118, blur: 0.4 } },
+  { id: 'teal_orange', label: 'Teal & Orange', adjustments: { brightness: 102, contrast: 120, saturate: 132, blur: 0 } },
 ];
 
 export const NLE_CAPTION_PRESETS: Array<{
@@ -152,7 +156,7 @@ export const STICKER_PALETTE = ['🔥', '⚡', '⭐', '🎬', '🎧', '💥', 'L
 
 export function getClipEffectiveDuration(clip: NleClip): number {
   const span = Math.max(0.2, clip.trimEndSec - clip.trimStartSec);
-  const spd = Math.max(0.25, Math.min(3, clip.speed || 1));
+  const spd = Math.max(0.25, Math.min(4, clip.speed || 1));
   return Number((span / spd).toFixed(3));
 }
 
@@ -192,7 +196,7 @@ export function resolveVideoClipAtTime(
 
     if (clamped < end || isLast) {
       const localElapsedSec = Math.min(effDur, Math.max(0, clamped - cursor));
-      const spd = Math.max(0.25, Math.min(3, clip.speed || 1));
+      const spd = Math.max(0.25, Math.min(4, clip.speed || 1));
       const sourceTimeSec = Math.min(clip.trimEndSec, clip.trimStartSec + localElapsedSec * spd);
       const progress = effDur > 0 ? Math.min(1, Math.max(0, localElapsedSec / effDur)) : 0;
 
@@ -240,7 +244,7 @@ export function splitClipAtTime(
     return clips;
   }
 
-  const spd = Math.max(0.25, Math.min(3, target.speed || 1));
+  const spd = Math.max(0.25, Math.min(4, target.speed || 1));
   const sourceSplit = Number((target.trimStartSec + localSplit * spd).toFixed(3));
 
   const leftClip: NleClip = {

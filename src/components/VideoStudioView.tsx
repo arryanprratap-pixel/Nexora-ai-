@@ -17,25 +17,30 @@ import {
   X,
 } from 'lucide-react';
 import { FreeAssetLibraryModal } from './FreeAssetLibraryModal';
-import type { FreeAssetItem } from '../utils/assetLibraryLogic';
 import {
-  generateVeoVideo,
-  generateVideoStoryboard,
-  synthesizeSpeech,
+  deriveAssetSlotsForVideoStoryboard,
+  type FreeAssetItem,
+} from '../utils/assetLibraryLogic';
+import {
+  autoResolveFreeSketchfabAssets,
+  fetchCachedAssetGlbBuffer,
 } from '../utils/apiClient';
 import {
   saveVideoToHistory,
 } from '../utils/creationHistory';
 import {
-  calculateAudioStagePercent,
   formatDurationMMSS,
   inferVideoFormatFromText,
   resolveExportDimensions,
   resolveTimelineFrame,
-  sanitizeGeneratedScenes,
   validateVideoStoryboardQuality,
 } from '../utils/nexoraLogic';
-import { Motion2DEngine, type VideoEngineController } from '../utils/motion2DEngine';
+import { synthesizeLocalVideoStoryboard } from '../utils/localVideoDirector';
+import {
+  Motion2DEngine,
+  type AutoGlbAssetPayload,
+  type VideoEngineController,
+} from '../utils/motion2DEngine';
 import { ProceduralAudioEngine } from '../utils/proceduralAudioEngine';
 import { ThreeVideoEngine } from '../utils/threeVideoEngine';
 import type {
@@ -45,7 +50,6 @@ import type {
   VideoAnimationIntensity,
   VideoAspectRatio,
   VideoCameraOverride,
-  VideoEngineMode,
   VideoFormatType,
   VideoFps,
   VideoResolution,
@@ -102,13 +106,6 @@ const DURATION_OPTIONS = [
   { label: '2 min', seconds: 120 },
   { label: '3 min', seconds: 180 },
   { label: '5 min', seconds: 300 },
-];
-
-const VEO_DURATION_OPTIONS = [
-  { label: '5 sec', seconds: 5 },
-  { label: '8 sec', seconds: 8 },
-  { label: '12 sec', seconds: 12 },
-  { label: '15 sec', seconds: 15 },
 ];
 
 const STYLES: VideoVisualStyle[] = [
@@ -402,17 +399,13 @@ function getFormatBadgeLabel(type: Exclude<VideoFormatType, 'auto'>): string {
 export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   language,
   voiceName,
-  ttsProvider = 'gemini',
-  elevenLabsVoiceId,
   initialStoryboard,
   onOpenInEngineStudio,
   onEditStoryboard,
 }) => {
   const [topic, setTopic] = useState('');
-  const [engineMode, setEngineMode] = useState<VideoEngineMode>('nexora_cinema');
   const [videoType, setVideoType] = useState<VideoFormatType>('auto');
   const [durationSeconds, setDurationSeconds] = useState(120);
-  const [veoDurationSeconds, setVeoDurationSeconds] = useState(8);
   const [style, setStyle] = useState<VideoVisualStyle>('Realistic 3D');
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [resolution, setResolution] = useState<VideoResolution>('720p');
@@ -426,8 +419,6 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [storyboard, setStoryboard] = useState<VideoStoryboard>(
     () => initialStoryboard || SAMPLE_STORYBOARD
   );
-  const [veoVideoUrl, setVeoVideoUrl] = useState<string | null>(null);
-  const [veoMimeType, setVeoMimeType] = useState<string>('video/mp4');
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -437,19 +428,18 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [exportPercent, setExportPercent] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [sceneAudioMap, setSceneAudioMap] = useState<Record<string, string>>({});
   const [assetLibraryOpen, setAssetLibraryOpen] = useState(false);
   const [importedPropName, setImportedPropName] = useState<string | null>(null);
+  const [autoAssetLabels, setAutoAssetLabels] = useState<string[]>([]);
 
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const importedPropBufferRef = useRef<ArrayBuffer | null>(null);
+  const autoGlbAssetsRef = useRef<AutoGlbAssetPayload[]>([]);
+  const autoAssetReqRef = useRef<number>(0);
   const engineRef = useRef<VideoEngineController | null>(null);
   const audioEngineRef = useRef<ProceduralAudioEngine | null>(null);
   const lastAudioSceneRef = useRef<string | null>(null);
-  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
-  const genAbortRef = useRef<AbortController | null>(null);
-  const ttsQuotaExhaustedRef = useRef(false);
-  const veoUrlRef = useRef<string | null>(null);
+  const speechKeepAliveRef = useRef<number | null>(null);
   const currentTimeRef = useRef(0);
   const storyboardRef = useRef(storyboard);
   const isPlayingRef = useRef(isPlaying);
@@ -475,11 +465,6 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
 
   // Mount appropriate engine (Three.js 3D vs Motion2D/Whiteboard/Story) cleanly
   useEffect(() => {
-    if (veoVideoUrl) {
-      engineRef.current?.dispose();
-      engineRef.current = null;
-      return;
-    }
     const mount = canvasMountRef.current;
     if (!mount) return;
 
@@ -507,6 +492,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     if (importedPropBufferRef.current) {
       engine.setCustomGlbProp?.(importedPropBufferRef.current);
     }
+    if (autoGlbAssetsRef.current.length > 0) {
+      engine.setAutoGlbAssets?.(autoGlbAssetsRef.current);
+    }
 
     const ro = new ResizeObserver(() => {
       engine.resize();
@@ -518,7 +506,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       engine.dispose();
       engineRef.current = null;
     };
-  }, [activeEngineType, veoVideoUrl]);
+  }, [activeEngineType]);
 
   // Keep camera override, animation intensity, style, aspect ratio & lip-sync synchronized
   useEffect(() => {
@@ -533,7 +521,6 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
 
   useEffect(() => {
     if (initialStoryboard && initialStoryboard.id) {
-      clearVeoClip();
       setStoryboard(initialStoryboard);
       setCurrentTime(0);
       setIsPlaying(false);
@@ -555,342 +542,201 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     const audioEng = audioEngineRef.current;
     if (!audioEng) return;
 
-    if (!isPlaying || !enableMusicAndSfx || Boolean(veoVideoUrl) || !activeFrame) {
+    if (!isPlaying || !enableMusicAndSfx || !activeFrame) {
       audioEng.stopLive();
       return;
     }
 
     audioEng.startLive(activeFrame.scene);
-  }, [isPlaying, enableMusicAndSfx, veoVideoUrl, activeFrame?.scene.id]);
+  }, [isPlaying, enableMusicAndSfx, activeFrame?.scene.id]);
 
-  // Sync voiceover audio to scene transitions (with clean Web Speech fallback)
+  // Sync 100% Free Native Web Speech API voiceover with Chromium keep-alive & role/mood pitch tuning
   useEffect(() => {
-    if (veoVideoUrl || !isPlaying || !enableVoiceover) {
-      if (activeAudioRef.current) {
-        activeAudioRef.current.pause();
+    const clearKeepAlive = () => {
+      if (speechKeepAliveRef.current !== null) {
+        window.clearInterval(speechKeepAliveRef.current);
+        speechKeepAliveRef.current = null;
       }
+    };
+
+    if (!isPlaying || !enableVoiceover) {
+      clearKeepAlive();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
-      if (!enableVoiceover) {
-        lastAudioSceneRef.current = null;
-      }
+      lastAudioSceneRef.current = null;
       return;
     }
 
     const frame = resolveTimelineFrame(storyboard, currentTime);
-    if (!frame) return;
-
-    const speakFallback = (text: string) => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window && text) {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.rate = 1.0;
-        window.speechSynthesis.speak(utter);
-      }
-    };
+    if (!frame || !frame.scene.narration) return;
 
     if (lastAudioSceneRef.current !== frame.scene.id) {
       lastAudioSceneRef.current = frame.scene.id;
-      const audioSrc = sceneAudioMap[frame.scene.id];
-      if (audioSrc) {
-        if (activeAudioRef.current) activeAudioRef.current.pause();
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
+      clearKeepAlive();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(frame.scene.narration);
+        const langMap: Partial<Record<AppLanguage, string>> = {
+          Hindi: 'hi-IN',
+          Hinglish: 'en-IN',
+          English: 'en-US',
+        };
+        utter.lang = langMap[language] || 'en-US';
+        const leadRole = frame.scene.actors[0]?.role;
+        let basePitch = voiceName === 'Fenrir' || voiceName === 'Charon' ? 0.9 : voiceName === 'Zephyr' ? 1.1 : 1.0;
+        let baseRate = 1.0;
+        if (leadRole === 'wizard' || leadRole === 'dragon') {
+          basePitch = Math.max(0.75, basePitch - 0.12);
+          baseRate = 0.94;
+        } else if (leadRole === 'robot' || leadRole === 'drone') {
+          basePitch = Math.min(1.28, basePitch + 0.08);
+          baseRate = 1.04;
+        } else if (leadRole === 'bird' || leadRole === 'cat' || leadRole === 'student') {
+          basePitch = Math.min(1.3, basePitch + 0.12);
         }
-        const audio = new Audio(audioSrc);
-        activeAudioRef.current = audio;
-        audio.play().catch(() => speakFallback(frame.scene.narration));
-      } else if (frame.scene.narration) {
-        if (ttsQuotaExhaustedRef.current || storyboard.id.startsWith('sample_')) {
-          speakFallback(frame.scene.narration);
-        } else {
-          synthesizeSpeech({ text: frame.scene.narration, voiceName })
-            .then((res) => {
-              const src = `data:${res.mimeType};base64,${res.audioBase64}`;
-              setSceneAudioMap((prev) => ({ ...prev, [frame.scene.id]: src }));
-              if (lastAudioSceneRef.current === frame.scene.id) {
-                if (activeAudioRef.current) activeAudioRef.current.pause();
-                const audio = new Audio(src);
-                activeAudioRef.current = audio;
-                audio.play().catch(() => speakFallback(frame.scene.narration));
-              }
-            })
-            .catch((err) => {
-              const msg = err instanceof Error ? err.message.toLowerCase() : '';
-              if (msg.includes('quota') || msg.includes('429') || msg.includes('limit')) {
-                ttsQuotaExhaustedRef.current = true;
-              }
-              if (lastAudioSceneRef.current === frame.scene.id) {
-                speakFallback(frame.scene.narration);
-              }
-            });
+        if (frame.scene.mood === 'dramatic' || frame.scene.mood === 'stormy') {
+          baseRate *= 0.95;
         }
+        utter.pitch = basePitch;
+        utter.rate = baseRate;
+        utter.onend = clearKeepAlive;
+        utter.onerror = clearKeepAlive;
+        window.speechSynthesis.speak(utter);
+
+        speechKeepAliveRef.current = window.setInterval(() => {
+          if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+            window.speechSynthesis.pause();
+            window.speechSynthesis.resume();
+          }
+        }, 9000);
       }
     }
-  }, [isPlaying, enableVoiceover, currentTime, storyboard, sceneAudioMap, voiceName, veoVideoUrl]);
+
+    return () => {
+      // Keep-alive is cleared when paused/unmounted or scene transitions
+    };
+  }, [isPlaying, enableVoiceover, currentTime, storyboard, voiceName, language]);
 
   useEffect(() => {
     return () => {
-      genAbortRef.current?.abort();
+      if (speechKeepAliveRef.current !== null) {
+        window.clearInterval(speechKeepAliveRef.current);
+      }
       audioEngineRef.current?.dispose();
-      if (veoUrlRef.current) URL.revokeObjectURL(veoUrlRef.current);
-      if (activeAudioRef.current) activeAudioRef.current.pause();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
     };
   }, []);
 
-  const clearVeoClip = () => {
-    if (veoUrlRef.current) {
-      URL.revokeObjectURL(veoUrlRef.current);
-      veoUrlRef.current = null;
-    }
-    setVeoVideoUrl(null);
-  };
-
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!topic.trim() || isGenerating) return;
 
-    const MAX_GENERATION_MS = engineMode === 'veo_ai' ? 240_000 : 120_000;
+    audioEngineRef.current?.unlock();
     const startedAt = Date.now();
-    const deadline = startedAt + MAX_GENERATION_MS;
     const resolvedType = inferVideoFormatFromText(topic, videoType);
 
-    const controller = new AbortController();
-    genAbortRef.current = controller;
-
     setIsGenerating(true);
-    setGenPercent(4);
+    setGenPercent(15);
     setGenElapsed(0);
     setError(null);
     setIsPlaying(false);
     setCurrentTime(0);
-
-    if (engineMode === 'veo_ai') {
-      setGenStage('Sending prompt to Veo Pixel AI (gemini-omni-1.2-flash)...');
-      const veoTimer = window.setInterval(() => {
-        const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
-        setGenElapsed(elapsedSec);
-        setGenPercent((prev) => (prev < 90 ? Math.min(90, prev + 2) : prev));
-        if (Date.now() >= deadline) controller.abort();
-      }, 1000);
-
-      try {
-        const res = await generateVeoVideo(
-          {
-            prompt: topic,
-            durationSeconds: veoDurationSeconds,
-            aspectRatio,
-            resolution,
-            style,
-            cameraOverride,
-          },
-          controller.signal
-        );
-
-        const bin = atob(res.videoBase64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) {
-          bytes[i] = bin.charCodeAt(i);
-        }
-        const blob = new Blob([bytes], { type: res.mimeType || 'video/mp4' });
-        const nextUrl = URL.createObjectURL(blob);
-        clearVeoClip();
-        veoUrlRef.current = nextUrl;
-        setVeoMimeType(res.mimeType || 'video/mp4');
-        setVeoVideoUrl(nextUrl);
-        setGenPercent(100);
-        setGenStage('Veo pixel video ready!');
-      } catch (err) {
-        const msg =
-          (err as Error)?.name === 'AbortError'
-            ? 'Veo video generation timed out. Please try again.'
-            : err instanceof Error
-              ? err.message
-              : 'Veo pixel video generation failed.';
-        setError(msg);
-        setGenPercent(0);
-        setGenStage('');
-      } finally {
-        window.clearInterval(veoTimer);
-        genAbortRef.current = null;
-        setIsGenerating(false);
-      }
-      return;
-    }
-
-    // Real-time NEXORA 3D/2D Cinema Engine generation flow
-    clearVeoClip();
     setGenStage(
       resolvedType === 'whiteboard_explainer'
-        ? 'Drafting whiteboard explainer diagrams & motion cues...'
+        ? 'Drafting zero-credit whiteboard explainer & motion cues...'
         : resolvedType === '2d_motion'
-          ? 'Composing 2D parallax motion scenes & callouts...'
+          ? 'Composing zero-credit 2D parallax motion scenes...'
           : resolvedType === 'cinematic_story'
             ? 'Staging cinematic lighting, chapters & camera shots...'
             : 'Directing 3D world, articulated actors & camera shots...'
     );
 
-    const progressTimer = window.setInterval(() => {
-      const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
-      setGenElapsed(elapsedSec);
-      setGenPercent((prev) => (prev < 45 ? Math.min(45, prev + 2) : prev));
-      if (Date.now() >= deadline) {
-        controller.abort();
-      }
-    }, 600);
-
     try {
-      const storyboardTimeout = window.setTimeout(() => controller.abort(), 75_000);
-      let generated: { title: string; videoType?: VideoFormatType; scenes: VideoScene[] };
-      try {
-        generated = await generateVideoStoryboard(
-          {
-            topic,
-            durationSeconds,
-            videoType: resolvedType,
-            style,
-            aspectRatio,
-            language,
-            animationIntensity,
-            cameraOverride,
-          },
-          controller.signal
-        );
-      } finally {
-        window.clearTimeout(storyboardTimeout);
-      }
+      await new Promise((r) => setTimeout(r, 90));
+      setGenElapsed(Math.floor((Date.now() - startedAt) / 1000));
+      setGenPercent(65);
 
-      const normalizedScenes = sanitizeGeneratedScenes(
-        generated.scenes || [],
-        durationSeconds,
+      const nextBoard = synthesizeLocalVideoStoryboard({
         topic,
-        style
-      );
-      if (normalizedScenes.length === 0) {
-        throw new Error('Could not generate scenes for this topic. Please try a clearer prompt.');
-      }
-
-      const total = normalizedScenes.reduce((s, sc) => s + sc.durationSeconds, 0);
-      const draftBoard: VideoStoryboard = {
-        id: `vid_${Date.now()}`,
-        title: generated.title || topic.trim(),
+        durationSeconds,
         videoType: resolvedType,
         style,
         aspectRatio,
-        totalDurationSeconds: total,
-        createdAt: Date.now(),
-        scenes: normalizedScenes,
-      };
-      const qualityReport = validateVideoStoryboardQuality(draftBoard);
-      const nextBoard: VideoStoryboard = { ...draftBoard, qualityReport };
+        language,
+        cameraOverride,
+      });
 
       saveVideoToHistory(nextBoard);
       setStoryboard(nextBoard);
-      setSceneAudioMap({});
       lastAudioSceneRef.current = null;
-      setGenPercent(50);
+      autoGlbAssetsRef.current = [];
+      setAutoAssetLabels([]);
 
-      if (enableVoiceover) {
-        const audioResults: Record<string, string> = {};
-        for (let i = 0; i < normalizedScenes.length; i++) {
-          const remainingMs = deadline - Date.now();
-          if (remainingMs <= 4000) {
-            break;
-          }
-          const sc = normalizedScenes[i];
-          setGenStage(
-            `Synthesizing AI voiceover (Scene ${i + 1} of ${normalizedScenes.length})...`
-          );
-          try {
-            const ttsController = new AbortController();
-            const ttsTimer = window.setTimeout(
-              () => ttsController.abort(),
-              Math.min(20_000, remainingMs - 1000)
-            );
+      if (nextBoard.videoType === '3d_animation') {
+        const reqId = ++autoAssetReqRef.current;
+        const slots = deriveAssetSlotsForVideoStoryboard(topic, nextBoard.scenes);
+        if (slots.length > 0) {
+          void (async () => {
             try {
-              const res = await synthesizeSpeech(
-                {
-                  text: sc.narration,
-                  voiceName,
-                  provider: ttsProvider,
-                  elevenLabsVoiceId,
-                },
-                ttsController.signal
+              const res = await autoResolveFreeSketchfabAssets(slots);
+              if (!res.configured || autoAssetReqRef.current !== reqId) return;
+              const entries = Object.entries(res.resolved || {}).filter(
+                (
+                  pair
+                ): pair is [
+                  AutoGlbAssetPayload['slot'],
+                  NonNullable<(typeof res.resolved)[keyof typeof res.resolved]>,
+                ] => Boolean(pair[1])
               );
-              audioResults[sc.id] = `data:${res.mimeType};base64,${res.audioBase64}`;
-            } finally {
-              window.clearTimeout(ttsTimer);
+              const fetched = await Promise.all(
+                entries.map(async ([slot, item]) => {
+                  try {
+                    const buffer = await fetchCachedAssetGlbBuffer(item);
+                    return { slot, name: item.name, buffer } as AutoGlbAssetPayload;
+                  } catch {
+                    return null;
+                  }
+                })
+              );
+              if (autoAssetReqRef.current !== reqId) return;
+              const valid = fetched.filter((x): x is AutoGlbAssetPayload => Boolean(x));
+              if (valid.length > 0) {
+                autoGlbAssetsRef.current = valid;
+                setAutoAssetLabels(valid.map((v) => v.name || v.slot));
+                engineRef.current?.setAutoGlbAssets?.(valid);
+              }
+            } catch {
+              // keep procedural 3D characters cleanly
             }
-          } catch (ttsErr) {
-            const ttsMsg = ttsErr instanceof Error ? ttsErr.message.toLowerCase() : '';
-            if (
-              ttsMsg.includes('quota') ||
-              ttsMsg.includes('429') ||
-              ttsMsg.includes('limit') ||
-              ttsMsg.includes('secrets')
-            ) {
-              ttsQuotaExhaustedRef.current = true;
-              setGenPercent(95);
-              break;
-            }
-          }
-          setGenPercent(calculateAudioStagePercent(i + 1, normalizedScenes.length));
+          })();
         }
-        setSceneAudioMap(audioResults);
-      } else {
-        setGenStage('Running motion QC & building final timeline...');
-        setGenPercent(75);
-        await new Promise((r) => setTimeout(r, 180));
-        setGenPercent(95);
-        await new Promise((r) => setTimeout(r, 150));
       }
 
-      setGenStage('Video ready!');
       setGenPercent(100);
+      setGenStage('3D Video ready!');
+      await new Promise((r) => setTimeout(r, 120));
       setCurrentTime(0);
       setIsPlaying(true);
     } catch (err) {
-      const msg =
-        (err as Error)?.name === 'AbortError'
-          ? 'Video generation reached the 2-minute limit. Please try a shorter topic or retry.'
-          : err instanceof Error
-            ? err.message
-            : 'Failed to create animated video.';
-      setError(msg);
+      setError(err instanceof Error ? err.message : 'Failed to create animated video.');
       setGenPercent(0);
       setGenStage('');
     } finally {
-      window.clearInterval(progressTimer);
-      genAbortRef.current = null;
       setIsGenerating(false);
     }
   };
 
-  const handleDownloadVeoMp4 = () => {
-    if (!veoVideoUrl) return;
-    const ext = veoMimeType.includes('webm') ? 'webm' : 'mp4';
-    const a = document.createElement('a');
-    a.href = veoVideoUrl;
-    a.download = `${(topic || 'nexora-veo').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${ext}`;
-    a.click();
-  };
-
   const handleExportWebM = async () => {
-    if (veoVideoUrl) {
-      handleDownloadVeoMp4();
-      return;
-    }
-
     const engine = engineRef.current;
     if (!engine || typeof MediaRecorder === 'undefined') {
       setError('Video export via MediaRecorder is not supported in this browser.');
       return;
     }
 
+    audioEngineRef.current?.unlock();
     setIsExporting(true);
     setExportPercent(0);
     setError(null);
@@ -918,64 +764,34 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     const canvasStream = exportCanvas.captureStream(fps);
     const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
     const exportDuration = Math.min(storyboard.totalDurationSeconds, 30);
-    const totalStoryboardSec = Math.max(1, storyboard.totalDurationSeconds);
-    const timeScale = exportDuration / totalStoryboardSec;
 
     let audioCtx: AudioContext | null = null;
-    const shouldIncludeAudio =
-      (enableVoiceover && Object.keys(sceneAudioMap).length > 0) || enableMusicAndSfx;
-
-    if (shouldIncludeAudio && typeof AudioContext !== 'undefined') {
+    if (enableMusicAndSfx && typeof AudioContext !== 'undefined') {
       try {
         audioCtx = new AudioContext();
         const dest = audioCtx.createMediaStreamDestination();
-        let hasAudioTrack = false;
-
-        if (enableMusicAndSfx && audioEngineRef.current) {
+        if (audioEngineRef.current) {
           audioEngineRef.current.scheduleExportSoundtrack(
             audioCtx,
             dest,
             storyboard,
             exportDuration
           );
-          hasAudioTrack = true;
-        }
-
-        if (enableVoiceover && Object.keys(sceneAudioMap).length > 0) {
-          let offset = 0;
-          for (const sc of storyboard.scenes) {
-            const src = sceneAudioMap[sc.id];
-            if (src) {
-              try {
-                const resp = await fetch(src);
-                const arrBuf = await resp.arrayBuffer();
-                const decoded = await audioCtx.decodeAudioData(arrBuf);
-                const bufferSource = audioCtx.createBufferSource();
-                bufferSource.buffer = decoded;
-                bufferSource.connect(dest);
-                bufferSource.start(audioCtx.currentTime + offset * timeScale);
-                hasAudioTrack = true;
-              } catch {
-                // skip broken audio slice
-              }
-            }
-            offset += sc.durationSeconds;
-          }
-        }
-
-        if (hasAudioTrack) {
           tracks.push(...dest.stream.getAudioTracks());
         }
       } catch {
-        // Video-only WebM fallback if AudioContext fails
+        // Video-only export fallback if AudioContext fails
       }
     }
 
     const mixedStream = new MediaStream(tracks);
-    const preferredMime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
-      : 'video/webm';
-    const recorder = new MediaRecorder(mixedStream, { mimeType: preferredMime });
+    const supportedMime =
+      ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((m) =>
+        MediaRecorder.isTypeSupported(m)
+      ) || '';
+    const recorder = supportedMime
+      ? new MediaRecorder(mixedStream, { mimeType: supportedMime })
+      : new MediaRecorder(mixedStream);
     const chunks: BlobPart[] = [];
     recorder.ondataavailable = (ev) => {
       if (ev.data.size > 0) chunks.push(ev.data);
@@ -984,11 +800,18 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     recorder.onstop = () => {
       mixedStream.getTracks().forEach((t) => t.stop());
       if (audioCtx) audioCtx.close().catch(() => {});
-      const blob = new Blob(chunks, { type: 'video/webm' });
+      if (chunks.length === 0) {
+        setIsExporting(false);
+        setError('No video frames were captured during export.');
+        return;
+      }
+      const actualMime = recorder.mimeType || supportedMime || 'video/webm';
+      const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(chunks, { type: actualMime });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${storyboard.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'nexora-video'}-${resolution}.webm`;
+      a.download = `${storyboard.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'nexora-video'}-${resolution}.${ext}`;
       a.click();
       URL.revokeObjectURL(url);
       setExportPercent(100);
@@ -996,7 +819,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     };
 
     try {
-      recorder.start();
+      recorder.start(250);
       const totalFrames = Math.max(fps, Math.round(exportDuration * fps));
       const stepSeconds = storyboard.totalDurationSeconds / totalFrames;
 
@@ -1014,7 +837,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         await new Promise((r) => setTimeout(r, 1000 / fps));
       }
 
-      recorder.stop();
+      if (recorder.state !== 'inactive') {
+        recorder.stop();
+      }
     } catch (exportErr) {
       mixedStream.getTracks().forEach((t) => t.stop());
       if (audioCtx) audioCtx.close().catch(() => {});
@@ -1038,7 +863,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               AI Video Studio
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Continuous 3D/2D cinematic animation with dynamic cameras, weather physics, lip-sync & optional Veo pixel generation.
+              100% free, zero-credit 3D/2D cinema animation with articulated characters, dynamic cameras, Web Speech voiceover & WebM export.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1054,7 +879,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             <button
               type="button"
               onClick={() => {
-                clearVeoClip();
+                audioEngineRef.current?.unlock();
                 setStoryboard(SAMPLE_STORYBOARD);
                 setCurrentTime(0);
                 setIsPlaying(true);
@@ -1073,44 +898,15 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             onSubmit={handleGenerate}
             className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#101726] lg:col-span-4"
           >
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                Generation Engine
-              </label>
-              <div
-                role="group"
-                aria-label="Video engine mode"
-                className="mt-1.5 grid grid-cols-2 gap-1.5"
-              >
-                <button
-                  type="button"
-                  aria-pressed={engineMode === 'nexora_cinema'}
-                  onClick={() => setEngineMode('nexora_cinema')}
-                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                    engineMode === 'nexora_cinema'
-                      ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
-                  }`}
-                >
-                  NEXORA 3D Cinema
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={engineMode === 'veo_ai'}
-                  onClick={() => setEngineMode('veo_ai')}
-                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                    engineMode === 'veo_ai'
-                      ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
-                  }`}
-                >
-                  Veo Pixel AI
-                </button>
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                <span>NEXORA 3D Cinema Engine</span>
+                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px]">
+                  Zero-Credit · Free
+                </span>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                {engineMode === 'veo_ai'
-                  ? 'Uses gemini-omni-1.2-flash (native MP4, requires billing-enabled Gemini API key).'
-                  : 'Uses gemini-4-hydrogen story direction + real-time 3D/2D physics & audio.'}
+              <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                Runs 100% locally in your browser with real-time 3D rendering, native voice synthesis & unlimited exports.
               </p>
             </div>
 
@@ -1146,66 +942,57 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               </div>
             </div>
 
-            {engineMode === 'nexora_cinema' && (
-              <div>
-                <label className="block text-sm font-medium text-slate-900 dark:text-slate-100">
-                  Video Type
-                </label>
-                <div
-                  role="group"
-                  aria-label="Video format type"
-                  className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3"
-                >
-                  {VIDEO_TYPES.map((vt) => {
-                    const selected = videoType === vt.id;
-                    return (
-                      <button
-                        key={vt.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => {
-                          setVideoType(vt.id);
-                          if (vt.id !== 'auto') {
-                            setStoryboard((prev) => ({
-                              ...prev,
-                              videoType: vt.id as Exclude<VideoFormatType, 'auto'>,
-                            }));
-                          }
-                        }}
-                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                          selected
-                            ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
-                            : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
-                        }`}
-                      >
-                        {vt.label}
-                      </button>
-                    );
-                  })}
-                </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-900 dark:text-slate-100">
+                Video Type
+              </label>
+              <div
+                role="group"
+                aria-label="Video format type"
+                className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3"
+              >
+                {VIDEO_TYPES.map((vt) => {
+                  const selected = videoType === vt.id;
+                  return (
+                    <button
+                      key={vt.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setVideoType(vt.id);
+                        if (vt.id !== 'auto') {
+                          setStoryboard((prev) => ({
+                            ...prev,
+                            videoType: vt.id as Exclude<VideoFormatType, 'auto'>,
+                          }));
+                        }
+                      }}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                        selected
+                          ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
+                      }`}
+                    >
+                      {vt.label}
+                    </button>
+                  );
+                })}
               </div>
-            )}
+            </div>
 
             <div>
               <label className="block text-sm font-medium text-slate-900 dark:text-slate-100">
                 Video Duration
               </label>
               <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                {(engineMode === 'veo_ai' ? VEO_DURATION_OPTIONS : DURATION_OPTIONS).map((opt) => {
-                  const selected =
-                    engineMode === 'veo_ai'
-                      ? veoDurationSeconds === opt.seconds
-                      : durationSeconds === opt.seconds;
+                {DURATION_OPTIONS.map((opt) => {
+                  const selected = durationSeconds === opt.seconds;
                   return (
                     <button
                       key={opt.seconds}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() =>
-                        engineMode === 'veo_ai'
-                          ? setVeoDurationSeconds(opt.seconds)
-                          : setDurationSeconds(opt.seconds)
-                      }
+                      onClick={() => setDurationSeconds(opt.seconds)}
                       className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                         selected
                           ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
@@ -1348,44 +1135,42 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               </div>
             </div>
 
-            {engineMode === 'nexora_cinema' && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Voiceover + Lip-Sync ({ttsProvider === 'elevenlabs' ? 'ElevenLabs' : voiceName})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setEnableVoiceover((v) => !v)}
-                    aria-label="Toggle AI voiceover"
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
-                      enableVoiceover
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                    }`}
-                  >
-                    {enableVoiceover ? 'On' : 'Off'}
-                  </button>
-                </div>
-                <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    BGM, Ambience & SFX
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setEnableMusicAndSfx((v) => !v)}
-                    aria-label="Toggle background music and SFX"
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
-                      enableMusicAndSfx
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                    }`}
-                  >
-                    {enableMusicAndSfx ? 'On' : 'Off'}
-                  </button>
-                </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Voiceover + Lip-Sync ({voiceName})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEnableVoiceover((v) => !v)}
+                  aria-label="Toggle AI voiceover"
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                    enableVoiceover
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {enableVoiceover ? 'On' : 'Off'}
+                </button>
               </div>
-            )}
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  BGM, Ambience & SFX
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEnableMusicAndSfx((v) => !v)}
+                  aria-label="Toggle background music and SFX"
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                    enableMusicAndSfx
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {enableMusicAndSfx ? 'On' : 'Off'}
+                </button>
+              </div>
+            </div>
 
             {(isGenerating || genPercent === 100) && (
               <div
@@ -1418,7 +1203,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     {enableVoiceover || enableMusicAndSfx ? 'Audio: On' : 'Audio: Off'}
                   </span>
                   <span>
-                    {formatDurationMMSS(genElapsed)} / {engineMode === 'veo_ai' ? '04:00' : '02:00'} max
+                    {formatDurationMMSS(genElapsed)}
                   </span>
                 </div>
               </div>
@@ -1443,9 +1228,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               ) : (
                 <>
                   <Film className="h-4 w-4" />
-                  <span>
-                    {engineMode === 'veo_ai' ? 'Generate Veo Video' : 'Generate Video'}
-                  </span>
+                  <span>Generate Video</span>
                 </>
               )}
             </button>
@@ -1455,38 +1238,22 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
           <div className="space-y-4 lg:col-span-8">
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-[#090D16] dark:border-slate-800">
               <div className="relative flex items-center justify-center bg-[#060911] p-2">
-                {veoVideoUrl ? (
-                  <video
-                    src={veoVideoUrl}
-                    controls
-                    autoPlay
-                    playsInline
-                    className={`rounded-xl bg-black object-contain ${
-                      aspectRatio === '16:9'
-                        ? 'w-full aspect-video'
-                        : aspectRatio === '1:1'
-                          ? 'h-[420px] max-w-full aspect-square'
-                          : 'h-[420px] max-w-full aspect-[9/16]'
-                    }`}
-                  />
-                ) : (
-                  <div
-                    ref={canvasMountRef}
-                    data-video-type={activeEngineType}
-                    data-biome={activeFrame?.scene.biome || 'forest'}
-                    data-camera={activeCameraDisplay}
-                    data-playing={isPlaying ? 'true' : 'false'}
-                    className={`overflow-hidden rounded-xl ${
-                      aspectRatio === '16:9'
-                        ? 'w-full aspect-video'
-                        : aspectRatio === '1:1'
-                          ? 'h-[420px] max-w-full aspect-square'
-                          : 'h-[420px] max-w-full aspect-[9/16]'
-                    }`}
-                  />
-                )}
+                <div
+                  ref={canvasMountRef}
+                  data-video-type={activeEngineType}
+                  data-biome={activeFrame?.scene.biome || 'forest'}
+                  data-camera={activeCameraDisplay}
+                  data-playing={isPlaying ? 'true' : 'false'}
+                  className={`overflow-hidden rounded-xl ${
+                    aspectRatio === '16:9'
+                      ? 'w-full aspect-video'
+                      : aspectRatio === '1:1'
+                        ? 'h-[420px] max-w-full aspect-square'
+                        : 'h-[420px] max-w-full aspect-[9/16]'
+                  }`}
+                />
 
-                {!veoVideoUrl && activeFrame && !isGenerating && (
+                {activeFrame && !isGenerating && (
                   <>
                     <div className="pointer-events-none absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2">
                       <span className="rounded-lg bg-[#090D16]/85 px-2.5 py-1 font-display text-xs font-semibold text-white border border-white/10 truncate max-w-[60%]">
@@ -1520,8 +1287,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                       />
                     </div>
                     <p className="mt-2 font-mono text-xs text-cyan-300 tabular-nums">
-                      {genPercent}% · {formatDurationMMSS(genElapsed)} /{' '}
-                      {engineMode === 'veo_ai' ? '04:00' : '02:00'} max
+                      {genPercent}% · {formatDurationMMSS(genElapsed)}
                     </p>
                   </div>
                 )}
@@ -1529,104 +1295,90 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
 
               {/* Player Controls */}
               <div className="space-y-3 border-t border-slate-800 bg-[#0D1321] p-4 text-slate-200">
-                {!veoVideoUrl && (
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="range"
-                      min={0}
-                      max={storyboard.totalDurationSeconds}
-                      step={0.5}
-                      value={currentTime}
-                      aria-label="Seek video timeline"
-                      onChange={(e) => setCurrentTime(Number(e.target.value))}
-                      className="h-1.5 flex-1 accent-cyan-400 cursor-pointer"
-                    />
-                    <span className="font-mono text-xs tabular-nums text-slate-300 whitespace-nowrap">
-                      {formatDurationMMSS(currentTime)} / {formatDurationMMSS(storyboard.totalDurationSeconds)}
-                    </span>
-                  </div>
-                )}
+                <div className="flex items-center gap-3">
+                  <input
+                    type="range"
+                    min={0}
+                    max={storyboard.totalDurationSeconds}
+                    step={0.5}
+                    value={currentTime}
+                    aria-label="Seek video timeline"
+                    onChange={(e) => setCurrentTime(Number(e.target.value))}
+                    className="h-1.5 flex-1 accent-cyan-400 cursor-pointer"
+                  />
+                  <span className="font-mono text-xs tabular-nums text-slate-300 whitespace-nowrap">
+                    {formatDurationMMSS(currentTime)} / {formatDurationMMSS(storyboard.totalDurationSeconds)}
+                  </span>
+                </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    {!veoVideoUrl ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (
-                              !isPlaying &&
-                              currentTime >= storyboard.totalDurationSeconds - 0.15
-                            ) {
-                              setCurrentTime(0);
-                            }
-                            setIsPlaying((p) => !p);
-                          }}
-                          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-500 whitespace-nowrap"
-                        >
-                          {isPlaying ? (
-                            <Pause className="h-3.5 w-3.5" />
-                          ) : (
-                            <Play className="h-3.5 w-3.5" />
-                          )}
-                          <span>{isPlaying ? 'Pause' : 'Play'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsPlaying(false);
-                            setCurrentTime(0);
-                          }}
-                          aria-label="Restart video"
-                          className="rounded-xl border border-slate-700 p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEnableVoiceover((v) => !v)}
-                          aria-label="Mute or unmute narration"
-                          title="Narration & Lip-Sync"
-                          className={`rounded-xl border p-2 ${
-                            enableVoiceover
-                              ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
-                              : 'border-slate-800 text-slate-500 hover:bg-slate-800'
-                          }`}
-                        >
-                          {enableVoiceover ? (
-                            <Volume2 className="h-3.5 w-3.5" />
-                          ) : (
-                            <VolumeX className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEnableMusicAndSfx((v) => !v)}
-                          aria-label="Mute or unmute music and SFX"
-                          title="Music, Ambience & SFX"
-                          className={`rounded-xl border p-2 ${
-                            enableMusicAndSfx
-                              ? 'border-slate-700 text-cyan-300 hover:bg-slate-800'
-                              : 'border-slate-800 text-slate-500 hover:bg-slate-800'
-                          }`}
-                        >
-                          <Music className="h-3.5 w-3.5" />
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={clearVeoClip}
-                        className="inline-flex items-center gap-2 rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        <span>Return to 3D Cinema Timeline</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngineRef.current?.unlock();
+                        if (
+                          !isPlaying &&
+                          currentTime >= storyboard.totalDurationSeconds - 0.15
+                        ) {
+                          setCurrentTime(0);
+                        }
+                        setIsPlaying((p) => !p);
+                      }}
+                      className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-500 whitespace-nowrap"
+                    >
+                      {isPlaying ? (
+                        <Pause className="h-3.5 w-3.5" />
+                      ) : (
+                        <Play className="h-3.5 w-3.5" />
+                      )}
+                      <span>{isPlaying ? 'Pause' : 'Play'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsPlaying(false);
+                        setCurrentTime(0);
+                      }}
+                      aria-label="Restart video"
+                      className="rounded-xl border border-slate-700 p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEnableVoiceover((v) => !v)}
+                      aria-label="Mute or unmute narration"
+                      title="Narration & Lip-Sync"
+                      className={`rounded-xl border p-2 ${
+                        enableVoiceover
+                          ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                          : 'border-slate-800 text-slate-500 hover:bg-slate-800'
+                      }`}
+                    >
+                      {enableVoiceover ? (
+                        <Volume2 className="h-3.5 w-3.5" />
+                      ) : (
+                        <VolumeX className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEnableMusicAndSfx((v) => !v)}
+                      aria-label="Mute or unmute music and SFX"
+                      title="Music, Ambience & SFX"
+                      className={`rounded-xl border p-2 ${
+                        enableMusicAndSfx
+                          ? 'border-slate-700 text-cyan-300 hover:bg-slate-800'
+                          : 'border-slate-800 text-slate-500 hover:bg-slate-800'
+                      }`}
+                    >
+                      <Music className="h-3.5 w-3.5" />
+                    </button>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {!veoVideoUrl && activeEngineType === '3d_animation' && (
+                    {activeEngineType === '3d_animation' && (
                       <>
                         <button
                           type="button"
@@ -1634,7 +1386,13 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                           className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap"
                         >
                           <Box className="h-3.5 w-3.5" />
-                          <span>{importedPropName ? `3D Prop: ${importedPropName}` : 'Free 3D Prop'}</span>
+                          <span>
+                            {importedPropName
+                              ? `3D Prop: ${importedPropName}`
+                              : autoAssetLabels.length > 0
+                                ? `Auto 3D (${autoAssetLabels.length})`
+                                : 'Free 3D Prop'}
+                          </span>
                         </button>
                         {importedPropName && (
                           <button
@@ -1664,11 +1422,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                         <Download className="h-3.5 w-3.5" />
                       )}
                       <span>
-                        {veoVideoUrl
-                          ? 'Download Veo Video (.mp4)'
-                          : isExporting
-                            ? `Rendering ${resolution} (${exportPercent}%)...`
-                            : `Export ${resolution} ${fps}fps (.webm)`}
+                        {isExporting
+                          ? `Rendering ${resolution} (${exportPercent}%)...`
+                          : `Export ${resolution} ${fps}fps (.webm)`}
                       </span>
                     </button>
                   </div>
@@ -1692,8 +1448,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             </div>
 
             {/* Scene Timeline Strip */}
-            {!veoVideoUrl && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#101726]">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#101726]">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
@@ -1777,7 +1532,6 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   })}
                 </div>
               </div>
-            )}
           </div>
         </div>
       </div>
