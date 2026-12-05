@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Box,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -13,7 +14,10 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
+import { FreeAssetLibraryModal } from './FreeAssetLibraryModal';
+import type { FreeAssetItem } from '../utils/assetLibraryLogic';
 import {
   generateVeoVideo,
   generateVideoStoryboard,
@@ -434,8 +438,11 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [exportPercent, setExportPercent] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [sceneAudioMap, setSceneAudioMap] = useState<Record<string, string>>({});
+  const [assetLibraryOpen, setAssetLibraryOpen] = useState(false);
+  const [importedPropName, setImportedPropName] = useState<string | null>(null);
 
   const canvasMountRef = useRef<HTMLDivElement>(null);
+  const importedPropBufferRef = useRef<ArrayBuffer | null>(null);
   const engineRef = useRef<VideoEngineController | null>(null);
   const audioEngineRef = useRef<ProceduralAudioEngine | null>(null);
   const lastAudioSceneRef = useRef<string | null>(null);
@@ -497,6 +504,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       isSpeaking: isPlayingRef.current && enableVoiceover,
     });
     engine.syncTimeline(storyboardRef.current, currentTimeRef.current, isPlayingRef.current);
+    if (importedPropBufferRef.current) {
+      engine.setCustomGlbProp?.(importedPropBufferRef.current);
+    }
 
     const ro = new ResizeObserver(() => {
       engine.resize();
@@ -1615,25 +1625,53 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleExportWebM}
-                    disabled={isExporting || isGenerating}
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-100 hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap"
-                  >
-                    {isExporting ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!veoVideoUrl && activeEngineType === '3d_animation' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setAssetLibraryOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap"
+                        >
+                          <Box className="h-3.5 w-3.5" />
+                          <span>{importedPropName ? `3D Prop: ${importedPropName}` : 'Free 3D Prop'}</span>
+                        </button>
+                        {importedPropName && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              importedPropBufferRef.current = null;
+                              setImportedPropName(null);
+                              engineRef.current?.setCustomGlbProp?.(null);
+                            }}
+                            aria-label="Remove imported 3D prop"
+                            className="rounded-xl border border-slate-700 p-2 text-slate-400 hover:bg-slate-800 hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </>
                     )}
-                    <span>
-                      {veoVideoUrl
-                        ? 'Download Veo Video (.mp4)'
-                        : isExporting
-                          ? `Rendering ${resolution} (${exportPercent}%)...`
-                          : `Export ${resolution} ${fps}fps (.webm)`}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleExportWebM}
+                      disabled={isExporting || isGenerating}
+                      className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-100 hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {isExporting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {veoVideoUrl
+                          ? 'Download Veo Video (.mp4)'
+                          : isExporting
+                            ? `Rendering ${resolution} (${exportPercent}%)...`
+                            : `Export ${resolution} ${fps}fps (.webm)`}
+                      </span>
+                    </button>
+                  </div>
                 </div>
                 {isExporting && (
                   <div
@@ -1743,6 +1781,16 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
           </div>
         </div>
       </div>
+      <FreeAssetLibraryModal
+        open={assetLibraryOpen}
+        onClose={() => setAssetLibraryOpen(false)}
+        contextLabel="3D Animated Video"
+        onImportGlb={(buffer: ArrayBuffer, item: FreeAssetItem) => {
+          importedPropBufferRef.current = buffer;
+          setImportedPropName(item.name);
+          engineRef.current?.setCustomGlbProp?.(buffer, item.name);
+        }}
+      />
     </div>
   );
 };

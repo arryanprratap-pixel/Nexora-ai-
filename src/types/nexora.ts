@@ -506,6 +506,7 @@ export type UniversalProjectCategory =
   | 'custom_app';
 
 export type UniversalSubArchetype =
+  | 'open_world_gta'
   | 'supercar'
   | 'open_world_drive'
   | 'fps_shooter'

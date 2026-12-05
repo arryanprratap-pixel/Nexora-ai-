@@ -11,6 +11,15 @@ import {
   sanitizeDeployFilePath,
   sanitizeGithubRepoName,
 } from './src/utils/nexoraLogic.ts';
+import {
+  BLENDSWAP_DAILY_LIMIT,
+  BlendSwapDailyQuotaTracker,
+  filterFreeBlendSwapAssets,
+  filterFreeSketchfabModels,
+  isAllowedAssetDownloadUrl,
+  isValidAssetUid,
+  sanitizeSearchQuery,
+} from './src/utils/assetLibraryLogic.ts';
 import type {
   GameTargetEngine,
   StudioCreationMode,
@@ -3415,6 +3424,394 @@ app.post('/api/github/publish', async (req, res) => {
       pagesUrl,
       deployedFiles,
     });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+const blendSwapQuota = new BlendSwapDailyQuotaTracker(BLENDSWAP_DAILY_LIMIT);
+const MAX_REMOTE_MODEL_BYTES = 28 * 1024 * 1024;
+
+async function fetchAllowlistedModelBinary(
+  initialUrl: string
+): Promise<{ buffer: Buffer; contentType: string }> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop < 3; hop++) {
+    if (!isAllowedAssetDownloadUrl(currentUrl)) {
+      const err = new Error('Blocked remote model URL outside Sketchfab/BlendSwap CDN allowlist.') as Error & {
+        status?: number;
+      };
+      err.status = 400;
+      throw err;
+    }
+
+    const resp = await fetch(currentUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(20_000),
+      headers: {
+        'User-Agent': 'NEXORA-AI-Studio',
+      },
+    });
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get('location');
+      if (!loc) {
+        const err = new Error('Model download redirect had no destination.') as Error & { status?: number };
+        err.status = 502;
+        throw err;
+      }
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+
+    if (!resp.ok) {
+      const err = new Error(`Model download failed with HTTP ${resp.status}.`) as Error & { status?: number };
+      err.status = resp.status >= 400 && resp.status < 600 ? resp.status : 502;
+      throw err;
+    }
+
+    const contentLength = Number(resp.headers.get('content-length') || 0);
+    if (contentLength > MAX_REMOTE_MODEL_BYTES) {
+      const err = new Error('3D model exceeds 28 MB browser import limit.') as Error & { status?: number };
+      err.status = 413;
+      throw err;
+    }
+
+    const reader = resp.body?.getReader();
+    if (!reader) {
+      const arr = await resp.arrayBuffer();
+      if (arr.byteLength > MAX_REMOTE_MODEL_BYTES) {
+        const err = new Error('3D model exceeds 28 MB browser import limit.') as Error & { status?: number };
+        err.status = 413;
+        throw err;
+      }
+      return {
+        buffer: Buffer.from(arr),
+        contentType: resp.headers.get('content-type') || 'model/gltf-binary',
+      };
+    }
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_REMOTE_MODEL_BYTES) {
+          await reader.cancel().catch(() => {});
+          const err = new Error('3D model exceeds 28 MB browser import limit.') as Error & { status?: number };
+          err.status = 413;
+          throw err;
+        }
+        chunks.push(Buffer.from(value));
+      }
+    }
+
+    return {
+      buffer: Buffer.concat(chunks),
+      contentType: resp.headers.get('content-type') || 'model/gltf-binary',
+    };
+  }
+
+  const err = new Error('Too many redirects while fetching 3D asset.') as Error & { status?: number };
+  err.status = 502;
+  throw err;
+}
+
+app.get('/api/assets/status', (_req, res) => {
+  const sketchfabConfigured = Boolean((process.env.SKETCHFAB_API_TOKEN || '').trim());
+  const blendswapConfigured = Boolean((process.env.BLENDSWAP_API_KEY || '').trim());
+  res.json({
+    sketchfabConfigured,
+    blendswapConfigured,
+    blendswapQuota: blendSwapQuota.getStatus(),
+  });
+});
+
+app.get('/api/assets/sketchfab', async (req, res) => {
+  try {
+    const token = (process.env.SKETCHFAB_API_TOKEN || '').trim();
+    if (!token) {
+      res.status(403).json({
+        error: 'SKETCHFAB_API_TOKEN is not configured. Add SKETCHFAB_API_TOKEN in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const q = sanitizeSearchQuery(req.query.q);
+    if (!q) {
+      res.status(400).json({ error: 'Search query "q" is required.' });
+      return;
+    }
+
+    const searchUrl = new URL('https://api.sketchfab.com/v3/search');
+    searchUrl.searchParams.set('type', 'models');
+    searchUrl.searchParams.set('q', q);
+    searchUrl.searchParams.set('downloadable', 'true');
+    searchUrl.searchParams.set('archives_flavours', 'false');
+    searchUrl.searchParams.set('count', '18');
+
+    const resp = await fetch(searchUrl.toString(), {
+      method: 'GET',
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        Authorization: `Token ${token}`,
+        Accept: 'application/json',
+        'User-Agent': 'NEXORA-AI-Studio',
+      },
+    });
+
+    const rawText = await resp.text().catch(() => '');
+    let data: { results?: unknown[]; detail?: string; error?: string } = {};
+    try {
+      data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+    } catch {
+      data = {};
+    }
+
+    if (!resp.ok) {
+      res.status(resp.status).json({
+        error:
+          data.detail ||
+          data.error ||
+          `Sketchfab search returned HTTP ${resp.status}.`,
+      });
+      return;
+    }
+
+    const items = filterFreeSketchfabModels(Array.isArray(data.results) ? data.results : []);
+    res.json({
+      source: 'sketchfab',
+      freeOnly: true,
+      items,
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+app.get('/api/assets/sketchfab/:uid/download', async (req, res) => {
+  try {
+    const token = (process.env.SKETCHFAB_API_TOKEN || '').trim();
+    if (!token) {
+      res.status(403).json({
+        error: 'SKETCHFAB_API_TOKEN is not configured. Add SKETCHFAB_API_TOKEN in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const uid = req.params.uid;
+    if (!isValidAssetUid(uid)) {
+      res.status(400).json({ error: 'Invalid Sketchfab model ID.' });
+      return;
+    }
+
+    // Verify model metadata first to guarantee free/non-store status
+    const metaResp = await fetch(
+      `https://api.sketchfab.com/v3/models/${encodeURIComponent(uid)}`,
+      {
+        method: 'GET',
+        signal: AbortSignal.timeout(12_000),
+        headers: {
+          Authorization: `Token ${token}`,
+          Accept: 'application/json',
+          'User-Agent': 'NEXORA-AI-Studio',
+        },
+      }
+    );
+    if (!metaResp.ok) {
+      res.status(metaResp.status).json({ error: 'Could not verify Sketchfab model details.' });
+      return;
+    }
+    const meta = (await metaResp.json().catch(() => ({}))) as Record<string, unknown>;
+    if (
+      meta.isDownloadable !== true ||
+      meta.isStore === true ||
+      meta.store === true ||
+      (typeof meta.price === 'number' && meta.price > 0)
+    ) {
+      res.status(403).json({
+        error: 'Only free downloadable Sketchfab models are permitted.',
+      });
+      return;
+    }
+
+    const dlResp = await fetch(
+      `https://api.sketchfab.com/v3/models/${encodeURIComponent(uid)}/download`,
+      {
+        method: 'GET',
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          Authorization: `Token ${token}`,
+          Accept: 'application/json',
+          'User-Agent': 'NEXORA-AI-Studio',
+        },
+      }
+    );
+
+    const dlJson = (await dlResp.json().catch(() => ({}))) as {
+      glb?: { url?: string; size?: number };
+      gltf?: { url?: string; size?: number };
+      detail?: string;
+    };
+
+    if (!dlResp.ok) {
+      res.status(dlResp.status).json({
+        error: dlJson.detail || `Sketchfab download endpoint returned HTTP ${dlResp.status}.`,
+      });
+      return;
+    }
+
+    const glbUrl = dlJson.glb?.url;
+    if (!glbUrl || !isAllowedAssetDownloadUrl(glbUrl)) {
+      res.status(422).json({
+        error:
+          'This free model does not provide a direct .GLB stream. Open its Sketchfab page to download the archive manually.',
+      });
+      return;
+    }
+
+    const { buffer } = await fetchAllowlistedModelBinary(glbUrl);
+    res.setHeader('Content-Type', 'model/gltf-binary');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(buffer);
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+app.post('/api/assets/blendswap', async (req, res) => {
+  try {
+    const apiKey = (process.env.BLENDSWAP_API_KEY || '').trim();
+    if (!apiKey) {
+      res.status(403).json({
+        error: 'BLENDSWAP_API_KEY is not configured. Add BLENDSWAP_API_KEY in Settings > Secrets.',
+        quota: blendSwapQuota.getStatus(),
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as { q?: unknown; toolName?: unknown };
+    const q = sanitizeSearchQuery(body.q);
+    if (!q) {
+      res.status(400).json({ error: 'Search query "q" is required.', quota: blendSwapQuota.getStatus() });
+      return;
+    }
+
+    const quota = blendSwapQuota.consume();
+    if (!quota.allowed) {
+      res.status(429).json({
+        error: `Daily BlendSwap free limit reached (${BLENDSWAP_DAILY_LIMIT}/${BLENDSWAP_DAILY_LIMIT} calls used today UTC). Use Sketchfab Free or try again tomorrow UTC.`,
+        quota,
+      });
+      return;
+    }
+
+    const requestedTool =
+      typeof body.toolName === 'string' && /^[a-zA-Z0-9_-]{2,64}$/.test(body.toolName)
+        ? body.toolName
+        : 'search_models';
+
+    const mcpResp = await fetch('https://blendswap.com/api/mcp', {
+      method: 'POST',
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'User-Agent': 'NEXORA-AI-Studio',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: `bs_${Date.now()}`,
+        method: 'tools/call',
+        params: {
+          name: requestedTool,
+          arguments: {
+            query: q,
+            free_only: true,
+            limit: 8,
+          },
+        },
+      }),
+    });
+
+    const rawText = await mcpResp.text().catch(() => '');
+    let parsedPayload: unknown = {};
+    if (rawText.trim().startsWith('data:') || rawText.includes('\ndata:')) {
+      const dataLines = rawText
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).trim())
+        .filter((l) => l && l !== '[DONE]');
+      const lastLine = dataLines[dataLines.length - 1];
+      if (lastLine) {
+        try {
+          parsedPayload = JSON.parse(lastLine);
+        } catch {
+          parsedPayload = {};
+        }
+      }
+    } else {
+      try {
+        parsedPayload = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        parsedPayload = {};
+      }
+    }
+
+    if (!mcpResp.ok) {
+      const errObj =
+        parsedPayload && typeof parsedPayload === 'object'
+          ? (parsedPayload as { error?: { message?: string } | string; message?: string })
+          : {};
+      const errMsg =
+        typeof errObj.error === 'string'
+          ? errObj.error
+          : errObj.error?.message || errObj.message || `BlendSwap MCP returned HTTP ${mcpResp.status}.`;
+      res.status(mcpResp.status).json({ error: errMsg, quota });
+      return;
+    }
+
+    const rpcObj =
+      parsedPayload && typeof parsedPayload === 'object'
+        ? (parsedPayload as { result?: unknown; error?: { message?: string } })
+        : {};
+    if (rpcObj.error?.message) {
+      res.status(502).json({ error: rpcObj.error.message, quota });
+      return;
+    }
+
+    const items = filterFreeBlendSwapAssets(rpcObj.result ?? parsedPayload);
+    res.json({
+      source: 'blendswap',
+      freeOnly: true,
+      quota,
+      items,
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message, quota: blendSwapQuota.getStatus() });
+  }
+});
+
+app.get('/api/assets/proxy-model', async (req, res) => {
+  try {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    if (!isAllowedAssetDownloadUrl(rawUrl)) {
+      res.status(400).json({ error: 'Only verified HTTPS Sketchfab/BlendSwap asset URLs are allowed.' });
+      return;
+    }
+    const { buffer } = await fetchAllowlistedModelBinary(rawUrl);
+    res.setHeader('Content-Type', 'model/gltf-binary');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(buffer);
   } catch (err) {
     const info = extractErrorInfo(err);
     res.status(info.status).json({ error: info.message });

@@ -60,6 +60,7 @@ import {
 } from './enginePreviewBuilder';
 import {
   isIncrementalTweakPrompt,
+  normalizeMultilingualPrompt,
   parseUniversalPrompt,
   synthesizeUniversalProject,
 } from './universalProjectEngine';
@@ -94,6 +95,13 @@ import {
   splitClipAtTime,
   splitScriptIntoTimedCaptions,
 } from './videoNleLogic';
+import {
+  BLENDSWAP_DAILY_LIMIT,
+  BlendSwapDailyQuotaTracker,
+  filterFreeBlendSwapAssets,
+  filterFreeSketchfabModels,
+  isAllowedAssetDownloadUrl,
+} from './assetLibraryLogic';
 import type { VideoScene, VideoStoryboard } from '../types/nexora';
 
 function makeMockScene(overrides: Partial<VideoScene> = {}): VideoScene {
@@ -1272,6 +1280,149 @@ test('fresh prompt intent overrides stale dashboard/webapp session and eliminate
   assert.equal(snakeRes.projectState.subArchetype, 'snake');
   assert.ok(snakeRes.html.includes('snakeBody') && snakeRes.html.includes('snakeFood'));
 });
+
+test('GTA open-world and multilingual prompts route accurately without falling back to highway racer', () => {
+  // 1. "gta 6" must build an open-world 3D city with enterable parked cars, police cruisers, wanted stars, and minimap
+  const gtaRes = synthesizeUniversalProject({
+    prompt: 'gta 6',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(gtaRes.projectState.category, 'sandbox');
+  assert.equal(gtaRes.projectState.subArchetype, 'open_world_gta');
+  assert.match(gtaRes.title, /GTA 6/i);
+  assert.ok(gtaRes.html.includes('parkedCars'));
+  assert.ok(gtaRes.html.includes('toggleVehicle'));
+  assert.ok(gtaRes.html.includes('gta-minimap'));
+  assert.ok(gtaRes.html.includes('wantedStars'));
+
+  const safeGtaHtml = injectPreviewSafetyWrapper(gtaRes.html);
+  assert.ok(safeGtaHtml.includes('id="gta-minimap"'));
+
+  const desiRes = synthesizeUniversalProject({
+    prompt: 'Desi Crime City open world action',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(desiRes.projectState.subArchetype, 'open_world_gta');
+  assert.match(desiRes.title, /Desi Crime City/i);
+
+  // 2. Multilingual prompts (Hindi, Hinglish, Spanish, French)
+  const hindiRace = synthesizeUniversalProject({
+    prompt: 'कार रेसिंग गेम बनाओ',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(hindiRace.projectState.category, 'racing');
+  assert.equal(hindiRace.engine, 'threejs');
+  assert.ok(hindiRace.title.includes('कार रेसिंग'));
+
+  const hindiGta = synthesizeUniversalProject({
+    prompt: 'चोर पुलिस शहर वाला गेम बनाओ',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(hindiGta.projectState.subArchetype, 'open_world_gta');
+
+  assert.ok(normalizeMultilingualPrompt('Juego de disparos en el espacio').includes('shooter'));
+  const spanishShooter = synthesizeUniversalProject({
+    prompt: 'Juego de disparos en el espacio',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(spanishShooter.projectState.category, 'shooter');
+  assert.equal(spanishShooter.projectState.worldBiome, 'space');
+
+  const frenchCalc = synthesizeUniversalProject({
+    prompt: 'Calculatrice scientifique',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(frenchCalc.engine, 'webapp');
+  assert.equal(frenchCalc.projectState.category, 'calculator');
+});
+
+test('assetLibraryLogic strictly filters free Sketchfab/BlendSwap assets, enforces 5/day BlendSwap cap, and validates download URLs', () => {
+  // 1. Sketchfab free-only filter
+  const sfFiltered = filterFreeSketchfabModels([
+    {
+      uid: 'free_car_01',
+      name: 'Free GT Sports Car',
+      isDownloadable: true,
+      isStore: false,
+      price: 0,
+      license: { slug: 'cc-by' },
+      user: { displayName: 'CarArtist' },
+      vertexCount: 14200,
+      thumbnails: { images: [{ width: 480, url: 'https://media.sketchfab.com/car.jpg' }] },
+      viewerUrl: 'https://sketchfab.com/3d-models/free-gt-car',
+    },
+    {
+      uid: 'paid_car_02',
+      name: 'Paid Store Supercar',
+      isDownloadable: true,
+      isStore: true,
+      price: 19.99,
+      license: { slug: 'store' },
+    },
+    {
+      uid: 'nondl_03',
+      name: 'View Only Mesh',
+      isDownloadable: false,
+      isStore: false,
+    },
+  ]);
+  assert.equal(sfFiltered.length, 1);
+  assert.equal(sfFiltered[0].id, 'free_car_01');
+  assert.equal(sfFiltered[0].isFree, true);
+  assert.equal(sfFiltered[0].author, 'CarArtist');
+
+  // 2. BlendSwap 5-calls/day UTC quota cap
+  const day1 = Date.UTC(2026, 11, 5, 10, 0, 0);
+  const day2 = Date.UTC(2026, 11, 6, 0, 1, 0);
+  const tracker = new BlendSwapDailyQuotaTracker(BLENDSWAP_DAILY_LIMIT, day1);
+  assert.equal(tracker.getStatus(day1).remaining, 5);
+  for (let i = 0; i < 5; i++) {
+    const attempt = tracker.consume(day1);
+    assert.equal(attempt.allowed, true);
+    assert.equal(attempt.remaining, 4 - i);
+  }
+  const sixth = tracker.consume(day1);
+  assert.equal(sixth.allowed, false);
+  assert.equal(sixth.remaining, 0);
+
+  // Next UTC day resets quota back to 5
+  const nextDayAttempt = tracker.consume(day2);
+  assert.equal(nextDayAttempt.allowed, true);
+  assert.equal(nextDayAttempt.remaining, 4);
+
+  // 3. BlendSwap free-only item filter
+  const bsFiltered = filterFreeBlendSwapAssets({
+    items: [
+      { id: 'bs_1', title: 'Free Lowpoly Tree', isFree: true, glbUrl: 'https://cdn.blendswap.com/tree.glb' },
+      { id: 'bs_2', title: 'Pro Paid Rig', isFree: false, price: 15, glbUrl: 'https://cdn.blendswap.com/rig.glb' },
+    ],
+  });
+  assert.equal(bsFiltered.length, 1);
+  assert.equal(bsFiltered[0].name, 'Free Lowpoly Tree');
+
+  // 4. SSRF & CDN URL allowlist validation
+  assert.equal(isAllowedAssetDownloadUrl('https://sketchfab-prod-media.s3.amazonaws.com/model.glb'), true);
+  assert.equal(isAllowedAssetDownloadUrl('https://d35krx4ujq7y.cloudfront.net/asset.glb'), true);
+  assert.equal(isAllowedAssetDownloadUrl('http://sketchfab.com/insecure.glb'), false);
+  assert.equal(isAllowedAssetDownloadUrl('https://127.0.0.1/secret.glb'), false);
+  assert.equal(isAllowedAssetDownloadUrl('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isAllowedAssetDownloadUrl('https://localhost:3000/test.glb'), false);
+  assert.equal(isAllowedAssetDownloadUrl('https://evil.example.com/payload.glb'), false);
+});
+
+
 
 
 

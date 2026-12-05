@@ -591,4 +591,81 @@ export function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+export interface AssetLibraryStatus {
+  sketchfabConfigured: boolean;
+  blendswapConfigured: boolean;
+  blendswapQuota: {
+    dateKey: string;
+    used: number;
+    remaining: number;
+    limit: number;
+  };
+}
+
+export async function fetchAssetLibraryStatus(): Promise<AssetLibraryStatus> {
+  const response = await fetch('/api/assets/status');
+  if (!response.ok) {
+    return {
+      sketchfabConfigured: false,
+      blendswapConfigured: false,
+      blendswapQuota: { dateKey: '', used: 0, remaining: 5, limit: 5 },
+    };
+  }
+  return (await response.json()) as AssetLibraryStatus;
+}
+
+export async function searchFreeSketchfabAssets(
+  q: string
+): Promise<{ items: import('./assetLibraryLogic').FreeAssetItem[] }> {
+  const response = await fetch(`/api/assets/sketchfab?q=${encodeURIComponent(q)}`);
+  const raw = await response.text().catch(() => '');
+  let data: Record<string, unknown> = {};
+  try {
+    data = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+  } catch {
+    data = {};
+  }
+  if (!response.ok) {
+    const msg =
+      (typeof data.error === 'string' && data.error) || raw || `HTTP ${response.status}`;
+    throw new Error(formatApiErrorMessage(response.status, msg));
+  }
+  return {
+    items: Array.isArray(data.items)
+      ? (data.items as import('./assetLibraryLogic').FreeAssetItem[])
+      : [],
+  };
+}
+
+export async function searchFreeBlendSwapAssets(
+  q: string
+): Promise<{
+  items: import('./assetLibraryLogic').FreeAssetItem[];
+  quota: AssetLibraryStatus['blendswapQuota'];
+}> {
+  return postJson('/api/assets/blendswap', { q });
+}
+
+export async function fetchFreeAssetGlbBuffer(
+  item: import('./assetLibraryLogic').FreeAssetItem
+): Promise<ArrayBuffer> {
+  const endpoint =
+    item.source === 'sketchfab'
+      ? `/api/assets/sketchfab/${encodeURIComponent(item.id)}/download`
+      : `/api/assets/proxy-model?url=${encodeURIComponent(item.downloadUrl || '')}`;
+  const response = await fetch(endpoint);
+  if (!response.ok) {
+    const raw = await response.text().catch(() => '');
+    let msg = raw;
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      // keep raw
+    }
+    throw new Error(formatApiErrorMessage(response.status, msg));
+  }
+  return response.arrayBuffer();
+}
+
 export type { BrainstormResult };

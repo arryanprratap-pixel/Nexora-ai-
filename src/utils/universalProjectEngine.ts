@@ -117,6 +117,65 @@ const WEB_APP_KEYWORDS: Array<{
   },
 ];
 
+const MULTILINGUAL_LEXICON: Array<[RegExp, string]> = [
+  // Hindi / Hinglish / Urdu
+  [/(?:जीटीए|gta|चोर\s*पुलिस|गैंगस्टर|माफिया|गुंडा|crime city|desi crime|gunda|chor\s*police|shahar|shehar|sheher)/i, ' open_world_gta gangster crime city sandbox game '],
+  [/(?:गाड़ी|कार|रेसिंग|बाइक|मोटरसाइकिल|ट्रक|gaadi|gadi|auto\s*rickshaw|tez\s*daud)/i, ' supercar racing car highway game '],
+  [/(?:बंदूक|गोली|शूटर|लड़ाई|तलवार|जंग|फौजी|bandook|goli|goliyan|ladai|talwar|yudh|kushti)/i, ' shooter gun combat fighting game '],
+  [/(?:ज़ॉम्बी|भूत|चुड़ैल|राक्षस|जंगल|बचाव|bhoot|rakshas|jungle|zinda)/i, ' zombie survival horror forest game '],
+  [/(?:फुटबॉल|क्रिकेट|बास्केटबॉल|मैच|गोल|maidan|khel)/i, ' soccer football sports stadium game '],
+  [/(?:हवाई\s*जहाज|विमान|रॉकेट|अंतरिक्ष|असमान|hawai\s*jahaz|viman|antariksh)/i, ' flight plane space jet simulator game '],
+  [/(?:सांप|saanp|saap)/i, ' snake 2d arcade game '],
+  [/(?:उड़ने|चिड़िया|पक्षी|udna|chidiya)/i, ' flappy bird 2d game '],
+  [/(?:कैलकुलेटर|हिसाब|जोड़|hisab|ganit)/i, ' calculator web app '],
+  [/(?:पियानो|संगीत|गाना|डीजे|sangeet|gaana|baja)/i, ' piano beatmaker music web app '],
+  [/(?:नोट्स|डायरी|लिखना|likhna|khata)/i, ' notes journal markdown web app '],
+  [/(?:घड़ी|टाइमर|समय|alram|ghadi|samay)/i, ' timer pomodoro stopwatch web app '],
+  [/(?:मौसम|बारिश|तापमान|mausam|tapman)/i, ' weather forecast web app '],
+  [/(?:जिम|कसरत|व्यायाम|फिटनेस|kasrat|vyayam)/i, ' workout fitness calorie tracker web app '],
+  [/(?:चित्र|पेंटिंग|ड्राइंग|tasveer|chitra)/i, ' drawing canvas sketch web app '],
+  [/(?:गेम|खेल|बनाओ|बनाएं|banavo|banao|khelo)/i, ' playable game '],
+  [/(?:ऐप|एप्प|वेबसाइट)/i, ' web app '],
+  [/(?:रात|अंधेरा|नियॉन|raat|andhera)/i, ' neon night '],
+  [/(?:दिन|धूप|धुप|dhoop)/i, ' daylight sunny '],
+  [/(?:बारिश|बरसात|barsaat)/i, ' rain weather '],
+  // Spanish & Portuguese
+  [/(?:ciudad\s*abierta|crimen|pandilla|ladron|mafia|mundo\s*abierto)/i, ' open_world_gta crime city sandbox game '],
+  [/(?:coche|carro|auto|carreras|carrera|moto|conducir|corrida)/i, ' car racing supercar game '],
+  [/(?:disparos|pistola|tiroteo|guerra|armas|lucha|pelea|espada|luta|tiro)/i, ' shooter combat fighting game '],
+  [/(?:zombis|zumbis|supervivencia|bosque|monstruo|terror|floresta)/i, ' zombie survival horror game '],
+  [/(?:futbol|futebol|baloncesto|partido|deporte)/i, ' soccer football sports game '],
+  [/(?:avion|nave|espacio|espaco|cohete|volar)/i, ' flight plane space shooter game '],
+  [/(?:serpiente|cobra)/i, ' snake 2d game '],
+  [/(?:calculadora)/i, ' calculator web app '],
+  [/(?:notas|diario)/i, ' notes markdown web app '],
+  [/(?:temporizador|reloj|relogio)/i, ' timer stopwatch web app '],
+  [/(?:clima|tiempo|tempo)/i, ' weather forecast web app '],
+  [/(?:musica|bateria|piano|cancion)/i, ' beatmaker piano music web app '],
+  [/(?:dibujo|dibujar|pintar|desenho)/i, ' drawing paint web app '],
+  [/(?:juego|jugar|jogo)/i, ' playable game '],
+  [/(?:aplicacion|aplicativo)/i, ' web app '],
+  // French / German / Indonesian / Turkish / Arabic romanized
+  [/(?:voiture|course|bagnole|rennwagen|rennspiel|balap\s*mobil|araba\s*yarisi)/i, ' car racing supercar game '],
+  [/(?:ville\s*ouverte|kota\s*terbuka|suc\s*sehri)/i, ' open_world_gta crime city sandbox game '],
+  [/(?:tir|guerre|epee|kampf|schiessen|tembak|perang|savas)/i, ' shooter combat fighting game '],
+  [/(?:calculatrice|rechner|kalkulator|hesap\s*makinesi)/i, ' calculator web app '],
+  [/(?:meteo|wetter|cuaca|hava\s*durumu)/i, ' weather forecast web app '],
+  [/(?:jeu|spiel|permainan|oyun)/i, ' playable game '],
+];
+
+export function normalizeMultilingualPrompt(prompt: string): string {
+  const raw = (prompt || '').trim();
+  if (!raw) return '';
+  let semanticTail = '';
+  for (const [rx, tokens] of MULTILINGUAL_LEXICON) {
+    if (rx.test(raw)) {
+      semanticTail += tokens;
+    }
+  }
+  return `${raw} ${semanticTail}`.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
 const GAME_KEYWORDS: Array<{
   category: UniversalProjectCategory;
   subArchetype: UniversalSubArchetype;
@@ -142,15 +201,21 @@ const GAME_KEYWORDS: Array<{
     title: 'Hyper Brick Breaker',
   },
   {
+    category: 'sandbox',
+    subArchetype: 'open_world_gta',
+    rx: /\b(open_world_gta|gta(?:\s*[vvi0-9]+)?|grand\s*theft(?:\s*auto)?|vice\s*city|san\s*andreas|crime\s*city|desi\s*crime|gangster|mafia|free\s*roam\s*city|city\s*sandbox|chor\s*police|open[- ]?world\s*(?:city|action|crime|game))\b/i,
+    title: 'Neon Vice Open World',
+  },
+  {
     category: 'racing',
     subArchetype: 'supercar',
-    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|bike|driving|open[- ]world driv|lamborghini|ferrari|gta)\b/i,
+    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|bike|driving|open[- ]world driv|lamborghini|ferrari)\b/i,
     title: 'Apex Supercar Circuit',
   },
   {
     category: 'shooter',
     subArchetype: 'fps_shooter',
-    rx: /\b(fps|first[- ]?person shoot|sniper|call of duty|valorant|counter[- ]?strike)\b/i,
+    rx: /\b(fps|first[- ]?person shoot|sniper|call of duty|valorant|counter[- ]?strike|free\s*fire|pubg|bgmi)\b/i,
     title: 'Vanguard FPS Tactical Strike',
   },
   {
@@ -174,7 +239,7 @@ const GAME_KEYWORDS: Array<{
   {
     category: 'fighting',
     subArchetype: 'knight_duel',
-    rx: /\b(fight(?:ing|er)?|duel|brawl|arena|gladiator|knight|sword|samurai|ninja|martial|boxing|karate|spider[- ]?man|superhero|hero)\b/i,
+    rx: /\b(fight(?:ing|er)?|duel|brawl|arena|gladiator|knight|sword|samurai|ninja|martial|boxing|karate|spider[- ]?man|superhero|hero|wwe)\b/i,
     title: 'Titan Arena Combat',
   },
   {
@@ -297,7 +362,8 @@ function deriveNiceTitle(prompt: string, fallback: string): string {
       ''
     )
     .replace(/\b(please|right now|for me)\b/gi, '')
-    .replace(/[^\w\s-]/g, ' ')
+    .replace(/(?:बनाओ|बनाएं|banavo|banao)\s*$/iu, '')
+    .replace(/[^\p{L}\p{M}\p{N}\s-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return fallback;
@@ -309,10 +375,17 @@ function deriveNiceTitle(prompt: string, fallback: string): string {
     words.pop();
   }
   if (words.length === 0) return fallback;
-  if (words.length === 1 && words[0].length < 4) return fallback;
-  return words
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+  if (words.length === 1 && words[0].length < 3) return fallback;
+  const result = words
+    .map((w) => {
+      if (/^(gta|fps|tps|ai|vr|ar|f1|nba|fifa|rpg|3d|2d)$/i.test(w)) return w.toUpperCase();
+      return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+    })
     .join(' ');
+  if (/^GTA(?:\s+[0-9]+)?$/i.test(result)) {
+    return `${result} Open-World City`;
+  }
+  return result;
 }
 
 function detectColorPreference(
@@ -415,7 +488,7 @@ export function isIncrementalTweakPrompt(
   prevState?: UniversalProjectState | null
 ): boolean {
   if (!prevState) return false;
-  const lower = (prompt || '').trim().toLowerCase();
+  const lower = normalizeMultilingualPrompt(prompt);
   if (!lower) return true;
 
   // Explicit refinement phrases
@@ -425,16 +498,15 @@ export function isIncrementalTweakPrompt(
     ) &&
     !/\b(make|build|create)\s+(a|an|me)\b/.test(lower)
   ) {
-    // Still treat as fresh if user explicitly names a totally different game/app entity like "switch to chess game"
     const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
     const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
     if (matchedApp && matchedApp.category !== prevState.category) return false;
-    if (matchedGame && matchedGame.category !== prevState.category) return false;
+    if (matchedGame && (matchedGame.category !== prevState.category || matchedGame.subArchetype !== prevState.subArchetype)) return false;
     return true;
   }
 
   // Short modifier-only prompts ("rain", "faster", "hardcore", "sunset lighting", "combo multiplier")
-  const words = lower.split(/\s+/);
+  const words = (prompt || '').trim().toLowerCase().split(/\s+/);
   const modifierOnlyRx =
     /\b(rain|snow|mist|fog|night|sunset|daylight|dark mode|light mode|faster|turbo|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore)\b/;
   if (words.length <= 6 && modifierOnlyRx.test(lower)) {
@@ -454,7 +526,7 @@ export function parseUniversalPrompt(
   prevState?: UniversalProjectState | null
 ): UniversalProjectState {
   const text = (prompt || '').trim();
-  const lower = text.toLowerCase();
+  const lower = normalizeMultilingualPrompt(text);
 
   const incremental = isIncrementalTweakPrompt(text, prevState);
   const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
@@ -572,7 +644,7 @@ export function parseUniversalPrompt(
 
   const isFreshTopic = !incremental;
   const title = isFreshTopic
-    ? text.length > 3
+    ? text.length >= 3
       ? deriveNiceTitle(text, fallbackTitle)
       : fallbackTitle
     : prevState?.title || fallbackTitle;
@@ -629,7 +701,9 @@ export function parseUniversalPrompt(
     prevState?.cameraView &&
     !/\b(first[- ]?person|fps|chase|isometric|third[- ]?person)\b/.test(lower)
       ? prevState.cameraView
-      : inferAutoGameCamera(text || category);
+      : subArchetype === 'open_world_gta'
+        ? 'Third-Person'
+        : inferAutoGameCamera(lower || category);
 
   const upgradesSet = new Set<string>(incremental ? prevState?.upgrades || [] : []);
   if (incremental && prevState && text) {

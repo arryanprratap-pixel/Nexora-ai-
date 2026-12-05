@@ -12,15 +12,20 @@ import {
   Globe,
   Loader2,
   Maximize2,
+  Mic,
+  MicOff,
   Minimize2,
   Monitor,
   Play,
   Plus,
   RotateCcw,
+  Search,
   Send,
+  Settings,
   Smartphone,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { buildEngineWebPreviewHtml } from '../utils/enginePreviewBuilder';
 import {
@@ -51,6 +56,8 @@ const GAMES_STORAGE_KEY = 'nexora_games_v1';
 
 const DIFFICULTIES: GameDifficulty[] = ['Relaxed', 'Balanced', 'Hardcore'];
 
+type BuildTier = 'default' | 'plan' | 'max';
+
 const QUICK_REFINEMENTS_GAME = [
   'Add rain reflections and volumetric mist',
   'Add AI rivals and combo multiplier',
@@ -77,6 +84,13 @@ const QUICK_REFINEMENTS_VIDEO = [
   'Add rain particles and sunset golden hour lighting',
   'Switch to neon cyberpunk night palette',
   'Add emerald glowing boost trail FX',
+];
+
+const COMPOSER_STYLE_BOOSTERS = [
+  { label: 'GTA Open-World City', append: 'open world GTA style city with drivable cars & police chase' },
+  { label: 'Neon Rain Night', append: 'neon rain night atmosphere with reflections' },
+  { label: 'Sunny Coastal World', append: 'sunny coastal daylight environment' },
+  { label: 'Hindi / Hinglish Prompt', append: 'Desi open world action game' },
 ];
 
 export interface StudioLaunchRequest {
@@ -136,6 +150,17 @@ function formatCreationLabel(mode: StudioCreationMode): string {
   }
 }
 
+function formatRelativeTime(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Updated just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Updated ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Updated ${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `Updated ${diffDays}d ago`;
+}
+
 function loadSavedGames(): GeneratedGameProject[] {
   try {
     const raw = localStorage.getItem(GAMES_STORAGE_KEY);
@@ -180,6 +205,19 @@ function loadSavedGames(): GeneratedGameProject[] {
   }
 }
 
+interface SpeechRecognitionInstance {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstance;
+
 type StudioPane = 'builder' | 'preview' | 'code';
 
 export const GameStudioView: React.FC<GameStudioViewProps> = ({
@@ -204,22 +242,29 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     return first?.creationKind || 'game';
   });
   const [difficulty, setDifficulty] = useState<GameDifficulty>('Balanced');
-  const [speedMode, setSpeedMode] = useState<GameSpeedMode>('fast');
+  const [buildTier, setBuildTier] = useState<BuildTier>('default');
 
   const [studioPane, setStudioPane] = useState<StudioPane>('builder');
   const [selectedFileIndex, setSelectedFileIndex] = useState(0);
   const [deviceMode, setDeviceMode] = useState<'desktop' | 'mobile'>('desktop');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showSavedDrawer, setShowSavedDrawer] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showStylePopover, setShowStylePopover] = useState(false);
+  const [savedSearch, setSavedSearch] = useState('');
   const [publishOpen, setPublishOpen] = useState(false);
   const [restartCounter, setRestartCounter] = useState(0);
 
   const [isBuilding, setIsBuilding] = useState(false);
+  const [isListening, setIsListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const handledLaunchRef = useRef<number>(0);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+
+  const speedMode: GameSpeedMode = buildTier === 'max' ? 'quality' : 'fast';
 
   // Sync when opening a specific project from Creation History
   useEffect(() => {
@@ -261,6 +306,17 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
   const activeFile = projectFiles[selectedFileIndex] || projectFiles[0] || null;
 
+  const filteredSavedProjects = useMemo(() => {
+    const q = savedSearch.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.prompt.toLowerCase().includes(q) ||
+        (p.engine || '').toLowerCase().includes(q)
+    );
+  }, [projects, savedSearch]);
+
   const safePreviewHtml = useMemo(() => {
     if (!activeProject) return '';
     const projEngine = activeProject.engine || 'threejs';
@@ -301,13 +357,21 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isFullscreen) {
-        setIsFullscreen(false);
+      if (e.key === 'Escape') {
+        if (showSettingsModal) setShowSettingsModal(false);
+        else if (showStylePopover) setShowStylePopover(false);
+        else if (isFullscreen) setIsFullscreen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFullscreen]);
+  }, [isFullscreen, showSettingsModal, showStylePopover]);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, []);
 
   const handleModeChange = (nextMode: StudioCreationMode) => {
     setCreationKind(nextMode);
@@ -328,6 +392,43 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       setCreationKind('game2d');
     } else if (creationKind === 'webapp' || creationKind === 'game2d') {
       setCreationKind('game');
+    }
+  };
+
+  const handleToggleVoiceInput = () => {
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+    const win = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setError('Voice input is unavailable in this browser. Type your prompt in any language.');
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = navigator.language || 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript || '';
+        if (transcript.trim()) {
+          setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${transcript.trim()}` : transcript.trim()));
+        }
+      };
+      rec.onerror = () => setIsListening(false);
+      rec.onend = () => setIsListening(false);
+      recognitionRef.current = rec;
+      setError(null);
+      setIsListening(true);
+      rec.start();
+    } catch {
+      setIsListening(false);
     }
   };
 
@@ -357,17 +458,24 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       (baseProject?.cameraView && baseProject.cameraView !== 'Auto'
         ? baseProject.cameraView
         : inferAutoGameCamera(rawPrompt));
-    const targetDiff = overrideSpec?.diff ?? difficulty;
+    const targetDiff =
+      overrideSpec?.diff ?? (buildTier === 'max' && difficulty === 'Balanced' ? 'Balanced' : difficulty);
 
     setError(null);
     setIsBuilding(true);
     setShowSavedDrawer(false);
+    setShowStylePopover(false);
     setPrompt('');
 
     try {
+      const enrichedPrompt =
+        buildTier === 'plan' && !isIncremental
+          ? `${rawPrompt} (multi-feature structured progression & atmospheric lighting)`
+          : rawPrompt;
+
       const response = synthesizeUniversalProject(
         {
-          prompt: rawPrompt,
+          prompt: enrichedPrompt,
           engine: chosenEngine,
           creationKind: chosenMode,
           difficulty: targetDiff,
@@ -443,9 +551,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       setStudioPane('preview');
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to compile build. Please try again.'
+        err instanceof Error ? err.message : 'Unable to compile build. Please try again.'
       );
     } finally {
       setIsBuilding(false);
@@ -518,7 +624,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         document.execCommand('copy');
         ta.remove();
       } catch {
-        // Ignore fallback copy restrictions in sandboxed environments
+        // Ignore fallback copy restrictions
       }
     }
     setCopiedCode(true);
@@ -599,6 +705,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const currentEngine = activeProject?.engine || targetEngine;
   const currentMode = activeProject?.creationKind || creationKind;
   const supportsWebPreview = Boolean(activeProject);
+  const isUpdatingActive =
+    Boolean(activeProject) &&
+    (!prompt.trim() || isIncrementalTweakPrompt(prompt, activeProject!.projectState));
 
   const quickChips =
     currentMode === 'webapp'
@@ -609,6 +718,180 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           ? QUICK_REFINEMENTS_2D
           : QUICK_REFINEMENTS_GAME;
 
+  const renderComposerCard = (variant: 'hero' | 'docked') => (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        handleBuild();
+      }}
+      className="relative w-full"
+    >
+      {error && (
+        <div className="mb-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-600 dark:text-red-300">
+          {error}
+        </div>
+      )}
+
+      {showStylePopover && (
+        <div className="absolute bottom-full left-0 z-30 mb-2 w-72 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-[#111827]">
+          <div className="mb-1.5 flex items-center justify-between px-1.5">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              Quick Worlds & Modes
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowStylePopover(false)}
+              className="rounded-md p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              aria-label="Close quick styles"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="grid gap-1">
+            {COMPOSER_STYLE_BOOSTERS.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => {
+                  setPrompt((prev) => (prev.trim() ? `${prev.trim()}, ${item.append}` : item.append));
+                  setShowStylePopover(false);
+                }}
+                className="rounded-xl px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="rounded-3xl bg-gradient-to-r from-blue-500/45 via-purple-500/35 to-cyan-400/45 p-[1.5px] shadow-md shadow-indigo-500/5">
+        <div className="rounded-[22.5px] bg-white p-3 sm:p-3.5 dark:bg-[#101726]">
+          <textarea
+            rows={variant === 'hero' ? 3 : 2}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleBuild();
+              }
+            }}
+            placeholder={
+              activeProject
+                ? 'Type a new game/app in any language (e.g. "GTA 6", "कार रेसिंग गेम बनाओ") OR an update ("Add rain", "Dark mode")...'
+                : 'Describe any 3D game, GTA open world, 2D arcade, or web app in any language...'
+            }
+            aria-label="Universal game and web app builder prompt"
+            className="w-full resize-none bg-transparent px-1 py-0.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+          />
+
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+            {/* Left Composer Controls: + Add Style, Default/Plan/Max, Studio Settings Trigger */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowStylePopover((s) => !s)}
+                aria-label="Add world style or inspiration"
+                title="Add quick style"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+
+              <div
+                role="group"
+                aria-label="Build detail tier"
+                className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700/80 dark:bg-slate-900"
+              >
+                {(
+                  [
+                    { id: 'default', label: 'Default' },
+                    { id: 'plan', label: 'Plan' },
+                    { id: 'max', label: 'Max' },
+                  ] as const
+                ).map((tier) => {
+                  const active = buildTier === tier.id;
+                  return (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      onClick={() => setBuildTier(tier.id)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                          : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {tier.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(true)}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Settings className="h-3 w-3" />
+                <span>
+                  {getEngineSpec(targetEngine).shortLabel} · {formatCreationLabel(creationKind)}
+                </span>
+              </button>
+            </div>
+
+            {/* Right Composer Actions: Voice Mic + Sparkle Submit */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {activeProject && (
+                <button
+                  type="button"
+                  onClick={handleNewGameSession}
+                  className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">New</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleToggleVoiceInput}
+                aria-label={isListening ? 'Stop voice dictation' : 'Voice prompt input'}
+                title={isListening ? 'Listening... Tap to stop' : 'Speak prompt in any language'}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                  isListening
+                    ? 'border-red-500 bg-red-500/15 text-red-500 animate-pulse'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              </button>
+
+              <button
+                type="submit"
+                disabled={!prompt.trim() || isBuilding}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-95 disabled:opacity-45 whitespace-nowrap shrink-0"
+              >
+                {isBuilding ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Building...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-3.5 w-3.5" />
+                    <span>{isUpdatingActive ? 'Update Build' : 'Build'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </form>
+  );
+
   return (
     <div
       className={
@@ -617,8 +900,8 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           : 'flex h-full w-full min-w-0 flex-col overflow-hidden bg-slate-50 dark:bg-[#090D16]'
       }
     >
-      {/* Single-Pane Studio Top Bar */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-5 dark:border-slate-800/80 dark:bg-[#0D1321]">
+      {/* Top Studio Bar */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-1.5 sm:gap-2 border-b border-slate-200 bg-white px-2 sm:px-5 dark:border-slate-800/80 dark:bg-[#0D1321]">
         <div className="hidden sm:flex min-w-0 items-center gap-2">
           {studioPane !== 'builder' && (
             <button
@@ -634,9 +917,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               <span>Builder</span>
             </button>
           )}
-          <Gamepad2 className="h-4 w-4 shrink-0 text-indigo-600 dark:text-cyan-400" />
+          <Gamepad2 className="h-4 w-4 shrink-0 text-blue-600 dark:text-cyan-400" />
           <span className="truncate font-display text-xs font-semibold text-slate-900 dark:text-white sm:text-sm">
-            {activeProject ? activeProject.title : 'AI Game & App Builder'}
+            {activeProject ? activeProject.title : 'AI 3D Game Studio'}
           </span>
         </div>
 
@@ -660,7 +943,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
             <span>Builder</span>
           </button>
 
@@ -676,7 +959,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             }`}
           >
-            <Eye className="h-3.5 w-3.5" />
+            <Eye className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
             <span>Preview</span>
           </button>
 
@@ -692,7 +975,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             }`}
           >
-            <Code2 className="h-3.5 w-3.5" />
+            <Code2 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
             <span>Code</span>
           </button>
         </div>
@@ -705,7 +988,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               onClick={() => setPublishOpen(true)}
               aria-label="Publish website to GitHub"
               title="Publish to GitHub Pages"
-              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-1 sm:px-2.5 text-xs font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-1.5 sm:px-2 sm:py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
             >
               <Globe className="h-3.5 w-3.5" />
               <span className="hidden md:inline">Publish</span>
@@ -718,29 +1001,33 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 type="button"
                 onClick={() => setShowSavedDrawer((s) => !s)}
                 aria-label="Saved builds"
-                className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 sm:px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 sm:px-2 text-xs font-medium transition-colors whitespace-nowrap ${
                   showSavedDrawer
-                    ? 'border-indigo-500 bg-indigo-500/10 text-indigo-700 dark:text-cyan-300'
+                    ? 'border-blue-500 bg-blue-500/10 text-blue-700 dark:text-cyan-300'
                     : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
                 }`}
               >
                 <FolderOpen className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Saved ({projects.length})</span>
+                <span className="hidden sm:inline">My Builds ({projects.length})</span>
                 <span className="sm:hidden">{projects.length}</span>
               </button>
               <button
                 type="button"
                 onClick={handleNewGameSession}
                 aria-label="New Build"
-                className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 sm:px-2.5 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap ${
-                  activeProject
-                    ? 'border-indigo-500/60 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-cyan-500/50 dark:bg-cyan-500/15 dark:text-cyan-300 dark:hover:bg-cyan-500/25'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
-                }`}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1.5 sm:px-2 sm:py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span className="sm:hidden">New</span>
                 <span className="hidden sm:inline">New Build</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(true)}
+                aria-label="Studio settings"
+                title="Studio Settings (Engine, Mode, Tuning)"
+                className="rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Settings className="h-3.5 w-3.5" />
               </button>
             </>
           ) : (
@@ -796,7 +1083,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                   onClick={handleCopyCode}
                   aria-label="Copy Code"
                   title="Copy Code"
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 rounded-lg border p-1.5 sm:px-2 sm:py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                     copiedCode
                       ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
@@ -805,7 +1092,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                   {copiedCode ? (
                     <>
                       <Check className="h-3.5 w-3.5" />
-                      <span>Copied!</span>
+                      <span className="hidden sm:inline">Copied!</span>
                     </>
                   ) : (
                     <>
@@ -823,7 +1110,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                     onClick={handleDownloadProject}
                     aria-label="Download project file"
                     title={`Download .${activeEngineSpec.fileExt}`}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1.5 sm:px-2 sm:py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span className="hidden md:inline">.{activeEngineSpec.fileExt}</span>
@@ -850,209 +1137,219 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
       {/* SINGLE PANE CONTENT */}
       {studioPane === 'builder' && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {/* Spec Selector Strip */}
-          <div className="border-b border-slate-200/80 bg-white/70 px-4 py-2.5 dark:border-slate-800/80 dark:bg-[#0D1321]/70 sm:px-6">
-            <div className="mx-auto grid max-w-4xl grid-cols-2 gap-2 sm:grid-cols-4">
-              <div>
-                <label
-                  htmlFor="game-mode"
-                  className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
-                >
-                  Creation
-                </label>
-                <select
-                  id="game-mode"
-                  value={creationKind}
-                  onChange={(e) => handleModeChange(e.target.value as StudioCreationMode)}
-                  className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                >
-                  <option value="game">3D Game</option>
-                  <option value="game2d">2D Game</option>
-                  <option value="webapp">Functional Web App</option>
-                  <option value="video3d">3D Video / Cutscene</option>
-                </select>
-              </div>
-              <div>
-                <label
-                  htmlFor="game-engine"
-                  className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
-                >
-                  Engine
-                </label>
-                <select
-                  id="game-engine"
-                  value={targetEngine}
-                  onChange={(e) => handleEngineChange(e.target.value as GameTargetEngine)}
-                  className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                >
-                  {GAME_ENGINE_CATALOG.map((eng) => (
-                    <option key={eng.id} value={eng.id}>
-                      {eng.shortLabel}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label
-                  htmlFor="game-difficulty"
-                  className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
-                >
-                  Tuning
-                </label>
-                <select
-                  id="game-difficulty"
-                  value={difficulty}
-                  onChange={(e) => setDifficulty(e.target.value as GameDifficulty)}
-                  className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                >
-                  {DIFFICULTIES.map((diff) => (
-                    <option key={diff} value={diff}>
-                      {diff}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label
-                  htmlFor="game-speed"
-                  className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
-                >
-                  Build Speed
-                </label>
-                <select
-                  id="game-speed"
-                  value={speedMode}
-                  onChange={(e) => setSpeedMode(e.target.value as GameSpeedMode)}
-                  className="mt-0.5 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                >
-                  <option value="fast">Instant Local (Free)</option>
-                  <option value="quality">Pro Detail (Free)</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* Scrollable Builder Area */}
-          <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-            <div className="mx-auto max-w-3xl space-y-4">
-              {showSavedDrawer ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                      Saved Builds
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-gradient-to-b from-slate-50 via-white to-slate-100/70 dark:from-[#090D16] dark:via-[#0B101D] dark:to-[#080C14]">
+          {showSavedDrawer ? (
+            <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+              <div className="mx-auto max-w-3xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                      Your Builds
                     </h2>
-                    <button
-                      type="button"
-                      onClick={() => setShowSavedDrawer(false)}
-                      className="text-xs font-medium text-indigo-600 hover:underline dark:text-cyan-400"
-                    >
-                      Close
-                    </button>
-                  </div>
-                  {projects.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-800">
-                      <p className="text-sm text-slate-500 dark:text-slate-400">
-                        No saved builds yet. Pick a preset or describe any game or app below.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="grid gap-2.5 sm:grid-cols-2">
-                      {projects.map((proj) => {
-                        const isCurrent = proj.id === activeProject?.id;
-                        const projSpec = getEngineSpec(proj.engine);
-                        return (
-                          <div
-                            key={proj.id}
-                            className={`flex items-center justify-between gap-2 rounded-xl border p-3.5 transition-colors ${
-                              isCurrent
-                                ? 'border-indigo-500 bg-indigo-50/70 dark:border-cyan-500/60 dark:bg-cyan-500/10'
-                                : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-[#101726] dark:hover:bg-[#141d30]'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveProjectId(proj.id);
-                                setTargetEngine(proj.engine || 'threejs');
-                                setCreationKind(proj.creationKind || 'game');
-                                setDifficulty(proj.difficulty);
-                                setSelectedFileIndex(0);
-                                setShowSavedDrawer(false);
-                                setRestartCounter((c) => c + 1);
-                              }}
-                              className="min-w-0 flex-1 text-left"
-                            >
-                              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                                {proj.title}
-                              </p>
-                              <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                                {projSpec.shortLabel} · {formatCreationLabel(proj.creationKind || 'game')} · {proj.quality.lineCount} lines
-                              </p>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteProject(proj.id)}
-                              aria-label={`Delete ${proj.title}`}
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-red-500/10 hover:text-red-500 shrink-0"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ) : !activeProject ? (
-                <div className="space-y-5 pt-2">
-                  <div className="text-center">
-                    <h1 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
-                      {creationKind === 'webapp'
-                        ? 'Build Functional Web Apps — 100% Free & Local'
-                        : creationKind === 'game2d'
-                          ? 'Build 60fps HTML5 2D Games Instantly'
-                          : creationKind === 'video3d'
-                            ? `Create 3D Videos in ${getEngineSpec(targetEngine).shortLabel}`
-                            : `Build Playable 3D Games & Apps (${getEngineSpec(targetEngine).shortLabel})`}
-                    </h1>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400 sm:text-sm">
-                      Zero credits required. Synthesize complete single-file 3D games, 2D arcade games, interactive calculators/beat makers/dashboards, or Blender Python scripts with instant live preview.
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      All games & web apps saved locally on this device
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowSavedDrawer(false)}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    Close
+                  </button>
+                </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={savedSearch}
+                    onChange={(e) => setSavedSearch(e.target.value)}
+                    placeholder="Search for a build..."
+                    aria-label="Search saved builds"
+                    className="w-full rounded-2xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-[#101726] dark:text-white"
+                  />
+                </div>
+
+                {filteredSavedProjects.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-800">
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      {projects.length === 0
+                        ? 'No builds saved yet. Create a 3D game, GTA city, or web app below.'
+                        : 'No builds matched your search.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200/80 overflow-hidden rounded-2xl border border-slate-200 bg-white dark:divide-slate-800/80 dark:border-slate-800 dark:bg-[#101726]">
+                    {filteredSavedProjects.map((proj) => {
+                      const isCurrent = proj.id === activeProject?.id;
+                      const projSpec = getEngineSpec(proj.engine);
+                      return (
+                        <div
+                          key={proj.id}
+                          className={`flex items-center justify-between gap-3 px-4 py-3 transition-colors ${
+                            isCurrent
+                              ? 'bg-blue-50/70 dark:bg-cyan-500/10'
+                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveProjectId(proj.id);
+                              setTargetEngine(proj.engine || 'threejs');
+                              setCreationKind(proj.creationKind || 'game');
+                              setDifficulty(proj.difficulty);
+                              setSelectedFileIndex(0);
+                              setShowSavedDrawer(false);
+                              setRestartCounter((c) => c + 1);
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          >
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400">
+                              <Sparkles className="h-4 w-4" />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
+                                {proj.title}
+                              </span>
+                              <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                {projSpec.shortLabel} · {formatCreationLabel(proj.creationKind || 'game')} · {formatRelativeTime(proj.updatedAt)}
+                              </span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProject(proj.id)}
+                            aria-label={`Delete ${proj.title}`}
+                            className="rounded-lg p-2 text-slate-400 hover:bg-red-500/10 hover:text-red-500 shrink-0"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : !activeProject ? (
+            /* Empty / Hero Landing State inspired by Google AI Studio Clean Canvas */
+            <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+              <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center space-y-6">
+                <div className="flex flex-col items-center text-center">
+                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-700/80 dark:bg-[#101726]">
+                    <Sparkles className="h-5 w-5 text-blue-600 dark:text-cyan-400" />
+                  </div>
+                  <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-4xl">
+                    {creationKind === 'webapp'
+                      ? 'Build web apps in seconds'
+                      : creationKind === 'game2d'
+                        ? 'Build 60fps 2D arcade games'
+                        : creationKind === 'video3d'
+                          ? 'Direct interactive 3D scenes'
+                          : 'Build your ideas in 3D'}
+                  </h1>
+                  <p className="mt-2 max-w-xl text-xs leading-relaxed text-slate-500 dark:text-slate-400 sm:text-sm">
+                    Type in any language — English, Hindi, Hinglish, Spanish, or French. Synthesize complete 3D open-world cities, games, and web apps with zero credits.
+                  </p>
+                </div>
+
+                {/* Iridescent Ringed Hero Composer */}
+                {renderComposerCard('hero')}
+
+                {/* Horizontal Quick-Start Suggestion Chips */}
+                <div className="w-full space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Quick-start templates
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowSettingsModal(true)}
+                      className="text-xs font-medium text-blue-600 hover:underline dark:text-cyan-400 sm:hidden"
+                    >
+                      Engine: {getEngineSpec(targetEngine).shortLabel}
+                    </button>
+                  </div>
+                  <div className="flex gap-2 overflow-x-auto pb-1">
                     {GAME_STUDIO_PRESETS.map((preset) => (
                       <button
                         key={preset.id}
                         type="button"
                         disabled={isBuilding}
                         onClick={() => handleLaunchPreset(preset)}
-                        className="rounded-2xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-indigo-500/60 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-800 dark:bg-[#101726] dark:hover:border-cyan-500/50 dark:hover:bg-[#141d30]"
+                        className="group inline-flex shrink-0 items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-left transition-all hover:border-blue-500/50 hover:shadow-xs disabled:opacity-50 dark:border-slate-800 dark:bg-[#101726] dark:hover:border-cyan-500/50"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                            {preset.title}
-                          </span>
-                          <span className="text-xs font-medium text-indigo-600 dark:text-cyan-400 whitespace-nowrap">
-                            {preset.genre}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                          {getEngineSpec(preset.engine || targetEngine).shortLabel} · Zero-Credit Instant Build
-                        </p>
+                        <Sparkles className="h-3.5 w-3.5 text-blue-500 dark:text-cyan-400 shrink-0" />
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                          {preset.title}
+                        </span>
+                        <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                          {preset.genre}
+                        </span>
                       </button>
                     ))}
                   </div>
                 </div>
-              ) : (
-                <div className="space-y-4">
+
+                {/* Recent Builds Preview Row */}
+                {projects.length > 0 && (
+                  <div className="w-full space-y-2 pt-2">
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        Recent builds
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowSavedDrawer(true)}
+                        className="text-xs font-medium text-blue-600 hover:underline dark:text-cyan-400"
+                      >
+                        View all ({projects.length})
+                      </button>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {projects.slice(0, 4).map((proj) => (
+                        <button
+                          key={proj.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveProjectId(proj.id);
+                            setTargetEngine(proj.engine || 'threejs');
+                            setCreationKind(proj.creationKind || 'game');
+                            setStudioPane('preview');
+                          }}
+                          className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left transition-colors hover:border-blue-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#101726] dark:hover:bg-[#141d30]"
+                        >
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400">
+                            <Gamepad2 className="h-4 w-4" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-semibold text-slate-900 dark:text-white">
+                              {proj.title}
+                            </span>
+                            <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-slate-400">
+                              {getEngineSpec(proj.engine).shortLabel} · {formatRelativeTime(proj.updatedAt)}
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* Active Project Workspace (Conversation + Quick Upgrade Chips + Docked Composer) */
+            <>
+              <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+                <div className="mx-auto max-w-3xl space-y-4">
                   {activeProject.turns.map((turn) => (
                     <div
                       key={turn.id}
                       className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                         turn.role === 'user'
-                          ? 'ml-8 bg-gradient-to-br from-indigo-600 to-blue-600 text-white'
+                          ? 'ml-8 bg-gradient-to-br from-blue-600 to-indigo-600 text-white'
                           : 'mr-6 border border-slate-200 bg-white text-slate-800 dark:border-slate-800 dark:bg-[#101726] dark:text-slate-100'
                       }`}
                     >
@@ -1078,7 +1375,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setStudioPane('preview')}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:opacity-95 whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:opacity-95 whitespace-nowrap"
                         >
                           <Play className="h-3.5 w-3.5 fill-current" />
                           <span>Open Preview</span>
@@ -1116,19 +1413,10 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           <Globe className="h-3.5 w-3.5" />
                           <span>Publish Website</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={handleNewGameSession}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-cyan-500/40 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20 whitespace-nowrap"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>New Build</span>
-                        </button>
                       </div>
                     </div>
                   </div>
 
-                  {/* Quick Iterative Chips */}
                   {!isBuilding && (
                     <div>
                       <p className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -1140,7 +1428,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                             key={chip}
                             type="button"
                             onClick={() => handleBuild({ promptText: chip })}
-                            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-cyan-500/40 dark:hover:bg-slate-800"
+                            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-cyan-500/40 dark:hover:bg-slate-800"
                           >
                             {chip}
                           </button>
@@ -1148,102 +1436,15 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                       </div>
                     </div>
                   )}
-                </div>
-              )}
-              <div ref={chatEndRef} />
-            </div>
-          </div>
-
-          {/* Prompt Composer */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleBuild();
-            }}
-            className="border-t border-slate-200 bg-white/95 px-4 py-3 dark:border-slate-800/80 dark:bg-[#0D1321]/95 sm:px-6"
-          >
-            <div className="mx-auto max-w-3xl">
-              {error && (
-                <div className="mb-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-600 dark:text-red-300">
-                  {error}
-                </div>
-              )}
-              <div className="rounded-2xl border border-slate-300 bg-slate-50 p-2.5 focus-within:border-indigo-500 dark:border-slate-700/80 dark:bg-[#131B2E]">
-                <textarea
-                  rows={2}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      handleBuild();
-                    }
-                  }}
-                  placeholder={
-                    activeProject
-                      ? `Type a new game/app (e.g. "3D supercar racing", "Workout tracker") OR an update ("Add rain", "Dark mode")...`
-                      : creationKind === 'webapp'
-                        ? 'Describe any web app (e.g. "Scientific calculator", "Beat maker", "Pomodoro timer", "Markdown notes", "Workout log")...'
-                        : creationKind === 'game2d'
-                          ? 'Describe any 2D Canvas game (snake, flappy bird, brick breaker, space shooter, platformer)...'
-                          : creationKind === 'video3d'
-                            ? `Describe your 3D video/cutscene for ${getEngineSpec(targetEngine).shortLabel}...`
-                            : `Describe any 3D game or app (racing, FPS shooter, soccer, zombie survival, calculator, piano)...`
-                  }
-                  aria-label="Universal game and web app builder prompt"
-                  className="min-h-[48px] w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
-                />
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span className="truncate">
-                      {activeProject && (!prompt.trim() || isIncrementalTweakPrompt(prompt, activeProject.projectState))
-                        ? `Updating ${activeEngineSpec.shortLabel} build · Zero credits`
-                        : `${getEngineSpec(targetEngine).label} · ${formatCreationLabel(creationKind)} · Free`}
-                    </span>
-                    {activeProject && (
-                      <button
-                        type="button"
-                        onClick={handleNewGameSession}
-                        className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 dark:border-cyan-500/40 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20 whitespace-nowrap shrink-0"
-                      >
-                        <Plus className="h-3 w-3" />
-                        <span>New Build</span>
-                      </button>
-                    )}
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={!prompt.trim() || isBuilding}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-opacity hover:opacity-95 disabled:opacity-45 whitespace-nowrap shrink-0"
-                  >
-                    {isBuilding ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        <span>Building...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send className="h-3.5 w-3.5" />
-                        <span>
-                          {activeProject && (!prompt.trim() || isIncrementalTweakPrompt(prompt, activeProject.projectState))
-                            ? 'Update Build'
-                            : prompt.trim()
-                              ? 'Generate Build'
-                              : creationKind === 'webapp'
-                                ? 'Build Web App'
-                                : creationKind === 'game2d'
-                                  ? 'Build 2D Game'
-                                  : creationKind === 'video3d'
-                                    ? 'Build 3D Video'
-                                    : 'Build 3D Game'}
-                        </span>
-                      </>
-                    )}
-                  </button>
+                  <div ref={chatEndRef} />
                 </div>
               </div>
-            </div>
-          </form>
+
+              <div className="border-t border-slate-200/80 bg-white/95 px-4 py-3 dark:border-slate-800/80 dark:bg-[#0D1321]/95 sm:px-6">
+                <div className="mx-auto max-w-3xl">{renderComposerCard('docked')}</div>
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1279,7 +1480,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               <button
                 type="button"
                 onClick={() => setStudioPane('builder')}
-                className="mt-3 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white"
+                className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
               >
                 Go to Builder
               </button>
@@ -1301,7 +1502,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                     onClick={() => setSelectedFileIndex(idx)}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-mono transition-colors whitespace-nowrap ${
                       selected
-                        ? 'bg-indigo-600 text-white'
+                        ? 'bg-blue-600 text-white'
                         : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
                     }`}
                   >
@@ -1353,6 +1554,113 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 No source code generated yet. Build a game or web app in the Builder tab first.
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Studio Settings Modal (Engine, Mode, Tuning — inspired by AI Studio Settings sheet) */}
+      {showSettingsModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Studio settings"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-[#0D1321]">
+            <div className="flex items-center justify-between pb-3">
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Studio settings
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                aria-label="Close studio settings"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label
+                  htmlFor="game-engine"
+                  className="block text-xs font-medium text-slate-500 dark:text-slate-400"
+                >
+                  Select engine to build with
+                </label>
+                <select
+                  id="game-engine"
+                  value={targetEngine}
+                  onChange={(e) => handleEngineChange(e.target.value as GameTargetEngine)}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  {GAME_ENGINE_CATALOG.map((eng) => (
+                    <option key={eng.id} value={eng.id}>
+                      {eng.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="game-mode"
+                  className="block text-xs font-medium text-slate-500 dark:text-slate-400"
+                >
+                  Creation mode
+                </label>
+                <select
+                  id="game-mode"
+                  value={creationKind}
+                  onChange={(e) => handleModeChange(e.target.value as StudioCreationMode)}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="game">3D Game</option>
+                  <option value="game2d">2D Game</option>
+                  <option value="webapp">Functional Web App</option>
+                  <option value="video3d">3D Video / Cutscene</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="game-difficulty"
+                  className="block text-xs font-medium text-slate-500 dark:text-slate-400"
+                >
+                  Gameplay tuning
+                </label>
+                <select
+                  id="game-difficulty"
+                  value={difficulty}
+                  onChange={(e) => setDifficulty(e.target.value as GameDifficulty)}
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  {DIFFICULTIES.map((diff) => (
+                    <option key={diff} value={diff}>
+                      {diff}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
+                <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  100% Free · Zero Credits
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  All 3D games, open-world GTA cities, 2D arcade games, and web apps are synthesized locally with zero credit usage in any language.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="w-full rounded-xl bg-blue-600 py-2.5 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                Done
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -15,6 +15,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   ArrowLeft,
+  Box,
   Camera,
   Check,
   Code2,
@@ -89,6 +90,8 @@ import {
 } from '../utils/prismaProAssets';
 import { PrismaOutlinerPanel } from './PrismaOutlinerPanel';
 import { PrismaInspectorPanels } from './PrismaInspectorPanels';
+import { FreeAssetLibraryModal } from './FreeAssetLibraryModal';
+import type { FreeAssetItem } from '../utils/assetLibraryLogic';
 
 export interface PrismaStudioViewProps {
   standalone?: boolean;
@@ -192,6 +195,7 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
   const [isRecordingVideo, setIsRecordingVideo] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [blenderModalOpen, setBlenderModalOpen] = useState(false);
+  const [assetLibraryOpen, setAssetLibraryOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   // Three.js Refs
@@ -1411,15 +1415,8 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
   // ---------------------------------------------------------
   // 4. IMPORT HANDLERS (.GLB/.GLTF/.OBJ/.STL, .JSON, TEXTURE)
   // ---------------------------------------------------------
-  const handleModelFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const ext = file.name.split('.').pop()?.toLowerCase() || '';
-    const baseName = file.name.replace(/\.[^.]+$/, '');
-    const buffer = await file.arrayBuffer();
-
-    const registerImportedRoot = (obj: THREE.Object3D) => {
+  const registerImportedObject = useCallback(
+    (obj: THREE.Object3D, displayName: string) => {
       // Auto-center and normalize scale to ~2m max dimension
       const box = new THREE.Box3().setFromObject(obj);
       const size = new THREE.Vector3();
@@ -1434,8 +1431,8 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       const wrapper = new THREE.Group();
       wrapper.add(obj);
 
-      const newNode = createPrismaNode('cube', nodes.length + 1, {
-        name: baseName,
+      const newNode = createPrismaNode('cube', nodesRef.current.length + 1, {
+        name: displayName,
         kind: 'imported',
         position: [0, 0, 0],
         scale: [1, 1, 1],
@@ -1443,19 +1440,47 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       importedAssetMapRef.current.set(newNode.id, wrapper);
       commitNodes((prev) => [...prev, newNode]);
       setSelectedId(newNode.id);
-      flashNotice(`Imported ${file.name} into scene`);
-    };
+      flashNotice(`Imported ${displayName} into scene`);
+    },
+    [commitNodes, flashNotice]
+  );
+
+  const handleImportGlbBuffer = useCallback(
+    (buffer: ArrayBuffer, item: FreeAssetItem) => {
+      const loader = new GLTFLoader();
+      loader.parse(
+        buffer,
+        '',
+        (gltf) => registerImportedObject(gltf.scene, item.name),
+        () => flashNotice(`Could not parse ${item.name} .GLB archive.`)
+      );
+    },
+    [flashNotice, registerImportedObject]
+  );
+
+  const handleModelFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const baseName = file.name.replace(/\.[^.]+$/, '');
+    const buffer = await file.arrayBuffer();
 
     try {
       if (ext === 'glb' || ext === 'gltf') {
         const loader = new GLTFLoader();
-        loader.parse(buffer, '', (gltf) => registerImportedRoot(gltf.scene), () => {
-          flashNotice('Could not parse GLB/GLTF file.');
-        });
+        loader.parse(
+          buffer,
+          '',
+          (gltf) => registerImportedObject(gltf.scene, baseName),
+          () => {
+            flashNotice('Could not parse GLB/GLTF file.');
+          }
+        );
       } else if (ext === 'obj') {
         const text = new TextDecoder().decode(buffer);
         const obj = new OBJLoader().parse(text);
-        registerImportedRoot(obj);
+        registerImportedObject(obj, baseName);
       } else if (ext === 'stl') {
         const geo = new STLLoader().parse(buffer);
         geo.computeVertexNormals();
@@ -1463,7 +1488,7 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
           geo,
           new THREE.MeshStandardMaterial({ color: '#CBD5E1', roughness: 0.45, metalness: 0.35 })
         );
-        registerImportedRoot(mesh);
+        registerImportedObject(mesh, baseName);
       } else {
         flashNotice('Unsupported 3D format. Use .glb, .gltf, .obj, or .stl.');
       }
@@ -1811,8 +1836,21 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
           </div>
         </div>
 
-        {/* Right Actions: Import, Export, Second-Site Direct Launch */}
+        {/* Right Actions: Free 3D Assets, Import, Export, Second-Site Direct Launch */}
         <div className="flex items-center gap-1.5 relative">
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu('none');
+              setAssetLibraryOpen(true);
+            }}
+            aria-label="Browse Free 3D Assets (Sketchfab and BlendSwap)"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-emerald-500/40 text-xs font-semibold text-emerald-300 cursor-pointer"
+          >
+            <Box className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="hidden md:inline">Free 3D Assets</span>
+          </button>
+
           {/* Import Dropdown */}
           <div className="relative">
             <button
@@ -1824,7 +1862,18 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
               <span className="hidden md:inline">Import</span>
             </button>
             {openMenu === 'import' && (
-              <div className="absolute right-0 mt-1.5 w-52 py-1.5 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl z-50 text-xs">
+              <div className="absolute right-0 mt-1.5 w-60 py-1.5 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl z-50 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu('none');
+                    setAssetLibraryOpen(true);
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-800 text-emerald-300 font-semibold cursor-pointer"
+                >
+                  Free 3D Library (Sketchfab · BlendSwap)
+                </button>
+                <div className="my-1 border-t border-slate-800" />
                 <button
                   type="button"
                   onClick={() => modelImportInputRef.current?.click()}
@@ -2506,6 +2555,12 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
           </div>
         </div>
       )}
+      <FreeAssetLibraryModal
+        open={assetLibraryOpen}
+        onClose={() => setAssetLibraryOpen(false)}
+        contextLabel="Blender / Prisma 3D"
+        onImportGlb={handleImportGlbBuffer}
+      />
     </div>
   );
 };

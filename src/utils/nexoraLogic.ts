@@ -2119,6 +2119,17 @@ export const GAME_STUDIO_PRESETS: GamePresetSpec[] = [
       'Build a sculpted reflective HTML5 2D Canvas arcade space shooter with laser blasters, enemy drone waves, explosion particles, combo multiplier, synthesized laser SFX, and responsive touch joystick + fire button.',
   },
   {
+    id: 'open-world-crime-city',
+    title: 'Neon Vice Crime City',
+    genre: '3D Open World',
+    creationKind: 'game',
+    engine: 'threejs',
+    cameraView: 'Third-Person',
+    difficulty: 'Balanced',
+    prompt:
+      'Build an ultra-realistic 3D GTA style open-world action city with walkable streets, enterable sculpted sports cars, AI police chase cruisers, wanted stars, cash missions, blaster combat, minimap radar, and touch controls.',
+  },
+  {
     id: 'beat-sequencer-app',
     title: 'Beat Sequencer & Synth',
     genre: 'Web App',
@@ -2290,16 +2301,18 @@ export function repairGeneratedThreeJsHtml(html: string): string {
     'audioContext?.$1('
   );
 
-  // 8. Remove orphan unused <canvas id="..."></canvas> when WebGLRenderer creates its own canvas
+  // 8. Remove orphan unused <canvas id="..."></canvas> when WebGLRenderer creates its own canvas (preserve HUD minimaps)
   if (/new\s+THREE\.WebGLRenderer\s*\(\s*\{(?![^}]*\bcanvas\s*:)/i.test(safeHtml)) {
-    safeHtml = safeHtml.replace(/<canvas\b[^>]*>\s*<\/canvas>/gi, '');
+    safeHtml = safeHtml.replace(/<canvas\b[^>]*>\s*<\/canvas>/gi, (match) =>
+      /gta-minimap/i.test(match) ? match : ''
+    );
   }
 
-  // 9. Ensure HUD overlays stay above the WebGL canvas
+  // 9. Ensure HUD overlays stay above the WebGL canvas without overriding HUD minimap positioning
   if (!safeHtml.includes('/* nx-layer-fix */') && /<\/head>/i.test(safeHtml)) {
     safeHtml = safeHtml.replace(
       /<\/head>/i,
-      `<style>/* nx-layer-fix */ canvas{position:fixed;inset:0;z-index:0;display:block;} #hud,#ui,#overlay,#game-over,.hud,.thumbstick,.action-button,#thumbstick,#action-button,#mute-button,#restart-button{z-index:20;}</style></head>`
+      `<style>/* nx-layer-fix */ canvas:not(.gta-minimap){position:fixed;inset:0;z-index:0;display:block;} #hud,#ui,#overlay,#game-over,.hud,.thumbstick,.action-button,#thumbstick,#action-button,#mute-button,#restart-button,#gta-minimap{z-index:20;}</style></head>`
     );
   }
 
@@ -2367,7 +2380,7 @@ export function injectPreviewSafetyWrapper(html: string): string {
   var checks=0;
   function pollCanvas(){
     if(failed)return;
-    var c=document.querySelector('canvas');
+    var c=document.querySelector('canvas:not(.gta-minimap)')||document.querySelector('canvas');
     if(c && c.width>0 && c.height>0){
       if(guard){
         guard.style.opacity='0';

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   computeLipSyncAperture,
   groundHeightAt,
@@ -1153,6 +1154,7 @@ export class ThreeVideoEngine {
   private baseSunIntensity = 2.2;
   private baseSunColor = 0xfffbeb;
   private activeActors: ActorRig[] = [];
+  private customPropRoot: THREE.Group | null = null;
   private activeSceneId = '';
   private activeBiome: VideoBiome = 'forest';
   private activeMood: VideoMood = 'daylight';
@@ -2225,11 +2227,77 @@ export class ThreeVideoEngine {
     if (camGoal.rollZ) {
       this.camera.rotation.z += camGoal.rollZ;
     }
+    if (this.customPropRoot) {
+      const gy = groundHeightAt(this.activeBiome, 0, -3.2);
+      this.customPropRoot.position.set(0, gy, -3.2);
+      this.customPropRoot.rotation.y = elapsedSeconds * 0.45;
+    }
+  }
+
+  public setCustomGlbProp(buffer: ArrayBuffer | null) {
+    if (this.disposed) return;
+    if (this.customPropRoot) {
+      this.customPropRoot.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry?.dispose();
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            (mat as THREE.MeshStandardMaterial)?.map?.dispose?.();
+            mat?.dispose?.();
+          }
+        }
+      });
+      this.scene.remove(this.customPropRoot);
+      this.customPropRoot = null;
+    }
+
+    if (!buffer) {
+      this.scheduleSingleDraw();
+      return;
+    }
+
+    const loader = new GLTFLoader();
+    loader.parse(
+      buffer,
+      '',
+      (gltf) => {
+        if (this.disposed) return;
+        const obj = gltf.scene;
+        const box = new THREE.Box3().setFromObject(obj);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+        const maxDim = Math.max(0.01, size.x, size.y, size.z);
+        const s = 2.6 / maxDim;
+        obj.position.set(-center.x * s, -box.min.y * s, -center.z * s);
+        obj.scale.multiplyScalar(s);
+
+        const holder = new THREE.Group();
+        holder.add(obj);
+        const gy = groundHeightAt(this.activeBiome, 0, -3.2);
+        holder.position.set(0, gy, -3.2);
+        this.scene.add(holder);
+        this.customPropRoot = holder;
+        this.scheduleSingleDraw();
+      },
+      () => {
+        // ignore unparseable GLB silently
+      }
+    );
+  }
+
+  private scheduleSingleDraw() {
+    if (this.disposed || this.isPlaying || !this.storyboard) return;
+    this.renderDirty = true;
+    this.renderer.render(this.scene, this.camera);
   }
 
   public dispose() {
     this.disposed = true;
     this.isPlaying = false;
+    this.setCustomGlbProp(null);
     this.cancelPendingFrames();
     this.disposeWorldGroup();
     this.shadowTex.dispose();
