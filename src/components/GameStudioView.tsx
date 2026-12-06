@@ -279,6 +279,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     projectId: string;
     items: Array<{ slot: string; name: string; buffer: ArrayBuffer }>;
   }>({ projectId: '', items: [] });
+  const ackedSlotsRef = useRef<Set<string>>(new Set());
   const autoAssetReqRef = useRef<number>(0);
 
   const speedMode: GameSpeedMode = buildTier === 'max' ? 'quality' : 'fast';
@@ -384,29 +385,49 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isFullscreen, showSettingsModal, showStylePopover]);
 
+  const pushSingleGlbToIframe = (
+    expectedProjectId: string,
+    item: { slot: string; name: string; buffer: ArrayBuffer }
+  ) => {
+    const win = previewIframeRef.current?.contentWindow;
+    if (!win || autoAssetsRef.current.projectId !== expectedProjectId) return;
+    if (ackedSlotsRef.current.has(item.slot)) return;
+    try {
+      const copy = item.buffer.slice(0);
+      win.postMessage(
+        { type: 'NEXORA_LOAD_GLB', slot: item.slot, name: item.name, buffer: copy },
+        '*',
+        [copy]
+      );
+    } catch {
+      // Ignore while iframe script initializes; NEXORA_GAME_READY retries cleanly
+    }
+  };
+
   const pushAutoGlbsToIframe = (expectedProjectId?: string) => {
     const win = previewIframeRef.current?.contentWindow;
     const bundle = autoAssetsRef.current;
-    if (!win || !bundle.projectId || bundle.items.length === 0) return;
+    if (!win || !bundle.projectId) return;
     if (expectedProjectId && bundle.projectId !== expectedProjectId) return;
-    for (const item of bundle.items) {
-      try {
-        const copy = item.buffer.slice(0);
-        win.postMessage(
-          { type: 'NEXORA_LOAD_GLB', slot: item.slot, name: item.name, buffer: copy },
-          '*',
-          [copy]
-        );
-      } catch {
-        // Ignore cross-frame transfer error while iframe initializes
+    if (bundle.items.length > 0) {
+      for (const item of bundle.items) {
+        pushSingleGlbToIframe(bundle.projectId, item);
       }
+      try {
+        win.postMessage({ type: 'NEXORA_ASSETS_ACK' }, '*');
+      } catch {}
     }
   };
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
-      if (ev.data && ev.data.type === 'NEXORA_GAME_READY') {
+      if (!ev.data) return;
+      if (ev.data.type === 'NEXORA_GAME_READY') {
         pushAutoGlbsToIframe();
+      } else if (ev.data.type === 'NEXORA_GLB_RESULT' && typeof ev.data.slot === 'string') {
+        if (ev.data.ok) {
+          ackedSlotsRef.current.add(ev.data.slot);
+        }
       }
     };
     window.addEventListener('message', onMessage);
@@ -420,6 +441,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     const eng = proj.engine || 'threejs';
     if ((eng !== 'threejs' && eng !== 'blender') || !proj.projectState) {
       autoAssetsRef.current = { projectId: proj.id, items: [] };
+      ackedSlotsRef.current.clear();
       setAutoAssetInfo({ projectId: proj.id, status: 'idle', labels: [] });
       return;
     }
@@ -427,12 +449,14 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     const slots = deriveAssetQueriesForState(proj.projectState);
     if (slots.length === 0) {
       autoAssetsRef.current = { projectId: proj.id, items: [] };
+      ackedSlotsRef.current.clear();
       setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
       return;
     }
 
     const reqId = ++autoAssetReqRef.current;
     autoAssetsRef.current = { projectId: proj.id, items: [] };
+    ackedSlotsRef.current.clear();
     setAutoAssetInfo({ projectId: proj.id, status: 'resolving', labels: [] });
 
     try {
@@ -452,32 +476,32 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         return;
       }
 
-      const fetched = await Promise.all(
+      const loadedItems: Array<{ slot: string; name: string; buffer: ArrayBuffer }> = [];
+      await Promise.all(
         entries.map(async ([slot, asset]) => {
           try {
             const buffer = await fetchCachedAssetGlbBuffer(asset);
-            return { slot, name: asset.name, buffer };
+            if (autoAssetReqRef.current !== reqId) return;
+            const entry = { slot, name: asset.name, buffer };
+            loadedItems.push(entry);
+            autoAssetsRef.current = { projectId: proj.id, items: [...loadedItems] };
+            setAutoAssetInfo({
+              projectId: proj.id,
+              status: 'ready',
+              labels: loadedItems.map((v) => v.name),
+            });
+            pushSingleGlbToIframe(proj.id, entry);
           } catch {
-            return null;
+            // Skip failed single slot without blocking remaining slots
           }
         })
       );
-      if (autoAssetReqRef.current !== reqId) return;
 
-      const valid = fetched.filter(
-        (x): x is { slot: string; name: string; buffer: ArrayBuffer } => Boolean(x)
-      );
-      if (valid.length === 0) {
+      if (autoAssetReqRef.current !== reqId) return;
+      if (loadedItems.length === 0) {
         setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
         return;
       }
-
-      autoAssetsRef.current = { projectId: proj.id, items: valid };
-      setAutoAssetInfo({
-        projectId: proj.id,
-        status: 'ready',
-        labels: valid.map((v) => v.name),
-      });
       pushAutoGlbsToIframe(proj.id);
     } catch {
       if (autoAssetReqRef.current === reqId) {
@@ -492,6 +516,10 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       void triggerAutoSketchfabForProject(activeProject);
     }
   }, [activeProject?.id]);
+
+  useEffect(() => {
+    ackedSlotsRef.current.clear();
+  }, [restartCounter, deviceMode]);
 
   const handleModeChange = (nextMode: StudioCreationMode) => {
     setCreationKind(nextMode);
@@ -1106,6 +1134,25 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
         {/* Right Contextual Actions */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {studioPane === 'preview' &&
+            activeProject &&
+            (currentEngine === 'threejs' || currentEngine === 'blender') &&
+            autoAssetInfo.projectId === activeProject.id &&
+            (autoAssetInfo.status === 'resolving' ||
+              (autoAssetInfo.status === 'ready' && autoAssetInfo.labels.length > 0)) && (
+              <span
+                title={
+                  autoAssetInfo.status === 'resolving'
+                    ? 'Fetching free Sketchfab 3D models...'
+                    : `Auto-imported Sketchfab 3D: ${autoAssetInfo.labels.join(', ')}`
+                }
+                className="hidden md:inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 max-w-[200px] truncate"
+              >
+                {autoAssetInfo.status === 'resolving'
+                  ? 'Sketchfab 3D...'
+                  : `3D: ${autoAssetInfo.labels[0]}`}
+              </span>
+            )}
           {activeProject && (
             <button
               type="button"

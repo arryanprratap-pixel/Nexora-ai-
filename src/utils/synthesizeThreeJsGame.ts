@@ -1,4 +1,9 @@
 import type { UniversalProjectState } from '../types/nexora';
+import {
+  buildArticulatedRigEngineJs,
+  buildPbrTextureLibraryJs,
+  buildVfxAndAudioEngineJs,
+} from './threeJsAaaModules';
 
 interface ThemePalette {
   skyTop: string;
@@ -181,6 +186,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
   const isFlight = subArchetype === 'flight_sim' || subArchetype === 'space_shooter';
   const isTank = subArchetype === 'tank_war';
 
+  const rawPromptLower = (state.rawPrompt || '').toLowerCase();
   const safeCategoryLabel =
     state.kind === 'video3d'
       ? '3D CINEMATIC SCENE'
@@ -198,10 +204,20 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
                   ? 'HEAVY TANK WARFARE 3D'
                   : isFlight
                     ? 'AERIAL FLIGHT & SPACE 3D'
-                    : `${subArchetype.replace(/_/g, ' ').toUpperCase()} 3D`;
+                    : subArchetype === 'zombie_survival'
+                      ? /\bdragon|wyvern\b/.test(rawPromptLower)
+                        ? 'DRAGON SURVIVAL 3D'
+                        : /\bdinosaur|trex|t-?rex|dino\b/.test(rawPromptLower)
+                          ? 'DINO SURVIVAL 3D'
+                          : /\bknight|monster|fantasy\b/.test(rawPromptLower)
+                            ? 'FANTASY SURVIVAL 3D'
+                            : 'ZOMBIE SURVIVAL 3D'
+                      : `${subArchetype.replace(/_/g, ' ').toUpperCase()} 3D`;
 
   const configJson = JSON.stringify({
     title: state.title,
+    rawPrompt: state.rawPrompt,
+    promptKeywords: state.promptKeywords || [],
     category: state.category,
     subArchetype,
     worldBiome,
@@ -325,15 +341,28 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       touch-action: none;
     }
     canvas:not(.gta-minimap) { position: fixed; inset: 0; display: block; width: 100%; height: 100%; z-index: 0; }
+    .danger-vignette {
+      position: fixed; inset: 0; z-index: 12; pointer-events: none; opacity: 0;
+      background: radial-gradient(circle at 50% 50%, rgba(220,38,38,0) 52%, rgba(220,38,38,0.58) 100%);
+      transition: opacity 0.16s ease;
+    }
+    .world-popups { position: fixed; inset: 0; z-index: 19; pointer-events: none; overflow: hidden; }
+    .world-popup {
+      position: absolute; left: 0; top: 0; display: none;
+      font-size: 14px; font-weight: 900; letter-spacing: 0.02em;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+      will-change: transform, opacity;
+    }
     .hud-top {
       position: fixed; top: 14px; left: 16px; right: 16px; z-index: 20;
       display: none; align-items: flex-start; justify-content: space-between; pointer-events: none;
     }
     body[data-state="playing"] .hud-top { display: flex; }
     .hud-cluster {
-      display: flex; gap: 18px; align-items: baseline;
-      background: rgba(9, 13, 24, 0.78); border: 1px solid rgba(255, 255, 255, 0.16);
+      display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap;
+      background: rgba(9, 13, 24, 0.82); border: 1px solid rgba(255, 255, 255, 0.16);
       border-radius: 12px; padding: 8px 14px; pointer-events: auto;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     }
     .metric { display: flex; flex-direction: column; }
     .metric-kicker {
@@ -341,27 +370,46 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       text-transform: uppercase; color: #94a3b8;
     }
     .metric-val {
-      font-size: 22px; font-weight: 800; line-height: 1.05;
+      font-size: 21px; font-weight: 800; line-height: 1.05;
       font-variant-numeric: tabular-nums; color: #ffffff;
+      transition: transform 0.15s ease, color 0.15s ease;
+    }
+    .metric-val.wanted-pulse { color: #facc15; animation: nxWantedPulse 0.7s infinite alternate; }
+    @keyframes nxWantedPulse {
+      from { transform: scale(1); text-shadow: 0 0 6px rgba(250, 204, 21, 0.45); }
+      to { transform: scale(1.06); text-shadow: 0 0 14px rgba(239, 68, 68, 0.85); }
     }
     .hp-bar-wrap {
-      width: 108px; height: 8px; border-radius: 99px;
-      background: rgba(255, 255, 255, 0.16); overflow: hidden; margin-top: 6px;
+      position: relative; width: 112px; height: 9px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.15); overflow: hidden; margin-top: 5px;
+    }
+    .hp-ghost-fill {
+      position: absolute; inset: 0 auto 0 0; width: 100%; height: 100%;
+      background: rgba(251, 191, 36, 0.82); transition: width 0.55s ease;
     }
     .hp-bar-fill {
-      width: 100%; height: 100%; background: linear-gradient(90deg, #10b981, #34d399);
-      transition: width 0.15s ease;
+      position: relative; width: 100%; height: 100%;
+      background: linear-gradient(90deg, #10b981, #34d399);
+      transition: width 0.14s ease;
     }
-    .hud-actions { display: flex; gap: 8px; pointer-events: auto; }
+    .armor-bar-wrap {
+      width: 112px; height: 4px; border-radius: 99px;
+      background: rgba(255, 255, 255, 0.12); overflow: hidden; margin-top: 3px;
+    }
+    .armor-bar-fill {
+      width: 100%; height: 100%; background: linear-gradient(90deg, #38bdf8, #60a5fa);
+      transition: width 0.18s ease;
+    }
+    .hud-actions { display: flex; gap: 7px; pointer-events: auto; }
     .icon-btn {
       width: 36px; height: 36px; border-radius: 10px; cursor: pointer;
-      background: rgba(9, 13, 24, 0.8); border: 1px solid rgba(255, 255, 255, 0.18);
-      color: #f8fafc; font-weight: 700; font-size: 12px;
+      background: rgba(9, 13, 24, 0.84); border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #f8fafc; font-weight: 700; font-size: 11px;
       display: grid; place-items: center;
     }
-    .icon-btn:hover { background: rgba(30, 41, 59, 0.95); }
+    .icon-btn:hover { background: rgba(30, 41, 59, 0.96); }
     .gta-minimap {
-      position: fixed; top: 68px; right: 16px; left: auto; bottom: auto; width: 92px; height: 92px; z-index: 20;
+      position: fixed; top: 74px; right: 16px; left: auto; bottom: auto; width: 92px; height: 92px; z-index: 20;
       border-radius: 14px; border: 2px solid rgba(255, 255, 255, 0.34);
       background: rgba(15, 23, 42, 0.92); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
       display: none; pointer-events: none;
@@ -383,16 +431,18 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     .prompt-toast {
       position: fixed; bottom: 112px; left: 50%; transform: translateX(-50%); z-index: 23;
       padding: 6px 14px; border-radius: 99px; font-size: 12px; font-weight: 700;
-      background: rgba(9, 13, 24, 0.86); border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(9, 13, 24, 0.88); border: 1px solid rgba(255, 255, 255, 0.22);
       color: #fde047; opacity: 0; pointer-events: none; transition: opacity 0.18s ease; white-space: nowrap;
     }
     .crosshair {
       position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
       width: 22px; height: 22px; pointer-events: none; z-index: 15; display: none;
+      transition: transform 0.12s ease;
     }
     body[data-state="playing"].is-shooter .crosshair { display: block; }
+    body.is-aiming .crosshair { transform: translate(-50%, -50%) scale(0.72); }
     .crosshair::before, .crosshair::after {
-      content: ''; position: absolute; background: rgba(255, 255, 255, 0.9);
+      content: ''; position: absolute; background: rgba(255, 255, 255, 0.92);
       box-shadow: 0 0 6px ${state.accentColor};
     }
     .crosshair::before { left: 10px; top: 2px; width: 2px; height: 18px; }
@@ -401,12 +451,21 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       position: fixed; inset: 0; z-index: 30;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       padding: 24px; text-align: center;
-      background: linear-gradient(180deg, rgba(6, 10, 20, 0.28), rgba(6, 10, 20, 0.82));
+      background: radial-gradient(circle at 50% 48%, rgba(6, 10, 20, 0.84) 0%, rgba(6, 10, 20, 0.72) 56%, rgba(6, 10, 20, 0.90) 100%);
+      transition: opacity 0.22s ease;
     }
     body[data-state="playing"] #start-screen,
+    body[data-state="paused"] #start-screen,
     body[data-state="gameover"] #start-screen { display: none; }
-    #gameover-screen { display: none; }
+    #pause-screen, #gameover-screen { display: none; }
+    body[data-state="paused"] #pause-screen { display: flex; }
     body[data-state="gameover"] #gameover-screen { display: flex; }
+    .pause-actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 8px; }
+    .secondary-cta {
+      border: 1px solid rgba(255,255,255,0.24); border-radius: 14px; padding: 13px 22px; cursor: pointer;
+      background: rgba(15, 23, 42, 0.88); color: #f8fafc; font-size: 14px; font-weight: 700;
+    }
+    .secondary-cta:hover { background: rgba(30, 41, 59, 0.96); }
     .title-kicker {
       font-size: 11px; font-weight: 700; letter-spacing: 0.14em;
       color: ${state.accentColor}; margin-bottom: 10px; text-transform: uppercase;
@@ -433,35 +492,46 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       text-shadow: 0 2px 8px rgba(0,0,0,0.6);
     }
     .banner-flash {
-      position: fixed; top: 76px; left: 50%; transform: translateX(-50%);
+      position: fixed; top: 84px; left: 50%; transform: translateX(-50%);
       z-index: 21; font-size: 18px; font-weight: 900; letter-spacing: 0.08em;
       color: ${state.accentColor}; text-shadow: 0 4px 16px rgba(0,0,0,0.75);
-      pointer-events: none; opacity: 0; transition: opacity 0.2s ease;
+      pointer-events: none; opacity: 0; transition: opacity 0.2s ease, transform 0.2s ease;
     }
     .touch-controls {
       position: fixed; inset: 0; z-index: 22; pointer-events: none; display: none;
     }
     body[data-state="playing"] .touch-controls { display: block; }
     #thumbstick-zone {
-      position: fixed; left: 22px; bottom: 22px; width: 112px; height: 112px;
-      border-radius: 50%; background: rgba(15, 23, 42, 0.48);
-      border: 2px solid rgba(255, 255, 255, 0.26); pointer-events: auto;
+      position: fixed; left: 18px; bottom: 18px; width: 108px; height: 108px;
+      border-radius: 50%; background: rgba(15, 23, 42, 0.5);
+      border: 2px solid rgba(255, 255, 255, 0.28); pointer-events: auto;
     }
     #thumbstick-knob {
-      position: absolute; left: 50%; top: 50%; width: 44px; height: 44px;
-      margin-left: -22px; margin-top: -22px; border-radius: 50%;
-      background: rgba(255, 255, 255, 0.9); box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+      position: absolute; left: 50%; top: 50%; width: 42px; height: 42px;
+      margin-left: -21px; margin-top: -21px; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.92); box-shadow: 0 4px 12px rgba(0,0,0,0.45);
     }
     .action-pad {
-      position: fixed; right: 22px; bottom: 28px; display: flex; gap: 12px; pointer-events: auto;
+      position: fixed; right: 16px; bottom: 18px; display: grid;
+      grid-template-columns: repeat(3, auto); gap: 8px; align-items: end; pointer-events: auto;
     }
     .action-button {
-      min-width: 72px; height: 72px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.32);
-      background: ${state.primaryColor}; color: #fff; font-weight: 800; font-size: 12px;
-      letter-spacing: 0.05em; cursor: pointer; box-shadow: 0 8px 20px rgba(0,0,0,0.45);
+      min-width: 64px; height: 64px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.34);
+      background: ${state.primaryColor}; color: #fff; font-weight: 800; font-size: 11px;
+      letter-spacing: 0.04em; cursor: pointer; box-shadow: 0 8px 20px rgba(0,0,0,0.45);
+      grid-column: 3; grid-row: 2;
     }
     .action-button.secondary {
-      min-width: 56px; height: 56px; align-self: flex-end; background: rgba(15, 23, 42, 0.84);
+      min-width: 48px; height: 48px; border-radius: 50%; font-size: 10px;
+      background: rgba(15, 23, 42, 0.86); border: 1.5px solid rgba(255,255,255,0.28);
+      color: #f8fafc; font-weight: 800; cursor: pointer;
+    }
+    #secondary-btn { grid-column: 2; grid-row: 2; }
+    #jump-btn { grid-column: 3; grid-row: 1; }
+    #sprint-btn { grid-column: 1; grid-row: 2; }
+    #aim-btn { grid-column: 2; grid-row: 1; }
+    .action-button.active-toggle {
+      background: ${state.accentColor}; color: #090d18; border-color: #ffffff;
     }
   </style>
   <script type="importmap">
@@ -474,6 +544,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
   </script>
 </head>
 <body data-state="title" class="${state.category === 'shooter' && !isTank ? 'is-shooter' : ''} ${isGtaCity ? 'is-gta' : ''} ${isMaze ? 'is-maze' : ''} ${isVoxel ? 'is-voxel' : ''}">
+  <div id="danger-vignette" class="danger-vignette" aria-hidden="true"></div>
+  <div id="world-popups" class="world-popups" aria-hidden="true"></div>
+
   <div class="hud-top">
     <div class="hud-cluster">
       <div class="metric">
@@ -485,12 +558,18 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         <span class="metric-val" id="hud-stat-val">${statInit}</span>
       </div>
       <div class="metric">
-        <span class="metric-kicker">${isGtaCity ? 'HEALTH' : 'INTEGRITY'}</span>
-        <div class="hp-bar-wrap"><div class="hp-bar-fill" id="hud-hp-fill"></div></div>
+        <span class="metric-kicker">${isGtaCity ? 'HEALTH & ARMOR' : 'INTEGRITY'}</span>
+        <div class="hp-bar-wrap">
+          <div class="hp-ghost-fill" id="hud-hp-ghost"></div>
+          <div class="hp-bar-fill" id="hud-hp-fill"></div>
+        </div>
+        <div class="armor-bar-wrap"><div class="armor-bar-fill" id="hud-armor-fill"></div></div>
       </div>
     </div>
     <div class="hud-actions">
+      <button type="button" class="icon-btn" id="daynight-button" title="Toggle Day/Night [T]">SUN</button>
       <button type="button" class="icon-btn" id="mute-button" title="Mute Sound [M]">SFX</button>
+      <button type="button" class="icon-btn" id="pause-button" title="Pause [P / Esc]">||</button>
       <button type="button" class="icon-btn" id="restart-button" title="Restart [R]">RST</button>
     </div>
   </div>
@@ -517,11 +596,11 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       state.kind === 'video3d'
         ? 'Ultra-realistic 3D showcase with sculpted PBR models, atmospheric lighting, and dynamic camera choreography.'
         : isGtaCity
-          ? 'Explore the 3D open-world city on foot, press F (or tap CAR) near any parked vehicle to drive, collect cash stacks, and evade police cruisers.'
+          ? 'Explore the living 3D open-world city with articulated animations, enter parked cars (F / CAR), evade police sirens, and collect cash stacks.'
           : isVoxel
-            ? 'Explore a textured 3D voxel world. Build with PLACE (Space), break blocks with MINE (E), jump up ledges (Q), and switch block materials.'
+            ? 'Explore a textured 3D voxel world. Build with PLACE (Space), break blocks with MINE (E), jump ledges (Q/JUMP), and switch block materials.'
             : isHorror
-              ? 'Use your 3D flashlight beam to search dark haunted rooms for 5 Golden Keys while evading the patrolling Stalker, then escape through the green portal.'
+              ? 'Use your 3D flashlight beam to search dark haunted halls for 5 Golden Keys while evading the patrolling Stalker, then escape through the portal.'
               : isParkour
                 ? 'Leap across floating skyline platforms and rooftops, hit glowing checkpoints, dodge sweeping hazard beams, and reach the summit crown!'
                 : isMaze
@@ -535,21 +614,32 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
                           ? 'Step up to the pitch, position your batsman, and press Space (HIT) to smash incoming deliveries past fielders!'
                           : 'Dribble with WASD / Arrow keys or thumbstick and press Space (KICK) to fire the ball past defenders into the 3D goal.'
                         : state.category === 'shooter'
-                          ? 'Move with WASD / Arrows, steer aim left/right, and press Space (or tap FIRE) to blast patrolling drones and mechs.'
-                          : 'WASD / Arrow keys to steer & move, Space to trigger actions, or use the virtual thumbstick on mobile.'
+                          ? 'Move with WASD / Arrows, hold Shift to sprint, aim & press Space (or tap FIRE) to blast patrolling drones and enemies.'
+                          : 'WASD / Arrow keys to steer & move, Space to trigger actions, Shift to sprint, or use the virtual controls on mobile.'
     }</p>
     <button type="button" id="start-btn" class="primary-cta" data-start="true">
       ${state.kind === 'video3d' ? 'Watch 3D Scene' : 'Play Now'}
     </button>
     <div class="controls-hint">${
       isGtaCity
-        ? 'WASD Move/Drive · F Enter/Exit Car · Space Fire/Nitro · R Restart'
+        ? 'WASD Move/Drive · Shift Sprint · F Enter/Exit Car · Space Fire/Nitro · Esc Pause'
         : isVoxel
-          ? 'WASD Move · Space Place Block · E Mine Block · Q Jump · 1-4 Block Type'
+          ? 'WASD Move · Space Place · E Mine · Q/Jump · 1-4 Block Type · Esc Pause'
           : isHorror
-            ? 'WASD Move · Space Flashlight Flare · Shift Sprint · R Restart'
-            : `WASD / Arrows Move · Space ${actionLabel} · M Mute · R Restart`
+            ? 'WASD Move · Space Flare · Shift Sprint · Esc Pause · R Restart'
+            : `WASD Move · Shift Sprint · Space ${actionLabel} · T Day/Night · Esc Pause`
     }</div>
+  </div>
+
+  <div id="pause-screen" class="overlay-screen">
+    <div class="title-kicker">GAME PAUSED</div>
+    <h1 class="title-h1">${safeTitle}</h1>
+    <p class="title-sub">WASD / Arrows Move · Shift Sprint · Space ${actionLabel} · ${isGtaCity ? 'F Car · ' : ''}T Time Shift · M Mute · R Restart</p>
+    <div class="pause-actions">
+      <button type="button" id="resume-btn" class="primary-cta">Resume</button>
+      <button type="button" id="pause-daynight-btn" class="secondary-cta">Shift Day / Night</button>
+      <button type="button" id="pause-restart-btn" class="secondary-cta">Restart Run</button>
+    </div>
   </div>
 
   <div id="gameover-screen" class="overlay-screen">
@@ -562,6 +652,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
   <div class="touch-controls">
     <div id="thumbstick-zone" class="thumbstick"><div id="thumbstick-knob"></div></div>
     <div class="action-pad">
+      <button type="button" id="sprint-btn" class="action-button secondary">RUN</button>
+      <button type="button" id="aim-btn" class="action-button secondary">${state.category === 'shooter' || isGtaCity ? 'AIM' : 'RLD'}</button>
+      <button type="button" id="jump-btn" class="action-button secondary">JUMP</button>
       <button type="button" id="secondary-btn" class="action-button secondary">${secondaryLabel}</button>
       <button type="button" id="action-button" class="action-button">${actionLabel}</button>
     </div>
@@ -572,8 +665,14 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+    import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
     const CFG = ${configJson};
+    const promptLower = String(CFG.rawPrompt || CFG.title || '').toLowerCase();
     const isGtaCity = CFG.subArchetype === 'open_world_gta';
     const isVoxel = CFG.subArchetype === 'voxel_sandbox';
     const isHorror = CFG.subArchetype === 'horror_survival';
@@ -582,6 +681,11 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     const isFlight = CFG.subArchetype === 'flight_sim' || CFG.subArchetype === 'space_shooter';
     const isTank = CFG.subArchetype === 'tank_war';
     const isCricket = CFG.subArchetype === 'cricket';
+    const isBikeTheme = /\b(bike|motorcycle|motorbike|superbike|ducati|harley|ktm|scooter)\b/.test(promptLower) && !/\b(car|lamborghini|ferrari)\b/.test(promptLower);
+    const isBoatTheme = /\b(boat|ship|pirate|yacht|jetski|jet ?ski)\b/.test(promptLower);
+    const isHeroSuitTheme = /\b(spider|superhero|iron\s?man|batman|superman|acrobat|parkour)\b/.test(promptLower) || isParkour;
+    const isKnightTheme = CFG.category === 'fighting' || /\b(knight|samurai|ninja|sword|warrior|gladiator|paladin)\b/.test(promptLower);
+    const isDragonEnemy = /\b(dragon|wyvern|dinosaur|t-?rex|trex|raptor|dino)\b/.test(promptLower);
 
     const isSoftwareGl = (() => {
       const probe = document.createElement('canvas');
@@ -607,7 +711,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     scene.background = new THREE.Color(CFG.palette.skyBottom);
     scene.fog = new THREE.FogExp2(
       CFG.palette.fog,
-      isHorror ? 0.036 : CFG.weather === 'mist' ? 0.018 : CFG.worldBiome === 'space' ? 0.005 : 0.009
+      isHorror ? 0.036 : CFG.weather === 'mist' ? 0.018 : CFG.worldBiome === 'space' ? 0.005 : 0.0085
     );
 
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -620,12 +724,32 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     camera.position.set(0, 5.8, 11.5);
     scene.add(camera);
 
-    // GLTF + Draco Auto-Asset Stream Loader (receives free Sketchfab .GLB via NEXORA_LOAD_GLB)
+    let composer = null, bloomPass = null;
+    if (!isSoftwareGl) {
+      composer = new EffectComposer(renderer);
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        CFG.palette.isDark ? 0.42 : 0.24,
+        0.45,
+        0.9
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+    }
+
+    // GLTF + Draco (JS fallback safe for srcDoc opaque origins) + Meshopt Auto-Asset Stream Loader
     const dracoLoader = new DRACOLoader();
     dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+    dracoLoader.setDecoderConfig({ type: 'js' });
     const gltfLoader = new GLTFLoader();
     gltfLoader.setDRACOLoader(dracoLoader);
+    gltfLoader.setMeshoptDecoder(MeshoptDecoder);
     const activeMixers = [];
+
+    ${buildPbrTextureLibraryJs()}
+    ${buildArticulatedRigEngineJs()}
+    ${buildVfxAndAudioEngineJs()}
 
     // Atmospheric Sky Dome + Solar/Moon Disc
     const skyCanvas = document.createElement('canvas');
@@ -638,9 +762,10 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     sctx.fillStyle = grad; sctx.fillRect(0, 0, 32, 256);
     const skyTex = new THREE.CanvasTexture(skyCanvas);
     skyTex.colorSpace = THREE.SRGBColorSpace;
+    const skyDomeMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, color: 0xffffff });
     scene.add(new THREE.Mesh(
       new THREE.SphereGeometry(210, 24, 14),
-      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
+      skyDomeMat
     ));
 
     const sunDisc = new THREE.Mesh(
@@ -651,20 +776,22 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     sunDisc.lookAt(0, 0, 0);
     scene.add(sunDisc);
 
-    if (CFG.worldBiome === 'space' || CFG.palette.isDark) {
-      const starGeo = new THREE.BufferGeometry();
-      const starPos = new Float32Array(360 * 3);
-      for (let i = 0; i < 360; i++) {
-        const theta = Math.random() * Math.PI * 2;
-        const phi = Math.random() * Math.PI * 0.48;
-        const r = 155 + Math.random() * 25;
-        starPos[i * 3] = Math.cos(theta) * Math.sin(phi) * r;
-        starPos[i * 3 + 1] = Math.cos(phi) * r;
-        starPos[i * 3 + 2] = Math.sin(theta) * Math.sin(phi) * r;
-      }
-      starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-      scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: '#e2e8f0', size: 1.1, fog: false })));
+    const starGeo = new THREE.BufferGeometry();
+    const starPos = new Float32Array(360 * 3);
+    for (let i = 0; i < 360; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.48;
+      const r = 155 + Math.random() * 25;
+      starPos[i * 3] = Math.cos(theta) * Math.sin(phi) * r;
+      starPos[i * 3 + 1] = Math.cos(phi) * r;
+      starPos[i * 3 + 2] = Math.sin(theta) * Math.sin(phi) * r;
     }
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starFieldMat = new THREE.PointsMaterial({
+      color: '#e2e8f0', size: 1.15, fog: false, transparent: true,
+      opacity: (CFG.worldBiome === 'space' || CFG.palette.isDark) ? 0.95 : 0.0
+    });
+    scene.add(new THREE.Points(starGeo, starFieldMat));
     if (CFG.worldBiome === 'space') {
       const planetGrp = new THREE.Group();
       const planet = new THREE.Mesh(
@@ -698,28 +825,32 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     rimLight.position.set(-20, 14, -22);
     scene.add(rimLight);
 
-    // High-Res 512x512 Procedural Albedo + Bump PBR Ground Textures
-    const maxAniso = renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 4;
+    // High-Res 512x512 Procedural Albedo + Sobel Normal + Roughness + Bump PBR Ground Textures
+    const baseTerrainPbr = makePbrTextureSet(
+      CFG.category === 'racing' ? 'asphalt' : (CFG.worldBiome === 'city' || CFG.worldBiome === 'colosseum' || isMaze || isHorror) ? 'stone' : 'foliage',
+      CFG.palette.groundA,
+      CFG.palette.groundB,
+      CFG.category === 'racing' || CFG.worldBiome === 'stadium' ? 1 : 16,
+      CFG.worldBiome === 'stadium' ? 1 : 20,
+      CFG.weather === 'rain' || CFG.palette.isDark
+    );
+    const facadePbr = makePbrTextureSet('concrete_facade', CFG.palette.isDark ? '#0f172a' : '#334155', '#64748b', 1, 2);
+    const stonePbr = makePbrTextureSet('stone', CFG.worldBiome === 'desert' ? '#b45309' : '#475569', '#334155', 2, 2);
+
     function createGroundTextures() {
       const c = document.createElement('canvas');
-      const b = document.createElement('canvas');
-      c.width = b.width = 512; c.height = b.height = 512;
+      c.width = 512; c.height = 512;
       const ctx = c.getContext('2d');
-      const bctx = b.getContext('2d');
-
       ctx.fillStyle = CFG.palette.groundA;
       ctx.fillRect(0, 0, 512, 512);
-      bctx.fillStyle = '#808080';
-      bctx.fillRect(0, 0, 512, 512);
 
-      for (let i = 0; i < 1100; i++) {
+      for (let i = 0; i < 4200; i++) {
         const x = Math.random() * 512, y = Math.random() * 512;
-        const sz = 2 + Math.random() * 7;
-        ctx.fillStyle = i % 3 === 0 ? CFG.palette.groundB : 'rgba(255,255,255,0.04)';
-        ctx.fillRect(x, y, sz, sz);
-        bctx.fillStyle = i % 2 === 0 ? '#a8a8a8' : '#585858';
-        bctx.fillRect(x, y, sz, sz);
+        ctx.fillStyle = i % 3 === 0 ? CFG.palette.groundB : i % 3 === 1 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.055)';
+        ctx.globalAlpha = 0.28;
+        ctx.fillRect(x, y, 1.5, 4);
       }
+      ctx.globalAlpha = 1;
 
       if (CFG.category === 'racing') {
         ctx.fillStyle = '#171f2e';
@@ -756,9 +887,6 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         for (let k = 0; k <= 512; k += 64) {
           ctx.beginPath(); ctx.moveTo(k, 0); ctx.lineTo(k, 512); ctx.stroke();
           ctx.beginPath(); ctx.moveTo(0, k); ctx.lineTo(512, k); ctx.stroke();
-          bctx.strokeStyle = '#383838'; bctx.lineWidth = 3;
-          bctx.beginPath(); bctx.moveTo(k, 0); bctx.lineTo(k, 512); bctx.stroke();
-          bctx.beginPath(); bctx.moveTo(0, k); bctx.lineTo(512, k); bctx.stroke();
         }
       }
 
@@ -766,25 +894,27 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       map.colorSpace = THREE.SRGBColorSpace;
       map.wrapS = map.wrapT = THREE.RepeatWrapping;
       map.anisotropy = maxAniso;
-
-      const bump = new THREE.CanvasTexture(b);
-      bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
-
-      const repX = CFG.category === 'racing' || CFG.worldBiome === 'stadium' ? 1 : 16;
-      const repY = CFG.worldBiome === 'stadium' ? 1 : 20;
+      const repX = CFG.category === 'racing' || CFG.worldBiome === 'stadium' ? 1 : 32;
+      const repY = CFG.worldBiome === 'stadium' ? 1 : 34;
       map.repeat.set(repX, repY);
-      bump.repeat.set(repX, repY);
-      return { map, bump };
+      return {
+        map,
+        bump: baseTerrainPbr.bumpMap,
+        normal: baseTerrainPbr.normalMap,
+        rough: baseTerrainPbr.roughnessMap
+      };
     }
 
-    const { map: groundTex, bump: groundBump } = createGroundTextures();
+    const { map: groundTex, bump: groundBump, normal: groundNormal, rough: groundRough } = createGroundTextures();
     const groundMat = new THREE.MeshStandardMaterial({
       map: groundTex,
+      normalMap: groundNormal,
+      roughnessMap: groundRough,
       bumpMap: groundBump,
       bumpScale: 0.14,
       color: 0xffffff,
-      roughness: CFG.weather === 'rain' ? 0.22 : CFG.worldBiome === 'snow_peak' ? 0.45 : 0.84,
-      metalness: CFG.weather === 'rain' ? 0.38 : 0.08,
+      roughness: CFG.weather === 'rain' ? 0.24 : CFG.worldBiome === 'snow_peak' ? 0.45 : 0.85,
+      metalness: CFG.weather === 'rain' ? 0.34 : 0.08,
     });
     const groundW = CFG.worldBiome === 'stadium' ? 74 : 260;
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(groundW, groundW), groundMat);
@@ -794,6 +924,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     scene.add(ground);
 
     let roadTex = null;
+    const asphaltPbr = makePbrTextureSet('asphalt', '#1f2937', '#111827', 1, 14, CFG.weather === 'rain' || isGtaCity);
     if (isGtaCity) {
       const ac = document.createElement('canvas');
       ac.width = 256; ac.height = 256;
@@ -812,8 +943,15 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       const aveTex = new THREE.CanvasTexture(ac);
       aveTex.colorSpace = THREE.SRGBColorSpace;
       aveTex.wrapS = aveTex.wrapT = THREE.RepeatWrapping;
+      aveTex.anisotropy = maxAniso;
       aveTex.repeat.set(1, 14);
-      const aveMat = new THREE.MeshStandardMaterial({ map: aveTex, roughness: CFG.weather === 'rain' ? 0.2 : 0.72, metalness: 0.1 });
+      const aveMat = new THREE.MeshStandardMaterial({
+        map: aveTex,
+        normalMap: asphaltPbr.normalMap,
+        roughnessMap: asphaltPbr.roughnessMap,
+        roughness: CFG.weather === 'rain' ? 0.24 : 0.72,
+        metalness: 0.14
+      });
       const avenues = [-54, -18, 18, 54];
       avenues.forEach((pos) => {
         const ns = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 188), aveMat);
@@ -859,8 +997,10 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         new THREE.PlaneGeometry(25, 260),
         new THREE.MeshStandardMaterial({
           map: roadTex,
-          roughness: CFG.weather === 'rain' ? 0.16 : 0.62,
-          metalness: CFG.weather === 'rain' ? 0.42 : 0.12,
+          normalMap: asphaltPbr.normalMap,
+          roughnessMap: asphaltPbr.roughnessMap,
+          roughness: CFG.weather === 'rain' ? 0.18 : 0.62,
+          metalness: CFG.weather === 'rain' ? 0.38 : 0.14,
         })
       );
       roadMesh.rotation.x = -Math.PI / 2;
@@ -869,60 +1009,35 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       scene.add(roadMesh);
     }
 
-    if (CFG.worldBiome === 'coastal') {
+    let waterOcean = null, waterPbr = null;
+    if (CFG.worldBiome === 'coastal' || isBoatTheme) {
+      waterPbr = makePbrTextureSet('water', '#0284c7', '#38bdf8', 12, 12, true);
       const waterMat = new THREE.MeshPhysicalMaterial({
+        map: waterPbr.map,
+        normalMap: waterPbr.normalMap,
+        roughnessMap: waterPbr.roughnessMap,
         color: '#0284c7',
         roughness: 0.14,
-        metalness: 0.15,
+        metalness: 0.18,
         clearcoat: 1.0,
         transparent: true,
-        opacity: 0.86,
+        opacity: 0.88,
       });
-      const ocean = new THREE.Mesh(new THREE.RingGeometry(24, 150, 48), waterMat);
-      ocean.rotation.x = -Math.PI / 2;
-      ocean.position.y = 0.04;
-      scene.add(ocean);
+      waterOcean = new THREE.Mesh(
+        isBoatTheme ? new THREE.PlaneGeometry(240, 240, 12, 12) : new THREE.RingGeometry(24, 150, 48),
+        waterMat
+      );
+      waterOcean.rotation.x = -Math.PI / 2;
+      waterOcean.position.y = 0.05;
+      scene.add(waterOcean);
     }
 
-    function createWindowTex() {
-      const cv = document.createElement('canvas');
-      cv.width = 128; cv.height = 256;
-      const wctx = cv.getContext('2d');
-      wctx.fillStyle = CFG.palette.isDark ? '#0f172a' : '#334155';
-      wctx.fillRect(0, 0, 128, 256);
-      for (let r = 8; r < 248; r += 18) {
-        for (let col = 10; col < 118; col += 20) {
-          const lit = Math.random() > 0.35;
-          wctx.fillStyle = lit ? (Math.random() > 0.25 ? '#bae6fd' : '#fde68a') : '#1e293b';
-          wctx.fillRect(col, r, 12, 11);
-        }
-      }
-      const tex = new THREE.CanvasTexture(cv);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      return tex;
-    }
-    const windowTex = createWindowTex();
-
-    // Web Audio Synthesizer (Zero External Files)
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    let audioCtx = null;
-    let isMuted = false;
-    function playTone(freq, dur, type = 'triangle', gainVal = 0.08) {
-      if (isMuted || !AudioCtx) return;
-      try {
-        if (!audioCtx) audioCtx = new AudioCtx();
-        if (audioCtx.state === 'suspended') audioCtx.resume();
-        const osc = audioCtx.createOscillator();
-        const g = audioCtx.createGain();
-        osc.type = type;
-        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(Math.max(40, freq * 0.5), audioCtx.currentTime + dur);
-        g.gain.setValueAtTime(gainVal, audioCtx.currentTime);
-        g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
-        osc.connect(g); g.connect(audioCtx.destination);
-        osc.start(); osc.stop(audioCtx.currentTime + dur);
-      } catch {}
-    }
+    const windowTex = facadePbr.map;
+    const swayFoliage = [];
+    const spinProps = [];
+    const slidingGates = [];
+    const ambientPedestrians = [];
+    const ambientTraffic = [];
 
     function makeWheel() {
       const wg = new THREE.Group();
@@ -945,9 +1060,12 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       return wg;
     }
 
-    function makeStreetCar(bodyColor, isCop = false) {
+    function makeStreetCar(bodyColor, isCop = false, enableSirenLights = false) {
       const cg = new THREE.Group();
+      const chassisGroup = new THREE.Group();
+      cg.add(chassisGroup);
       const wheels = [];
+      const frontSteerPivots = [];
       const side = new THREE.Shape();
       side.moveTo(-2.05, 0.22);
       side.lineTo(-2.0, 0.56);
@@ -964,25 +1082,44 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       const body = new THREE.Mesh(cGeo, paintMat);
       body.position.y = 0.66;
       body.castShadow = !isSoftwareGl;
-      cg.add(body);
+      chassisGroup.add(body);
 
       const canopyGeo = new THREE.SphereGeometry(0.72, 16, 12);
       canopyGeo.scale(1.0, 0.54, 1.48);
-      const canopy = new THREE.Mesh(canopyGeo, new THREE.MeshPhysicalMaterial({ color: '#0f172a', metalness: 0.2, roughness: 0.08, clearcoat: 1.0 }));
+      const canopy = new THREE.Mesh(
+        canopyGeo,
+        new THREE.MeshPhysicalMaterial({ color: '#0f172a', metalness: 0.2, roughness: 0.08, clearcoat: 1.0, transparent: true, opacity: 0.48 })
+      );
       canopy.position.set(0, 1.0, 0.08);
-      cg.add(canopy);
+      chassisGroup.add(canopy);
+
+      // Steering Wheel + Openable Driver Door
+      const steeringWheel = new THREE.Mesh(
+        new THREE.TorusGeometry(0.16, 0.025, 8, 16),
+        new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.4, metalness: 0.6 })
+      );
+      steeringWheel.position.set(-0.32, 0.86, -0.45);
+      steeringWheel.rotation.x = 0.45;
+      chassisGroup.add(steeringWheel);
+
+      const doorPivot = new THREE.Group();
+      doorPivot.position.set(-0.88, 0.58, -0.58);
+      const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 1.02), paintMat);
+      doorMesh.position.set(0, 0, 0.51);
+      doorPivot.add(doorMesh);
+      chassisGroup.add(doorPivot);
 
       const headMat = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
       [-0.6, 0.6].forEach((lx) => {
         const hl = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.1), headMat);
         hl.position.set(lx, 0.54, -2.06);
-        cg.add(hl);
+        chassisGroup.add(hl);
       });
       const tail = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 0.08), new THREE.MeshBasicMaterial({ color: '#ef4444' }));
       tail.position.set(0, 0.68, 2.06);
-      cg.add(tail);
+      chassisGroup.add(tail);
 
-      let sirenA = null, sirenB = null;
+      let sirenA = null, sirenB = null, sirenLight = null;
       if (isCop) {
         const doorStripe = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.36, 1.4), new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35 }));
         doorStripe.position.set(0, 0.62, 0.05);
@@ -992,16 +1129,25 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         sirenB = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.24), new THREE.MeshBasicMaterial({ color: '#3b82f6' }));
         sirenB.position.set(0.26, 1.38, 0.08);
         sirenB.userData.keepOnGlbSwap = true;
-        cg.add(doorStripe, sirenA, sirenB);
+        chassisGroup.add(doorStripe, sirenA, sirenB);
+        if (enableSirenLights) {
+          sirenLight = new THREE.PointLight('#ef4444', 0, 14);
+          sirenLight.position.set(0, 1.75, 0.08);
+          sirenLight.userData.keepOnGlbSwap = true;
+          chassisGroup.add(sirenLight);
+        }
       }
 
-      [[-0.94, 0.4, -1.26], [0.94, 0.4, -1.26], [-0.94, 0.4, 1.26], [0.94, 0.4, 1.26]].forEach(([wx, wy, wz]) => {
+      [[-0.94, 0.4, -1.26, true], [0.94, 0.4, -1.26, true], [-0.94, 0.4, 1.26, false], [0.94, 0.4, 1.26, false]].forEach(([wx, wy, wz, isFront]) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(wx, wy, wz);
         const w = makeWheel();
-        w.position.set(wx, wy, wz);
-        cg.add(w);
+        pivot.add(w);
+        cg.add(pivot);
         wheels.push(w);
+        if (isFront) frontSteerPivots.push(pivot);
       });
-      return { group: cg, wheels, sirenA, sirenB };
+      return { group: cg, chassisGroup, wheels, frontSteerPivots, steeringWheel, doorPivot, sirenA, sirenB, sirenLight };
     }
 
     function makeBattleTank(hullColor) {
@@ -1033,8 +1179,12 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       return { group: tg, turret };
     }
 
-    // Build Sculpted Composite 3D Hero Assembly
-    const heroParts = { leftArm: null, rightArm: null, leftLeg: null, rightLeg: null, wheels: [], weapon: null, flame: null, turret: null };
+    // Build Sculpted Composite / Articulated 3D Hero Assembly
+    const heroParts = {
+      leftArm: null, rightArm: null, leftLeg: null, rightLeg: null,
+      wheels: [], frontSteerPivots: [], chassisGroup: null,
+      weapon: null, flame: null, turret: null, rig: null, anim: null
+    };
     function buildHeroModel() {
       const g = new THREE.Group();
       const shadowDisc = new THREE.Mesh(
@@ -1051,6 +1201,47 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         const tank = makeBattleTank(CFG.primaryColor || '#15803d');
         g.add(tank.group);
         heroParts.turret = tank.turret;
+        heroParts.chassisGroup = tank.group;
+      } else if (isBoatTheme) {
+        const hullMat = new THREE.MeshPhysicalMaterial({ color: CFG.primaryColor || '#92400e', roughness: 0.35, metalness: 0.2, clearcoat: 0.6 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.45 });
+        const chassis = new THREE.Group();
+        const hull = new THREE.Mesh(new THREE.ConeGeometry(1.05, 4.4, 6), hullMat);
+        hull.rotation.x = Math.PI / 2;
+        hull.scale.set(1.1, 1.0, 0.52);
+        hull.position.y = 0.55;
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.16, 3.1), new THREE.MeshStandardMaterial({ color: '#b45309', roughness: 0.7 }));
+        deck.position.set(0, 0.78, 0.15);
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.2, 8), trimMat);
+        mast.position.set(0, 2.25, -0.2);
+        const sail = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.65, 0.08), trimMat);
+        sail.position.set(0, 2.35, -0.1);
+        chassis.add(hull, deck, mast, sail);
+        g.add(chassis);
+        heroParts.chassisGroup = chassis;
+      } else if (isBikeTheme) {
+        const paintMat = new THREE.MeshPhysicalMaterial({ color: CFG.primaryColor || '#dc2626', metalness: 0.72, roughness: 0.18, clearcoat: 1.0 });
+        const darkMat = new THREE.MeshStandardMaterial({ color: '#111827', metalness: 0.78, roughness: 0.35 });
+        const fPivot = new THREE.Group(); fPivot.position.set(0, 0.4, -1.15);
+        const fWheel = makeWheel(); fWheel.scale.set(0.7, 0.92, 0.92); fPivot.add(fWheel);
+        const rWheel = makeWheel(); rWheel.scale.set(0.75, 0.92, 0.92); rWheel.position.set(0, 0.4, 1.05);
+        heroParts.wheels.push(fWheel, rWheel);
+        heroParts.frontSteerPivots.push(fPivot);
+        const chassis = new THREE.Group();
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.48, 2.05), darkMat);
+        frame.position.set(0, 0.72, -0.05);
+        const fairing = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.44, 1.15), paintMat);
+        fairing.position.set(0, 0.94, -0.45);
+        fairing.rotation.x = 0.25;
+        const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.05, 8), darkMat);
+        fork.position.set(0, 0.85, -0.96); fork.rotation.x = 0.38;
+        const riderBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.62, 6, 10), paintMat);
+        riderBody.position.set(0, 1.38, 0.18); riderBody.rotation.x = -0.52;
+        const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), new THREE.MeshPhysicalMaterial({ color: '#f8fafc', clearcoat: 1 }));
+        helmet.position.set(0, 1.78, -0.15);
+        chassis.add(frame, fairing, fork, riderBody, helmet);
+        g.add(fPivot, rWheel, chassis);
+        heroParts.chassisGroup = chassis;
       } else if (CFG.category === 'racing' || CFG.subArchetype === 'supercar' || CFG.subArchetype === 'open_world_drive') {
         const side = new THREE.Shape();
         side.moveTo(-2.15, 0.22);
@@ -1068,13 +1259,14 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         chassisGeo.center();
         chassisGeo.rotateY(Math.PI / 2);
 
+        const chassisGroup = new THREE.Group();
         const paintMat = new THREE.MeshPhysicalMaterial({
           color: CFG.primaryColor, metalness: 0.75, roughness: 0.18, clearcoat: 1.0, clearcoatRoughness: 0.08,
         });
         const chassis = new THREE.Mesh(chassisGeo, paintMat);
         chassis.position.y = 0.68;
         chassis.castShadow = !isSoftwareGl;
-        g.add(chassis);
+        chassisGroup.add(chassis);
 
         const canopyGeo = new THREE.SphereGeometry(0.76, 20, 14);
         canopyGeo.scale(1.02, 0.55, 1.55);
@@ -1082,7 +1274,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           color: '#0b1322', metalness: 0.15, roughness: 0.06, clearcoat: 1.0,
         }));
         canopy.position.set(0, 1.02, 0.1);
-        g.add(canopy);
+        chassisGroup.add(canopy);
 
         const carbonMat = new THREE.MeshStandardMaterial({ color: '#111827', metalness: 0.82, roughness: 0.34 });
         const splitter = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.07, 0.42), carbonMat);
@@ -1093,26 +1285,31 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         [-0.58, 0.58].forEach((sx) => {
           const strut = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.38, 0.18), carbonMat);
           strut.position.set(sx, 1.08, 1.88);
-          g.add(strut);
+          chassisGroup.add(strut);
         });
-        g.add(splitter, wing);
+        chassisGroup.add(splitter, wing);
 
         const headMat = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
         [-0.64, 0.64].forEach((lx) => {
           const hl = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.16, 4, 8), headMat);
           hl.rotation.z = Math.PI / 2;
           hl.position.set(lx, 0.56, -2.14);
-          g.add(hl);
+          chassisGroup.add(hl);
         });
         const tailBar = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.09, 0.08), new THREE.MeshBasicMaterial({ color: '#ef4444' }));
         tailBar.position.set(0, 0.72, 2.15);
-        g.add(tailBar);
+        chassisGroup.add(tailBar);
+        g.add(chassisGroup);
+        heroParts.chassisGroup = chassisGroup;
 
-        [[-0.96, 0.42, -1.32], [0.96, 0.42, -1.32], [-0.96, 0.42, 1.32], [0.96, 0.42, 1.32]].forEach(([wx, wy, wz]) => {
+        [[-0.96, 0.42, -1.32, true], [0.96, 0.42, -1.32, true], [-0.96, 0.42, 1.32, false], [0.96, 0.42, 1.32, false]].forEach(([wx, wy, wz, isFront]) => {
+          const pivot = new THREE.Group();
+          pivot.position.set(wx, wy, wz);
           const w = makeWheel();
-          w.position.set(wx, wy, wz);
-          g.add(w);
+          pivot.add(w);
+          g.add(pivot);
           heroParts.wheels.push(w);
+          if (isFront) heroParts.frontSteerPivots.push(pivot);
         });
       } else if (isFlight) {
         const fusePts = [
@@ -1161,88 +1358,25 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         g.add(flame);
         heroParts.flame = flame;
       } else {
-        const armorMat = new THREE.MeshPhysicalMaterial({ color: CFG.primaryColor, metalness: isVoxel ? 0.15 : 0.62, roughness: isVoxel ? 0.65 : 0.28, clearcoat: isVoxel ? 0.1 : 0.6 });
-        const trimMat = new THREE.MeshStandardMaterial({ color: isVoxel ? '#1d4ed8' : '#1e293b', metalness: isVoxel ? 0.1 : 0.75, roughness: 0.35 });
-        const visorMat = new THREE.MeshStandardMaterial({ color: CFG.accentColor, emissive: CFG.accentColor, emissiveIntensity: 1.5 });
-
-        const torsoPts = [
-          new THREE.Vector2(0.26, 0),
-          new THREE.Vector2(0.32, 0.35),
-          new THREE.Vector2(0.46, 0.88),
-          new THREE.Vector2(0.36, 1.04),
-          new THREE.Vector2(0.01, 1.06),
-        ];
-        const torsoGeo = isVoxel ? new THREE.BoxGeometry(0.76, 0.92, 0.44) : new THREE.LatheGeometry(torsoPts, 14);
-        const torso = new THREE.Mesh(torsoGeo, armorMat);
-        if (!isVoxel) torso.scale.set(1.05, 1.0, 0.72);
-        torso.position.y = isVoxel ? 1.25 : 0.88;
-        torso.castShadow = !isSoftwareGl;
-        g.add(torso);
-
-        if (!isVoxel) {
-          [-0.52, 0.52].forEach((px) => {
-            const p = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), armorMat);
-            p.scale.set(1.1, 0.8, 1.0);
-            p.position.set(px, 1.78, 0);
-            g.add(p);
-          });
-        }
-        const helm = new THREE.Mesh(isVoxel ? new THREE.BoxGeometry(0.56, 0.56, 0.56) : new THREE.SphereGeometry(0.31, 16, 14), isVoxel ? new THREE.MeshStandardMaterial({ color: '#f1c27d', roughness: 0.7 }) : trimMat);
-        helm.position.y = 2.12;
-        const visor = new THREE.Mesh(
-          isVoxel ? new THREE.BoxGeometry(0.44, 0.12, 0.08) : new THREE.CylinderGeometry(0.29, 0.29, 0.12, 16, 1, false, -0.8, 1.6),
-          visorMat
-        );
-        visor.position.set(0, 2.14, isVoxel ? -0.27 : -0.05);
-        if (!isVoxel) visor.rotation.y = Math.PI;
-        g.add(helm, visor);
-
-        const armGeo = isVoxel ? new THREE.BoxGeometry(0.24, 0.75, 0.24) : new THREE.CapsuleGeometry(0.11, 0.48, 6, 10);
-        const legGeo = isVoxel ? new THREE.BoxGeometry(0.28, 0.78, 0.28) : new THREE.CapsuleGeometry(0.13, 0.56, 6, 10);
-
-        const lArm = new THREE.Group(); lArm.position.set(-0.56, 1.72, 0);
-        const lArmM = new THREE.Mesh(armGeo, trimMat); lArmM.position.y = -0.32; lArm.add(lArmM);
-        const rArm = new THREE.Group(); rArm.position.set(0.56, 1.72, 0);
-        const rArmM = new THREE.Mesh(armGeo, trimMat); rArmM.position.y = -0.32; rArm.add(rArmM);
-
-        if (CFG.category === 'fighting') {
-          const blade = new THREE.Mesh(
-            new THREE.BoxGeometry(0.08, 1.25, 0.14),
-            new THREE.MeshStandardMaterial({ color: CFG.accentColor, emissive: CFG.accentColor, emissiveIntensity: 1.4, metalness: 0.8, roughness: 0.15 })
-          );
-          blade.position.set(0, -0.58, -0.55);
-          blade.rotation.x = Math.PI / 2.2;
-          rArm.add(blade);
-          heroParts.weapon = rArm;
-        } else if (isCricket) {
-          const bat = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.15, 0.07), new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.65 }));
-          bat.position.set(0, -0.62, -0.38);
-          bat.rotation.x = Math.PI / 3;
-          rArm.add(bat);
-          heroParts.weapon = rArm;
-        } else if (CFG.category === 'shooter' || isGtaCity) {
-          const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 0.72), trimMat);
-          rifle.position.set(0, -0.45, -0.3);
-          const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.42, 8), visorMat);
-          barrel.rotation.x = Math.PI / 2;
-          barrel.position.set(0, -0.44, -0.72);
-          rArm.add(rifle, barrel);
-          heroParts.weapon = rArm;
-        } else if (isHorror) {
-          const torch = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.42, 10), trimMat);
-          torch.rotation.x = Math.PI / 2;
-          torch.position.set(0, -0.42, -0.32);
-          rArm.add(torch);
-        }
-
-        const lLeg = new THREE.Group(); lLeg.position.set(-0.22, 0.9, 0);
-        const lLegM = new THREE.Mesh(legGeo, trimMat); lLegM.position.y = -0.42; lLeg.add(lLegM);
-        const rLeg = new THREE.Group(); rLeg.position.set(0.22, 0.9, 0);
-        const rLegM = new THREE.Mesh(legGeo, trimMat); rLegM.position.y = -0.42; rLeg.add(rLegM);
-
-        g.add(lArm, rArm, lLeg, rLeg);
-        heroParts.leftArm = lArm; heroParts.rightArm = rArm;
-        heroParts.leftLeg = lLeg; heroParts.rightLeg = rLeg;
+        const humanoid = buildArticulatedHumanoid({
+          primaryColor: isHeroSuitTheme ? '#dc2626' : isKnightTheme ? '#94a3b8' : CFG.primaryColor,
+          accentColor: CFG.accentColor,
+          pantsColor: isGtaCity ? '#1e293b' : isHeroSuitTheme ? '#1d4ed8' : isKnightTheme ? '#334155' : '#0f172a',
+          isVoxel,
+          isArmor: isKnightTheme,
+          isHeroSuit: isHeroSuitTheme,
+          emissiveAccent: isHeroSuitTheme || isKnightTheme,
+          style: isKnightTheme ? 'knight' : isHeroSuitTheme ? 'hero_suit' : isGtaCity ? 'gta_hero' : CFG.category === 'sports' ? 'sports' : 'survival',
+          weapon: isKnightTheme ? 'sword' : isCricket ? 'bat' : (CFG.category === 'shooter' || isGtaCity) ? 'rifle' : isHorror ? 'torch' : 'none',
+        });
+        g.add(humanoid.root);
+        heroParts.rig = humanoid.rig;
+        heroParts.anim = humanoid.anim;
+        heroParts.leftArm = humanoid.rig.upperArmL;
+        heroParts.rightArm = humanoid.rig.upperArmR;
+        heroParts.leftLeg = humanoid.rig.thighL;
+        heroParts.rightLeg = humanoid.rig.thighR;
+        heroParts.weapon = humanoid.rig.weaponPivot || humanoid.rig.upperArmR;
       }
       return g;
     }
@@ -1293,10 +1427,23 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       hero.visible = false;
     }
 
-    const bldgMat = new THREE.MeshStandardMaterial({ map: windowTex, color: 0xffffff, roughness: 0.45, metalness: 0.35 });
-    const stoneMat = new THREE.MeshStandardMaterial({ color: CFG.worldBiome === 'desert' ? '#b45309' : '#475569', roughness: 0.85, metalness: 0.08 });
-    const barkMat = new THREE.MeshStandardMaterial({ color: '#713f12', roughness: 0.92 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: CFG.worldBiome === 'snow_peak' ? '#cbd5e1' : '#15803d', roughness: 0.78 });
+    const foliagePbr = makePbrTextureSet('foliage', CFG.worldBiome === 'snow_peak' ? '#cbd5e1' : '#15803d', '#22c55e', 2, 2);
+    const bldgMat = new THREE.MeshStandardMaterial({
+      map: facadePbr.map, normalMap: facadePbr.normalMap, roughnessMap: facadePbr.roughnessMap,
+      color: 0xffffff, roughness: 0.42, metalness: 0.38
+    });
+    const stoneMat = new THREE.MeshStandardMaterial({
+      map: stonePbr.map, normalMap: stonePbr.normalMap, roughnessMap: stonePbr.roughnessMap,
+      color: CFG.worldBiome === 'desert' ? '#d97706' : '#64748b', roughness: 0.85, metalness: 0.08
+    });
+    const barkMat = new THREE.MeshStandardMaterial({
+      normalMap: stonePbr.normalMap, roughnessMap: stonePbr.roughnessMap,
+      color: '#713f12', roughness: 0.92
+    });
+    const leafMat = new THREE.MeshStandardMaterial({
+      map: foliagePbr.map, normalMap: foliagePbr.normalMap, roughnessMap: foliagePbr.roughnessMap,
+      color: CFG.worldBiome === 'snow_peak' ? '#cbd5e1' : '#ffffff', roughness: 0.78
+    });
 
     const cityColliders = [];
     const parkedCars = [];
@@ -1557,7 +1704,10 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         scene.add(rock);
       }
     } else if (isGtaCity) {
-      const curbMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.88 });
+      const curbMat = new THREE.MeshStandardMaterial({
+        map: stonePbr.map, normalMap: stonePbr.normalMap, roughnessMap: stonePbr.roughnessMap,
+        color: '#64748b', roughness: 0.88
+      });
       const blockCenters = [-72, -36, 0, 36, 72];
       let bIdx = 0;
       for (const bx of blockCenters) {
@@ -1572,10 +1722,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           const h = 11 + (bIdx % 5) * 4.5;
           const w = 11 + (bIdx % 3) * 2.5;
           const tint = ['#38bdf8', '#f472b6', '#fbbf24', '#a78bfa', '#34d399'][bIdx % 5];
-          const tower = new THREE.Mesh(
-            new THREE.BoxGeometry(w, h, w),
-            new THREE.MeshStandardMaterial({ map: windowTex, color: 0xffffff, roughness: 0.4, metalness: 0.35 })
-          );
+          const tower = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), bldgMat);
           tower.position.set(bx, h / 2 + 0.24, bz);
           tower.castShadow = !isSoftwareGl;
           const crown = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.7, w * 0.88), new THREE.MeshBasicMaterial({ color: tint }));
@@ -1583,18 +1730,81 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           scene.add(tower, crown);
           cityColliders.push({ minX: bx - w / 2 - 1.1, maxX: bx + w / 2 + 1.1, minZ: bz - w / 2 - 1.1, maxZ: bz + w / 2 + 1.1 });
 
+          // Spinning rooftop turbine / AC fan
+          if (bIdx % 2 === 0) {
+            const fanHub = new THREE.Group();
+            fanHub.position.set(bx, h + 1.15, bz);
+            const b1 = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 0.45), stoneMat);
+            const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 3.2), stoneMat);
+            fanHub.add(b1, b2);
+            scene.add(fanHub);
+            spinProps.push({ mesh: fanHub, speed: 2.2 + (bIdx % 3) * 0.6 });
+          }
+
+          // Wind-swaying palm / street tree
           const px = bx + 9.2, pz = bz + 9.2;
+          const treeGrp = new THREE.Group();
+          treeGrp.position.set(px, 0.2, pz);
           const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 3.6, 7), barkMat);
-          trunk.position.set(px, 2.0, pz);
+          trunk.position.set(0, 1.8, 0);
           const frond = new THREE.Mesh(new THREE.ConeGeometry(1.7, 1.5, 7), leafMat);
-          frond.position.set(px, 4.1, pz);
-          scene.add(trunk, frond);
+          frond.position.set(0, 3.9, 0);
+          treeGrp.add(trunk, frond);
+          scene.add(treeGrp);
+          swayFoliage.push({ mesh: treeGrp, phase: bIdx * 0.7 });
         }
       }
 
+      // Central urban paved plaza around hero spawn
+      const centerPlaza = new THREE.Mesh(
+        new THREE.BoxGeometry(20, 0.14, 20),
+        new THREE.MeshStandardMaterial({
+          map: stonePbr.map, normalMap: stonePbr.normalMap, roughnessMap: stonePbr.roughnessMap,
+          color: '#cbd5e1', roughness: 0.72, metalness: 0.12
+        })
+      );
+      centerPlaza.position.set(0, 0.07, 0);
+      centerPlaza.receiveShadow = !isSoftwareGl;
+      scene.add(centerPlaza);
+
+      // Automatic Sliding Garage Door near central block tower
+      const gateFrameMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.55, roughness: 0.42 });
+      const gateColL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 4.1, 0.85), gateFrameMat);
+      gateColL.position.set(-3.1, 2.05, -25.2);
+      const gateColR = new THREE.Mesh(new THREE.BoxGeometry(0.65, 4.1, 0.85), gateFrameMat);
+      gateColR.position.set(3.1, 2.05, -25.2);
+      const gateArch = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.55, 1.0), gateFrameMat);
+      gateArch.position.set(0, 4.1, -25.2);
+      const gateNeon = new THREE.Mesh(
+        new THREE.BoxGeometry(5.2, 0.14, 0.14),
+        new THREE.MeshBasicMaterial({ color: CFG.accentColor })
+      );
+      gateNeon.position.set(0, 4.12, -24.66);
+
+      const gateDoor = new THREE.Group();
+      gateDoor.position.set(0, 1.85, -25.2);
+      const shutterPanel = new THREE.Mesh(
+        new THREE.BoxGeometry(5.5, 3.6, 0.24),
+        new THREE.MeshStandardMaterial({
+          map: facadePbr.map, normalMap: facadePbr.normalMap, roughnessMap: facadePbr.roughnessMap,
+          color: '#1e293b', metalness: 0.72, roughness: 0.34
+        })
+      );
+      gateDoor.add(shutterPanel);
+      for (let slatY = -1.35; slatY <= 1.35; slatY += 0.45) {
+        const rib = new THREE.Mesh(
+          new THREE.BoxGeometry(5.4, 0.08, 0.3),
+          new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.78, roughness: 0.28 })
+        );
+        rib.position.y = slatY;
+        gateDoor.add(rib);
+      }
+      scene.add(gateColL, gateColR, gateArch, gateNeon, gateDoor);
+      slidingGates.push({ mesh: gateDoor, baseY: 1.85, triggerPos: new THREE.Vector3(0, 0, -25.2), openFrac: 0 });
+
       const isDesiStyle = /desi|india|mumbai|auto/i.test(CFG.title);
       const carSpawns = [
-        { name: 'Neon GT', color: CFG.primaryColor || '#2563eb', x: 5.5, z: -13.5, yaw: 0 },
+        { name: 'Neon GT', color: CFG.primaryColor || '#2563eb', x: 5.5, z: 3.5, yaw: 0 },
         { name: 'Crimson Muscle', color: '#ef4444', x: -15.5, z: 13.5, yaw: Math.PI },
         { name: isDesiStyle ? 'Street Taxi' : 'Amber Coupe', color: '#f59e0b', x: 18.0, z: 14.5, yaw: Math.PI * 0.5 },
         { name: 'Emerald Turbo', color: '#10b981', x: -18.0, z: -14.5, yaw: -Math.PI * 0.5 },
@@ -1604,8 +1814,48 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         built.group.position.set(sp.x, 0, sp.z);
         built.group.rotation.y = sp.yaw;
         scene.add(built.group);
-        parkedCars.push({ name: sp.name, mesh: built.group, wheels: built.wheels, speed: 0, yaw: sp.yaw, initX: sp.x, initZ: sp.z, initYaw: sp.yaw });
+        parkedCars.push({
+          name: sp.name, mesh: built.group, chassisGroup: built.chassisGroup,
+          wheels: built.wheels, frontSteerPivots: built.frontSteerPivots,
+          steeringWheel: built.steeringWheel, doorPivot: built.doorPivot,
+          speed: 0, yaw: sp.yaw, initX: sp.x, initZ: sp.z, initYaw: sp.yaw,
+          steerAngle: 0, pitchAngle: 0, rollAngle: 0, doorOpen: 0, doorTimer: 0,
+          isGlbReplaced: false
+        });
       });
+
+      // Living City Ambient Pedestrians & Moving Civilian Traffic
+      const pedColors = ['#38bdf8', '#f472b6', '#fbbf24', '#a78bfa', '#34d399', '#fb7185'];
+      for (let i = 0; i < 6; i++) {
+        const ped = buildArticulatedHumanoid({
+          style: 'civilian',
+          primaryColor: pedColors[i % pedColors.length],
+          pantsColor: '#1e293b',
+          scale: 0.94
+        });
+        const laneX = [-25, -11, 11, 25, -47, 47][i % 6];
+        const laneZ = (i % 2 === 0 ? -1 : 1) * (10 + i * 7);
+        ped.root.position.set(laneX, 0, laneZ);
+        scene.add(ped.root);
+        ambientPedestrians.push({
+          root: ped.root, rig: ped.rig, anim: ped.anim,
+          dir: i % 2 === 0 ? 1 : -1, axis: i % 3 === 0 ? 'x' : 'z',
+          speed: 2.2 + (i % 3) * 0.5, deadTimer: 0
+        });
+      }
+      const trafficColors = ['#60a5fa', '#f97316', '#cbd5e1', '#14b8a6'];
+      for (let i = 0; i < 4; i++) {
+        const tc = makeStreetCar(trafficColors[i % trafficColors.length], false);
+        const ave = [-54, -18, 18, 54][i % 4];
+        const dir = i % 2 === 0 ? 1 : -1;
+        tc.group.position.set(ave + dir * 2.4, 0, -60 + i * 36);
+        tc.group.rotation.y = dir > 0 ? Math.PI : 0;
+        scene.add(tc.group);
+        ambientTraffic.push({
+          mesh: tc.group, wheels: tc.wheels, chassisGroup: tc.chassisGroup,
+          ave, dir, speed: 10 + (i % 2) * 3
+        });
+      }
     } else if (CFG.worldBiome === 'stadium') {
       function buildGoal(zPos) {
         const gg = new THREE.Group();
@@ -1690,6 +1940,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.25, 2.4, 10), leafMat);
           c2.position.y = 4.6;
           grp.add(trunk, c1, c2);
+          swayFoliage.push({ mesh: grp, phase: i * 0.5 });
         }
         grp.position.set(side * dist, 0, z);
         scene.add(grp);
@@ -1698,16 +1949,53 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
 
     function buildEnemyModel(idx) {
       if (isGtaCity) {
-        const cop = makeStreetCar('#111827', true);
+        const cop = makeStreetCar('#111827', true, idx < 2);
         cop.group.userData.sirenA = cop.sirenA;
         cop.group.userData.sirenB = cop.sirenB;
-        return cop.group;
+        cop.group.userData.sirenLight = cop.sirenLight;
+        cop.group.userData.wheels = cop.wheels;
+        cop.group.userData.chassisGroup = cop.chassisGroup;
+        cop.group.userData.frontSteerPivots = cop.frontSteerPivots;
+        return { mesh: cop.group, rig: null, anim: null, dragonParts: null };
       }
       if (isTank) {
-        return makeBattleTank(['#dc2626', '#991b1b', '#b45309'][idx % 3]).group;
+        return { mesh: makeBattleTank(['#dc2626', '#991b1b', '#b45309'][idx % 3]).group, rig: null, anim: null, dragonParts: null };
       }
-      const eg = new THREE.Group();
-      if (CFG.category === 'racing') {
+      if (isDragonEnemy) {
+        const eg = new THREE.Group();
+        const scaleMat = new THREE.MeshPhysicalMaterial({ color: '#991b1b', roughness: 0.42, metalness: 0.25, clearcoat: 0.35 });
+        const bellyMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.6 });
+        const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.55, 1.35, 6, 10), scaleMat);
+        body.rotation.x = Math.PI / 2.6;
+        body.position.set(0, 1.45, 0);
+        const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 1.1, 8), scaleMat);
+        neck.position.set(0, 2.15, 0.65); neck.rotation.x = 0.45;
+        const snout = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.38, 0.78), scaleMat);
+        snout.position.set(0, 2.52, 1.05);
+        const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.16, 0.65), bellyMat);
+        jaw.position.set(0, 2.26, 1.02);
+        [-0.16, 0.16].forEach((hx) => {
+          const horn = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.48, 6), bellyMat);
+          horn.position.set(hx, 2.8, 0.85); horn.rotation.x = -0.45;
+          const eye = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), new THREE.MeshBasicMaterial({ color: '#fde047' }));
+          eye.position.set(hx, 2.6, 1.32);
+          eg.add(horn, eye);
+        });
+        const tail = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.8, 8), scaleMat);
+        tail.rotation.x = -Math.PI / 2.2;
+        tail.position.set(0, 1.1, -1.25);
+        let wingL = null, wingR = null;
+        if (/dragon|wyvern/.test(promptLower)) {
+          wingL = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.08, 0.95), scaleMat);
+          wingL.position.set(-1.1, 1.95, 0.05); wingL.rotation.z = -0.32;
+          wingR = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.08, 0.95), scaleMat);
+          wingR.position.set(1.1, 1.95, 0.05); wingR.rotation.z = 0.32;
+          eg.add(wingL, wingR);
+        }
+        eg.add(body, neck, snout, jaw, tail);
+        return { mesh: eg, rig: null, anim: null, dragonParts: { wingL, wingR, tail, jaw } };
+      } else if (CFG.category === 'racing') {
+        const eg = new THREE.Group();
         const rivalColor = ['#ef4444', '#f59e0b', '#a855f7', '#06b6d4'][idx % 4];
         const body = new THREE.Mesh(
           new THREE.BoxGeometry(1.75, 0.54, 3.7),
@@ -1722,10 +2010,14 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         const tail = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.1, 0.08), new THREE.MeshBasicMaterial({ color: '#fb7185' }));
         tail.position.set(0, 0.62, 1.86);
         eg.add(body, cabin, tail);
+        const wheels = [];
         [[-0.9, 0.35, -1.15], [0.9, 0.35, -1.15], [-0.9, 0.35, 1.15], [0.9, 0.35, 1.15]].forEach(([wx, wy, wz]) => {
-          const w = makeWheel(); w.scale.setScalar(0.85); w.position.set(wx, wy, wz); eg.add(w);
+          const w = makeWheel(); w.scale.setScalar(0.85); w.position.set(wx, wy, wz); eg.add(w); wheels.push(w);
         });
+        eg.userData.wheels = wheels;
+        return { mesh: eg, rig: null, anim: null, dragonParts: null };
       } else if (CFG.category === 'shooter' || CFG.worldBiome === 'space' || CFG.worldBiome === 'cyber_grid' || isFlight) {
+        const eg = new THREE.Group();
         const core = new THREE.Mesh(
           new THREE.SphereGeometry(0.55, 16, 12),
           new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.85, roughness: 0.22 })
@@ -1740,24 +2032,24 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         halo.rotation.x = Math.PI / 2;
         halo.position.y = 1.35;
         eg.add(core, eye, halo);
+        eg.userData.halo = halo;
+        return { mesh: eg, rig: null, anim: null, dragonParts: null };
       } else {
-        const mat = new THREE.MeshStandardMaterial({
-          color: isHorror ? '#991b1b' : isVoxel ? '#16a34a' : CFG.category === 'survival' ? '#4d7c0f' : '#dc2626',
-          roughness: 0.55, metalness: 0.2,
+        const enemyColor = isHorror ? '#991b1b' : isVoxel ? '#16a34a' : CFG.category === 'survival' ? '#4d7c0f' : '#dc2626';
+        const npc = buildArticulatedHumanoid({
+          primaryColor: enemyColor,
+          accentColor: isKnightTheme ? '#f97316' : '#ef4444',
+          pantsColor: '#1e293b',
+          isVoxel,
+          isZombie: !isKnightTheme && CFG.category !== 'sports',
+          isArmor: isKnightTheme,
+          style: isKnightTheme ? 'knight' : CFG.category === 'sports' ? 'sports' : 'survival',
+          weapon: isKnightTheme ? 'sword' : 'none',
+          eyeColor: isHorror ? '#ef4444' : '#fde047',
+          scale: isHorror ? 1.22 : 1.0
         });
-        const torso = new THREE.Mesh(isVoxel ? new THREE.BoxGeometry(0.75, 1.1, 0.55) : new THREE.CapsuleGeometry(0.32, 0.68, 6, 10), mat);
-        torso.position.y = isHorror ? 1.4 : 1.18;
-        if (isHorror) torso.scale.set(1.25, 1.35, 1.1);
-        const head = new THREE.Mesh(isVoxel ? new THREE.BoxGeometry(0.58, 0.58, 0.58) : new THREE.SphereGeometry(0.26, 12, 10), mat);
-        head.position.y = isHorror ? 2.28 : 1.85;
-        const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.14), new THREE.MeshBasicMaterial({ color: isHorror ? '#ef4444' : '#fde047' }));
-        eyes.position.set(0, isHorror ? 2.3 : 1.88, 0.22);
-        const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.45, 4, 8), mat);
-        armL.position.set(-0.48, isHorror ? 1.58 : 1.32, 0.26); armL.rotation.x = -0.85;
-        const armR = armL.clone(); armR.position.x = 0.48;
-        eg.add(torso, head, eyes, armL, armR);
+        return { mesh: npc.root, rig: npc.rig, anim: npc.anim, dragonParts: null };
       }
-      return eg;
     }
 
     const enemies = [];
@@ -1768,7 +2060,8 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
 
     const enemyTotal = isHorror ? 2 : isMaze ? 2 : isParkour ? 0 : isGtaCity ? Math.max(4, CFG.enemyCount) : CFG.enemyCount;
     for (let i = 0; i < enemyTotal; i++) {
-      const m = buildEnemyModel(i);
+      const builtE = buildEnemyModel(i);
+      const m = builtE.mesh;
       const copZones = [[-18, -54], [54, -18], [-54, 18], [18, 54], [54, 54], [-54, -54]];
       const cz = copZones[i % copZones.length];
       m.position.set(
@@ -1777,7 +2070,11 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         isGtaCity ? cz[1] : CFG.category === 'racing' ? -28 - i * 18 : -16 - (i % 4) * 7
       );
       scene.add(m);
-      enemies.push({ mesh: m, speed: isGtaCity ? 7.5 + (i % 3) * 2.2 : isHorror ? 4.4 + i : 5.5 + Math.random() * 5.0, vx: (Math.random() - 0.5) * 3.2, policy: i % 3 });
+      enemies.push({
+        mesh: m, rig: builtE.rig, anim: builtE.anim, dragonParts: builtE.dragonParts,
+        speed: isGtaCity ? 7.5 + (i % 3) * 2.2 : isHorror ? 4.4 + i : 5.5 + Math.random() * 5.0,
+        vx: (Math.random() - 0.5) * 3.2, policy: i % 3, koTimer: 0
+      });
     }
 
     let sportsBall = null;
@@ -1849,37 +2146,88 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       }
     }
 
-    // Automatic Free Sketchfab GLB Slot Replacement (zero frame drop, normalized via Box3)
+    // Automatic Free Sketchfab GLB Slot Replacement (normalized via Box3, Draco + Meshopt + multi-copy safe)
     const replacedSlots = new Set();
-    function mountGlbIntoContainer(container, gltf, targetSize, matchLongestHoriz = false) {
-      const rootObj = gltf.scene;
-      const box = new THREE.Box3().setFromObject(rootObj);
-      const size = new THREE.Vector3();
-      const center = new THREE.Vector3();
+    let _nexoraParentAcked = false;
+    function mountGlbIntoContainer(container, sceneRoot, animations, targetSize, matchLongestHoriz = false) {
+      sceneRoot.position.set(0, 0, 0);
+      sceneRoot.rotation.set(0, 0, 0);
+      sceneRoot.scale.set(1, 1, 1);
+      sceneRoot.updateMatrixWorld(true);
+
+      // Remove stray ground/shadow backdrop quads or helper cameras embedded inside Sketchfab exports
+      let meshCount = 0;
+      sceneRoot.traverse((n) => { if (n.isMesh) meshCount++; });
+      if (meshCount > 1) {
+        const prune = [];
+        sceneRoot.traverse((n) => {
+          if (!n.isMesh) return;
+          const nm = (n.name || '').toLowerCase();
+          if (/^(plane|ground|floor|shadow|backdrop|grid|stage|skybox|env)/.test(nm)) {
+            prune.push(n);
+            return;
+          }
+          const nb = new THREE.Box3().setFromObject(n);
+          const ns = new THREE.Vector3();
+          nb.getSize(ns);
+          if (ns.y < 0.04 && Math.max(ns.x, ns.z) > 1.8) {
+            prune.push(n);
+          }
+        });
+        if (prune.length < meshCount) {
+          prune.forEach((n) => { if (n.parent) n.parent.remove(n); });
+          sceneRoot.updateMatrixWorld(true);
+        }
+      }
+
+      let box = new THREE.Box3().setFromObject(sceneRoot);
+      let size = new THREE.Vector3();
+      let center = new THREE.Vector3();
       box.getSize(size);
+      if (!isFinite(size.x) || !isFinite(size.y) || !isFinite(size.z) || Math.max(size.x, size.y, size.z) < 1e-4) {
+        return null;
+      }
+
+      if (matchLongestHoriz && size.x > size.z * 1.35) {
+        sceneRoot.rotation.y = Math.PI / 2;
+        sceneRoot.updateMatrixWorld(true);
+        box = new THREE.Box3().setFromObject(sceneRoot);
+        box.getSize(size);
+      }
       box.getCenter(center);
+
       const refDim = matchLongestHoriz ? Math.max(size.x, size.z) : size.y;
       const sc = targetSize / Math.max(0.05, refDim);
-      rootObj.scale.multiplyScalar(sc);
-      rootObj.position.set(-center.x * sc, -box.min.y * sc, -center.z * sc);
-      rootObj.traverse((node) => {
+      sceneRoot.scale.multiplyScalar(sc);
+      sceneRoot.position.set(-center.x * sc, -box.min.y * sc, -center.z * sc);
+      sceneRoot.traverse((node) => {
         if (node.isMesh) {
           node.castShadow = !isSoftwareGl;
           node.receiveShadow = !isSoftwareGl;
+          const mats = Array.isArray(node.material) ? node.material : [node.material];
+          mats.forEach((m) => {
+            if (!m) return;
+            if ('envMapIntensity' in m) m.envMapIntensity = 1.25;
+            if (typeof m.metalness === 'number' && m.metalness > 0.85 && !m.map && m.color && m.color.getHex() < 0x161616) {
+              m.roughness = Math.max(0.35, m.roughness || 0.4);
+              m.color.setHex(0x475569);
+            }
+            m.needsUpdate = true;
+          });
         }
       });
 
       const toRemove = container.children.filter((ch) => !ch.userData?.keepOnGlbSwap);
       toRemove.forEach((ch) => container.remove(ch));
-      container.add(rootObj);
+      container.add(sceneRoot);
       container.userData.hasGlb = true;
 
-      if (gltf.animations && gltf.animations.length > 0) {
-        const mixer = new THREE.AnimationMixer(rootObj);
-        mixer.clipAction(gltf.animations[0]).play();
+      if (animations && animations.length > 0) {
+        const mixer = new THREE.AnimationMixer(sceneRoot);
+        mixer.clipAction(animations[0]).play();
         activeMixers.push(mixer);
       }
-      return rootObj;
+      return sceneRoot;
     }
 
     function applyAutoGlbSlot(slot, buffer, label) {
@@ -1888,73 +2236,151 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         buffer,
         '',
         (gltf) => {
-          if (slot === 'hero') {
-            const isVeh = CFG.category === 'racing' || isTank || isFlight;
-            mountGlbIntoContainer(hero, gltf, isVeh ? 4.2 : 2.15, isVeh);
-            replacedSlots.add('hero');
-            flashBanner('3D MODEL IMPORTED: ' + String(label || 'HERO').slice(0, 18).toUpperCase());
-          } else if (slot === 'vehicle' && parkedCars.length > 0) {
-            mountGlbIntoContainer(parkedCars[0].mesh, gltf, 4.2, true);
-            for (let i = 1; i < Math.min(2, parkedCars.length); i++) {
-              const copy = gltf.scene.clone(true);
-              const keep = parkedCars[i].mesh.children.filter((ch) => ch.userData?.keepOnGlbSwap);
-              parkedCars[i].mesh.clear();
-              keep.forEach((ch) => parkedCars[i].mesh.add(ch));
-              parkedCars[i].mesh.add(copy);
+          try {
+            if (slot === 'hero') {
+              const isVeh = CFG.category === 'racing' || isTank || isFlight || isBikeTheme || isBoatTheme;
+              mountGlbIntoContainer(hero, gltf.scene, gltf.animations, isVeh ? 4.2 : 2.15, isVeh);
+              replacedSlots.add('hero');
+              flashBanner('SKETCHFAB 3D: ' + String(label || 'HERO').slice(0, 20).toUpperCase());
+            } else if (slot === 'vehicle' && parkedCars.length > 0) {
+              for (let i = 0; i < Math.min(3, parkedCars.length); i++) {
+                const copy = i === 0 ? gltf.scene : gltf.scene.clone(true);
+                mountGlbIntoContainer(parkedCars[i].mesh, copy, i === 0 ? gltf.animations : [], 4.2, true);
+                parkedCars[i].isGlbReplaced = true;
+              }
+              replacedSlots.add('vehicle');
+              flashBanner('SKETCHFAB VEHICLE: ' + String(label || 'CAR').slice(0, 18).toUpperCase());
+            } else if (slot === 'enemy' && enemies.length > 0) {
+              const isVeh = isGtaCity || CFG.category === 'racing' || isTank;
+              for (let i = 0; i < Math.min(3, enemies.length); i++) {
+                const copy = i === 0 ? gltf.scene : gltf.scene.clone(true);
+                mountGlbIntoContainer(enemies[i].mesh, copy, i === 0 ? gltf.animations : [], isVeh ? 4.0 : 2.25, isVeh);
+              }
+              replacedSlots.add('enemy');
+            } else if (slot === 'prop' && !replacedSlots.has('prop')) {
+              const holder = new THREE.Group();
+              mountGlbIntoContainer(holder, gltf.scene, gltf.animations, 4.5, false);
+              holder.position.set(11, 0, -14);
+              scene.add(holder);
+              replacedSlots.add('prop');
             }
-            replacedSlots.add('vehicle');
-          } else if (slot === 'enemy' && enemies.length > 0) {
-            const isVeh = isGtaCity || CFG.category === 'racing' || isTank;
-            mountGlbIntoContainer(enemies[0].mesh, gltf, isVeh ? 4.0 : 2.25, isVeh);
-            if (enemies.length > 1 && !(gltf.animations && gltf.animations.length > 0)) {
-              const copy = gltf.scene.clone(true);
-              const keep = enemies[1].mesh.children.filter((ch) => ch.userData?.keepOnGlbSwap);
-              enemies[1].mesh.clear();
-              keep.forEach((ch) => enemies[1].mesh.add(ch));
-              enemies[1].mesh.add(copy);
-            }
-            replacedSlots.add('enemy');
-          } else if (slot === 'prop' && !replacedSlots.has('prop')) {
-            const holder = new THREE.Group();
-            mountGlbIntoContainer(holder, gltf, 4.5, false);
-            holder.position.set(11, 0, -14);
-            scene.add(holder);
-            replacedSlots.add('prop');
+            try { window.parent?.postMessage({ type: 'NEXORA_GLB_RESULT', slot, ok: true, name: label }, '*'); } catch {}
+          } catch (mountErr) {
+            try { window.parent?.postMessage({ type: 'NEXORA_GLB_RESULT', slot, ok: false, error: String(mountErr) }, '*'); } catch {}
           }
         },
-        () => {}
+        (parseErr) => {
+          try { window.parent?.postMessage({ type: 'NEXORA_GLB_RESULT', slot, ok: false, error: String(parseErr) }, '*'); } catch {}
+        }
       );
     }
 
     window.addEventListener('message', (ev) => {
-      if (ev.data && ev.data.type === 'NEXORA_LOAD_GLB' && ev.data.buffer) {
+      if (!ev.data) return;
+      if (ev.data.type === 'NEXORA_ASSETS_ACK') {
+        _nexoraParentAcked = true;
+      } else if (ev.data.type === 'NEXORA_LOAD_GLB' && ev.data.buffer) {
+        _nexoraParentAcked = true;
         applyAutoGlbSlot(ev.data.slot, ev.data.buffer, ev.data.name);
       }
     });
 
-    // Input State
+    // Input State & Camera Look/Aim/Sprint Controls
     const keys = {};
     const joy = { x: 0, y: 0, active: false };
+    let touchSprint = false, isAiming = false, dayCycleOffset = 0, dayShiftTarget = 0, nightModeManual = CFG.palette.isDark;
+
+    function togglePause() {
+      const st = document.body.dataset.state;
+      if (st === 'playing') {
+        document.body.dataset.state = 'paused';
+        sfx.updateEngine(0, false, false);
+      } else if (st === 'paused') {
+        document.body.dataset.state = 'playing';
+      }
+    }
+
+    const _dayBgCol = new THREE.Color(CFG.palette.skyBottom);
+    const _nightBgCol = new THREE.Color('#071024');
+    const _dayFogCol = new THREE.Color(CFG.palette.fog);
+    const _nightFogCol = new THREE.Color('#0b1630');
+    const _daySunCol = new THREE.Color(CFG.palette.sunColor);
+    const _nightSunCol = new THREE.Color('#60a5fa');
+    const _dayHemiCol = new THREE.Color(CFG.palette.hemiSky);
+    const _nightHemiCol = new THREE.Color('#1e293b');
+    const _daySkyTint = new THREE.Color('#ffffff');
+    const _nightSkyTint = new THREE.Color('#091229');
+
+    function toggleDayNight() {
+      nightModeManual = !nightModeManual;
+      dayShiftTarget = nightModeManual ? Math.PI : 0;
+      const dnEl = document.getElementById('daynight-button');
+      if (dnEl) dnEl.textContent = nightModeManual ? 'NGT' : 'SUN';
+      flashBanner(nightModeManual ? 'NIGHT MODE' : 'DAYLIGHT MODE');
+      playTone(nightModeManual ? 320 : 620, 0.16, 'sine', 0.06);
+    }
+
+    function triggerJump() {
+      if (document.body.dataset.state !== 'playing') return;
+      if (isGtaCity && activeCar) return;
+      if (heroParts.anim) heroParts.anim.jumpAntic = 1.0;
+      const floorY = isParkour ? getPlatformSupportY(hero.position.x, hero.position.z, hero.position.y) : isVoxel ? getVoxelGroundHeight(hero.position.x, hero.position.z) : 0;
+      if (hero.position.y <= floorY + 0.18) {
+        vy = isParkour ? 12.8 : 11.4;
+        playTone(430, 0.14, 'triangle', 0.08);
+      }
+    }
+
+    function triggerReload() {
+      if (document.body.dataset.state !== 'playing') return;
+      if (heroParts.anim) heroParts.anim.reloadTimer = 0.65;
+      sfx.reload();
+      flashBanner('RELOADED');
+    }
+
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
       keys[k] = true;
       if (document.body.dataset.state === 'title' && (k === 'enter' || k === ' ')) {
         e.preventDefault(); startGame();
+      } else if (k === 'escape' || k === 'p') {
+        if (document.body.dataset.state === 'playing' || document.body.dataset.state === 'paused') {
+          e.preventDefault(); togglePause();
+        }
       } else if (document.body.dataset.state === 'playing') {
         if (k === ' ') { e.preventDefault(); triggerPrimaryAction(); }
+        if (k === 'j') { e.preventDefault(); triggerJump(); }
         if (isGtaCity && (k === 'f' || k === 'e')) { e.preventDefault(); toggleVehicle(); }
         if (isVoxel && k === 'e') { e.preventDefault(); window._voxelMineAtTarget?.(); }
-        if (isVoxel && k === 'q' && vy === 0) { vy = 11.5; playTone(440, 0.14); }
+        if (isVoxel && k === 'q') { e.preventDefault(); triggerJump(); }
         if (isVoxel && ['1', '2', '3', '4'].includes(k)) {
           const btns = document.querySelectorAll('#voxel-palette .vslot');
           btns[Number(k) - 1]?.click();
         }
+        if (k === 'c') {
+          isAiming = !isAiming;
+          document.body.classList.toggle('is-aiming', isAiming);
+        }
+        if (k === 'g') triggerReload();
+        if (k === 't') toggleDayNight();
         if (k === 'm') toggleMute();
         if (k === 'r') resetAndStart();
       }
     });
     window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
     window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+    window.addEventListener('contextmenu', (e) => { if (document.body.dataset.state === 'playing') e.preventDefault(); });
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (document.body.dataset.state !== 'playing') return;
+      if (e.button === 2) {
+        isAiming = true; document.body.classList.add('is-aiming');
+      } else if (e.button === 0 && (CFG.category === 'shooter' || isGtaCity)) {
+        triggerPrimaryAction();
+      }
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (e.button === 2) { isAiming = false; document.body.classList.remove('is-aiming'); }
+    });
 
     const stickZone = document.getElementById('thumbstick-zone');
     const stickKnob = document.getElementById('thumbstick-knob');
@@ -1975,13 +2401,19 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       if (stickKnob) stickKnob.style.transform = 'translate(0,0)';
     });
 
-    let score = 0, bestScore = 0, combo = 1, goals = 0, hp = 100, vy = 0, boostTimer = 0, shakeTrauma = 0, shotAngle = 0, walkPhase = 0, meleeSwing = 0;
+    let score = 0, bestScore = 0, combo = 1, goals = 0, hp = 100, ghostHp = 100, armor = 100;
+    let vy = 0, boostTimer = 0, shakeTrauma = 0, shotAngle = 0, walkPhase = 0, meleeSwing = 0;
     let activeCar = null, wantedStars = 0, gtaClock = 0, collectedKeys = 0, flareTimer = 0, heartbeatTimer = 0, parkourStage = 1, ringsCleared = 0;
+    let exhaustAccum = 0, hitVignetteTimer = 0;
+    const shakeDir = new THREE.Vector3(1, 0.5, 0);
     const checkpointPos = new THREE.Vector3(0, 0, 0);
 
     const scoreEl = document.getElementById('hud-score');
     const statEl = document.getElementById('hud-stat-val');
     const hpFillEl = document.getElementById('hud-hp-fill');
+    const hpGhostEl = document.getElementById('hud-hp-ghost');
+    const armorFillEl = document.getElementById('hud-armor-fill');
+    const vignetteEl = document.getElementById('danger-vignette');
     const bannerEl = document.getElementById('banner-flash');
     const toastEl = document.getElementById('prompt-toast');
     const minimapEl = document.getElementById('gta-minimap');
@@ -2076,7 +2508,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     }
 
     function flashBanner(msg) {
-      if (!bannerEl) return;
+      if (!bannerEl || document.body.dataset.state !== 'playing') return;
       bannerEl.textContent = msg;
       bannerEl.style.opacity = '1';
       setTimeout(() => { bannerEl.style.opacity = '0'; }, 1100);
@@ -2086,26 +2518,30 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       if (!isGtaCity) return;
       if (activeCar) {
         const exitYaw = activeCar.yaw;
+        activeCar.doorTimer = 0.75;
         hero.position.set(
-          activeCar.mesh.position.x - Math.cos(exitYaw) * 2.5,
+          activeCar.mesh.position.x - Math.cos(exitYaw) * 2.35,
           0,
-          activeCar.mesh.position.z + Math.sin(exitYaw) * 2.5
+          activeCar.mesh.position.z + Math.sin(exitYaw) * 2.35
         );
+        hero.scale.setScalar(1);
         activeCar.speed = 0;
         activeCar = null;
         hero.visible = true;
+        sfx.updateEngine(0, false, false);
         playTone(220, 0.14, 'triangle', 0.08);
         flashBanner('ON FOOT');
         return;
       }
-      let best = null, bestD = 7.0;
+      let best = null, bestD = 7.2;
       for (const c of parkedCars) {
         const d = hero.position.distanceTo(c.mesh.position);
         if (d < bestD) { best = c; bestD = d; }
       }
       if (best) {
         activeCar = best;
-        hero.visible = false;
+        best.doorTimer = 0.75;
+        hero.visible = !best.isGlbReplaced;
         wantedStars = Math.max(wantedStars, 1);
         playTone(480, 0.2, 'sawtooth', 0.09);
         flashBanner('DRIVING ' + best.name.toUpperCase());
@@ -2119,6 +2555,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       if (statEl) {
         if (isGtaCity) {
           statEl.textContent = '★'.repeat(wantedStars) + '☆'.repeat(5 - wantedStars);
+          statEl.classList.toggle('wanted-pulse', wantedStars > 0);
         } else if (isHorror) {
           statEl.textContent = collectedKeys + '/5';
         } else if (isMaze) {
@@ -2137,14 +2574,26 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
               : (combo + 'x');
         }
       }
+      const clampedHp = Math.max(0, Math.min(100, hp));
       if (hpFillEl) {
-        hpFillEl.style.width = Math.max(0, Math.min(100, hp)) + '%';
+        hpFillEl.style.width = clampedHp + '%';
         hpFillEl.style.background = hp > 35 ? 'linear-gradient(90deg, #10b981, #34d399)' : '#ef4444';
+      }
+      if (hpGhostEl) {
+        hpGhostEl.style.width = Math.max(clampedHp, Math.min(100, ghostHp)) + '%';
+      }
+      if (armorFillEl) {
+        armorFillEl.style.width = Math.max(0, Math.min(100, armor)) + '%';
+      }
+      if (vignetteEl) {
+        const lowHpOp = hp < 35 ? (35 - hp) / 35 * 0.65 : 0;
+        vignetteEl.style.opacity = String(Math.max(lowHpOp, hitVignetteTimer > 0 ? 0.55 : 0));
       }
     }
 
     function toggleMute() {
       isMuted = !isMuted;
+      if (isMuted) sfx.updateEngine(0, false, false);
       const btn = document.getElementById('mute-button');
       if (btn) btn.textContent = isMuted ? 'OFF' : 'SFX';
     }
@@ -2164,6 +2613,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       if (isGtaCity && activeCar) {
         boostTimer = 1.4;
         playTone(340, 0.18, 'sawtooth', 0.09);
+        spawnExhaust(activeCar.mesh.position.x, 0.35, activeCar.mesh.position.z, '#f97316', 1.4);
         return;
       }
       if (CFG.category === 'racing') {
@@ -2174,65 +2624,80 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         const dz = sportsBall.position.z - hero.position.z;
         if (Math.hypot(dx, dz) < 3.6) {
           ballVel.set(dx * 5.2, isCricket ? 8.2 : 6.2, -26);
+          if (heroParts.anim) { heroParts.anim.meleeTimer = 0.34; heroParts.anim.meleeCombo++; }
           if (isCricket) meleeSwing = 0.28;
           spawnSparks(sportsBall.position.x, 0.6, sportsBall.position.z, 10);
           playTone(320, 0.16, 'triangle', 0.1);
         } else {
-          vy = 9.5;
+          triggerJump();
         }
       } else if (CFG.category === 'shooter' || isGtaCity || isFlight) {
+        const yaw = hero.rotation.y;
+        const muzzleX = hero.position.x - Math.sin(yaw) * 1.15;
+        const muzzleY = hero.position.y + 1.35;
+        const muzzleZ = hero.position.z - Math.cos(yaw) * 1.15;
         const b = new THREE.Mesh(
-          new THREE.CylinderGeometry(isTank ? 0.16 : 0.08, isTank ? 0.16 : 0.08, isTank ? 1.1 : 0.9, 8),
-          new THREE.MeshBasicMaterial({ color: isTank ? '#f97316' : CFG.accentColor })
+          new THREE.CylinderGeometry(isTank ? 0.18 : 0.06, isTank ? 0.18 : 0.06, isTank ? 1.25 : 1.35, 8),
+          new THREE.MeshBasicMaterial({ color: isTank ? '#f97316' : '#fef08a' })
         );
         b.rotation.x = Math.PI / 2;
-        const yaw = hero.rotation.y;
-        b.position.set(hero.position.x - Math.sin(yaw) * 1.1, hero.position.y + 1.35, hero.position.z - Math.cos(yaw) * 1.1);
+        b.position.set(muzzleX, muzzleY, muzzleZ);
         b.rotation.y = yaw;
         scene.add(b);
-        bullets.push({ mesh: b, vx: -Math.sin(yaw) * (isTank ? 44 : 38), vz: -Math.cos(yaw) * (isTank ? 44 : 38), life: 1.6 });
+        bullets.push({ mesh: b, vx: -Math.sin(yaw) * (isTank ? 44 : 42), vz: -Math.cos(yaw) * (isTank ? 44 : 42), life: 1.6, isRocket: isTank });
+        if (heroParts.anim) heroParts.anim.recoil = 1.0;
         if (fpsBlaster) fpsBlaster.position.z = -0.45;
-        if (isTank && CFG.hasCameraShake) shakeTrauma = 0.35;
-        playTone(isTank ? 180 : 760, isTank ? 0.22 : 0.1, isTank ? 'sawtooth' : 'square', 0.08);
+        triggerMuzzleFlash(muzzleX, muzzleY, muzzleZ, yaw);
+        if (CFG.hasCameraShake) {
+          shakeTrauma = Math.max(shakeTrauma, isTank ? 0.48 : 0.18);
+          shakeDir.set(Math.sin(yaw), 0.3, Math.cos(yaw));
+        }
+        sfx.gunshot(isTank);
       } else if (CFG.category === 'fighting') {
-        meleeSwing = 0.28;
+        meleeSwing = 0.32;
+        if (heroParts.anim) {
+          heroParts.anim.meleeTimer = 0.34;
+          heroParts.anim.meleeCombo = (heroParts.anim.meleeCombo + 1) % 2;
+        }
         playTone(460, 0.14, 'sawtooth', 0.09);
         for (const e of enemies) {
-          if (hero.position.distanceTo(e.mesh.position) < 3.8) {
-            score += 90 * combo;
+          if (hero.position.distanceTo(e.mesh.position) < 3.8 && e.koTimer <= 0) {
+            const pts = 90 * combo;
+            score += pts;
             combo = Math.min(8, combo + 1);
-            spawnSparks(e.mesh.position.x, 1.2, e.mesh.position.z, 12);
-            e.mesh.position.set((Math.random() - 0.5) * 20, 0, -24 - Math.random() * 14);
-            playTone(260, 0.18, 'square', 0.09);
+            spawnExplosion(e.mesh.position.x, 0.8, e.mesh.position.z, CFG.accentColor, 3.6);
+            spawnWorldPopup(e.mesh.position.x, 1.4, e.mesh.position.z, '+' + pts, '#fde047');
+            e.koTimer = 0.85;
+            if (e.anim) e.anim.hitTimer = 0.35;
           }
         }
       } else {
-        const floorY = isParkour ? getPlatformSupportY(hero.position.x, hero.position.z, hero.position.y) : isVoxel ? getVoxelGroundHeight(hero.position.x, hero.position.z) : 0;
-        if (hero.position.y <= floorY + 0.15) {
-          vy = isParkour ? 12.8 : 11.5;
-          playTone(440, 0.16, 'triangle', 0.09);
-        }
+        triggerJump();
       }
     }
 
     function resetAndStart() {
-      score = 0; combo = 1; goals = 0; hp = 100; vy = 0; boostTimer = 0; shakeTrauma = 0; wantedStars = 0;
+      score = 0; combo = 1; goals = 0; hp = 100; ghostHp = 100; armor = 100;
+      vy = 0; boostTimer = 0; shakeTrauma = 0; wantedStars = 0;
       collectedKeys = 0; flareTimer = 0; parkourStage = 1; ringsCleared = 0;
+      hitVignetteTimer = 0;
       checkpointPos.set(0, 0, 0);
       activeCar = null;
       hero.visible = !(CFG.cameraView === 'First-Person' && CFG.category === 'shooter' && !isTank);
+      hero.scale.setScalar(1);
       hero.position.set(0, isFlight ? 7.5 : isVoxel ? voxelSize : 0, 0);
       hero.rotation.set(0, 0, 0);
+      if (heroParts.anim) heroParts.anim = createAnimState();
       parkedCars.forEach((c) => {
         c.mesh.position.set(c.initX, 0, c.initZ);
         c.mesh.rotation.set(0, c.initYaw, 0);
-        c.yaw = c.initYaw;
-        c.speed = 0;
+        c.yaw = c.initYaw; c.speed = 0; c.doorOpen = 0; c.doorTimer = 0;
       });
       if (sportsBall) { sportsBall.position.set(0, isCricket ? 0.3 : 0.45, isCricket ? -18 : -3); ballVel.set(0, 0, 0); }
       const copZones = [[-18, -54], [54, -18], [-54, 18], [18, 54], [54, 54], [-54, -54]];
       enemies.forEach((e, idx) => {
         const cz = copZones[idx % copZones.length];
+        e.koTimer = 0;
         e.mesh.position.set(
           isGtaCity ? cz[0] : (idx % 2 === 0 ? -1 : 1) * (10 + idx * 3),
           isFlight ? 6 + (idx % 3) * 3 : 0,
@@ -2260,10 +2725,31 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     }
 
     document.getElementById('start-btn')?.addEventListener('click', startGame);
+    document.getElementById('resume-btn')?.addEventListener('click', togglePause);
+    document.getElementById('pause-button')?.addEventListener('click', (e) => { e.currentTarget.blur(); togglePause(); });
+    document.getElementById('daynight-button')?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleDayNight(); });
+    document.getElementById('pause-daynight-btn')?.addEventListener('click', toggleDayNight);
+    document.getElementById('pause-restart-btn')?.addEventListener('click', resetAndStart);
     document.getElementById('play-again-btn')?.addEventListener('click', resetAndStart);
     document.getElementById('mute-button')?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleMute(); });
     document.getElementById('restart-button')?.addEventListener('click', (e) => { e.currentTarget.blur(); resetAndStart(); });
     document.getElementById('action-button')?.addEventListener('pointerdown', (e) => { e.preventDefault(); triggerPrimaryAction(); });
+    document.getElementById('jump-btn')?.addEventListener('pointerdown', (e) => { e.preventDefault(); triggerJump(); });
+    document.getElementById('sprint-btn')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      touchSprint = !touchSprint;
+      e.currentTarget.classList.toggle('active-toggle', touchSprint);
+    });
+    document.getElementById('aim-btn')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (CFG.category === 'shooter' || isGtaCity) {
+        isAiming = !isAiming;
+        document.body.classList.toggle('is-aiming', isAiming);
+        e.currentTarget.classList.toggle('active-toggle', isAiming);
+      } else {
+        triggerReload();
+      }
+    });
     document.getElementById('secondary-btn')?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (isGtaCity) toggleVehicle();
@@ -2277,6 +2763,8 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      if (composer) composer.setSize(window.innerWidth, window.innerHeight);
+      if (bloomPass) bloomPass.resolution.set(window.innerWidth, window.innerHeight);
     });
 
     const heroBox = new THREE.Box3();
@@ -2305,16 +2793,56 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       animId = setTimeout(poll, 5);
     }
 
+    const camLookTarget = new THREE.Vector3(0, 1.1, 0);
+    const desiredLook = new THREE.Vector3(0, 1.1, 0);
+
+    function renderFrame() {
+      if (composer && !isSoftwareGl) composer.render();
+      else renderer.render(scene, camera);
+    }
+
     function tick() {
       const dt = Math.min(0.05, Math.max(0.008, clock.getDelta()));
       const st = document.body.dataset.state;
       for (const mx of activeMixers) mx.update(dt);
 
+      if (st !== 'paused') {
+        updatePoolsAndPopups(dt);
+
+        // Gentle Day-Night Transition & Water / Foliage / Prop Ambient Life
+        dayCycleOffset = THREE.MathUtils.lerp(dayCycleOffset, dayShiftTarget, 1 - Math.exp(-5.2 * dt));
+        if (!isHorror && CFG.worldBiome !== 'space') {
+          const nightMix = Math.max(0, Math.min(1, dayCycleOffset / Math.PI));
+          sun.intensity = THREE.MathUtils.lerp(CFG.palette.sunIntensity, 0.45, nightMix);
+          hemi.intensity = THREE.MathUtils.lerp(CFG.palette.hemiIntensity, 0.42, nightMix);
+          sunDisc.position.y = THREE.MathUtils.lerp(72, 16, nightMix);
+          skyDomeMat.color.copy(_daySkyTint).lerp(_nightSkyTint, nightMix);
+          scene.background.copy(_dayBgCol).lerp(_nightBgCol, nightMix);
+          if (scene.fog) scene.fog.color.copy(_dayFogCol).lerp(_nightFogCol, nightMix);
+          sun.color.copy(_daySunCol).lerp(_nightSunCol, nightMix);
+          hemi.color.copy(_dayHemiCol).lerp(_nightHemiCol, nightMix);
+          starFieldMat.opacity = CFG.palette.isDark ? 0.95 : nightMix * 0.95;
+        }
+        if (waterPbr) {
+          waterPbr.map.offset.x += dt * 0.04;
+          waterPbr.map.offset.y += dt * 0.028;
+          waterPbr.normalMap.offset.x -= dt * 0.05;
+          waterPbr.normalMap.offset.y += dt * 0.032;
+        }
+        for (const sf of swayFoliage) {
+          sf.mesh.rotation.z = Math.sin(gtaClock * 1.8 + sf.phase) * 0.045;
+          sf.mesh.rotation.x = Math.cos(gtaClock * 1.4 + sf.phase) * 0.025;
+        }
+        for (const sp of spinProps) sp.mesh.rotation.y += dt * sp.speed;
+      }
+
       for (const d of weatherParticles) {
+        if (st === 'paused') break;
         d.position.y -= (CFG.weather === 'rain' ? 24 : 5) * dt;
         if (d.position.y < 0) d.position.y = 18;
       }
       for (const sp of sparks) {
+        if (st === 'paused') break;
         if (sp.life > 0) {
           sp.life -= dt;
           sp.vy -= 18 * dt;
@@ -2329,23 +2857,42 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       }
 
       if (st === 'title' || CFG.kind === 'video3d') {
-        shotAngle += dt * 0.45;
-        const r = CFG.kind === 'video3d' ? 10 : 11;
-        camera.position.set(hero.position.x + Math.sin(shotAngle) * r, hero.position.y + 4.4 + Math.sin(shotAngle * 0.5) * 0.8, hero.position.z + Math.cos(shotAngle) * r);
-        camera.lookAt(hero.position.x, hero.position.y + 1.1, hero.position.z);
-        hero.rotation.y += dt * 0.3;
+        gtaClock += dt;
+        shotAngle += dt * 0.42;
+        const r = CFG.kind === 'video3d' ? 9.8 : 11.2;
+        camera.position.set(
+          hero.position.x + Math.sin(shotAngle) * r,
+          hero.position.y + 4.3 + Math.sin(shotAngle * 0.55) * 0.75,
+          hero.position.z + Math.cos(shotAngle) * r
+        );
+        camLookTarget.set(hero.position.x, hero.position.y + 1.15, hero.position.z);
+        camera.lookAt(camLookTarget);
+        if (heroParts.rig && heroParts.anim) {
+          updateHumanoidRig(heroParts.rig, heroParts.anim, dt, { speed: 0, maxSpeed: CFG.playerSpeed, grounded: true });
+        }
+        hero.rotation.y += dt * 0.28;
         for (const w of heroParts.wheels) w.rotation.x -= dt * 6;
         if (CFG.kind === 'video3d' && st === 'playing') { score += dt * 10; syncHud(); }
-        renderer.render(scene, camera);
+        renderFrame();
+        if (isSoftwareGl) afterDraw(tick); else animId = requestAnimationFrame(tick);
+        return;
+      }
+
+      if (st === 'paused') {
+        renderFrame();
         if (isSoftwareGl) afterDraw(tick); else animId = requestAnimationFrame(tick);
         return;
       }
 
       if (st === 'playing') {
         gtaClock += dt;
+        ghostHp = THREE.MathUtils.lerp(ghostHp, hp, 1 - Math.exp(-2.8 * dt));
+        if (hitVignetteTimer > 0) hitVignetteTimer -= dt;
+
         const moveX = (keys['d'] || keys['arrowright'] ? 1 : 0) - (keys['a'] || keys['arrowleft'] ? 1 : 0) + joy.x;
         const moveZ = (keys['s'] || keys['arrowdown'] ? 1 : 0) - (keys['w'] || keys['arrowup'] ? 1 : 0) + joy.y;
-        const speedBoost = boostTimer > 0 ? 1.55 : 1;
+        const sprinting = Boolean(keys['shift'] || touchSprint);
+        const speedBoost = (boostTimer > 0 ? 1.55 : 1) * (sprinting ? 1.32 : 1);
         if (boostTimer > 0) boostTimer -= dt;
         if (flareTimer > 0) flareTimer -= dt;
 
@@ -2353,32 +2900,126 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           horrorFlashlight.intensity = flareTimer > 0 ? 11.5 : 5.2;
         }
 
+        // Openable car doors + suspension animation across parked cars
+        for (const c of parkedCars) {
+          if (c.doorTimer > 0) c.doorTimer -= dt;
+          if (c.doorPivot) {
+            const targetDoor = c.doorTimer > 0 ? -1.12 : 0;
+            c.doorOpen = THREE.MathUtils.lerp(c.doorOpen, targetDoor, 1 - Math.exp(-10 * dt));
+            c.doorPivot.rotation.y = c.doorOpen;
+          }
+        }
+
+        // Automatic sliding doors
+        for (const sg of slidingGates) {
+          const dist = hero.position.distanceTo(sg.triggerPos);
+          sg.openFrac = THREE.MathUtils.lerp(sg.openFrac, dist < 9.5 ? 1 : 0, 1 - Math.exp(-6 * dt));
+          sg.mesh.position.y = sg.baseY + sg.openFrac * 3.4;
+        }
+
+        // Living City Ambient Pedestrians & Traffic
+        for (const ped of ambientPedestrians) {
+          if (ped.deadTimer > 0) {
+            ped.deadTimer -= dt;
+            updateHumanoidRig(ped.rig, ped.anim, dt, { isDead: true });
+            if (ped.deadTimer <= 0) {
+              ped.anim.deadTimer = 0;
+              ped.root.position.set((Math.random() - 0.5) * 44, 0, (Math.random() - 0.5) * 44);
+            }
+            continue;
+          }
+          if (ped.axis === 'z') {
+            ped.root.position.z += ped.dir * ped.speed * dt;
+            if (Math.abs(ped.root.position.z) > 68) ped.dir *= -1;
+            ped.root.rotation.y = ped.dir > 0 ? Math.PI : 0;
+          } else {
+            ped.root.position.x += ped.dir * ped.speed * dt;
+            if (Math.abs(ped.root.position.x) > 68) ped.dir *= -1;
+            ped.root.rotation.y = ped.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+          }
+          updateHumanoidRig(ped.rig, ped.anim, dt, { speed: ped.speed, maxSpeed: 6, grounded: true });
+        }
+        for (const tc of ambientTraffic) {
+          tc.mesh.position.z += tc.dir * tc.speed * dt;
+          if (tc.mesh.position.z > 88) tc.mesh.position.z = -88;
+          if (tc.mesh.position.z < -88) tc.mesh.position.z = 88;
+          for (const w of tc.wheels) w.rotation.x -= tc.speed * dt * 0.75;
+        }
+
+        let currentHeroSpeed = 0;
         if (isGtaCity && activeCar) {
           const throttle = -moveZ;
-          const maxSpd = 32 * speedBoost;
+          const prevSpd = activeCar.speed;
+          const maxSpd = 34 * speedBoost;
           if (Math.abs(throttle) > 0.05) {
-            activeCar.speed = THREE.MathUtils.clamp(activeCar.speed + throttle * 46 * dt, -14, maxSpd);
+            activeCar.speed = THREE.MathUtils.clamp(activeCar.speed + throttle * 48 * dt, -15, maxSpd);
           } else {
             activeCar.speed *= Math.exp(-3.4 * dt);
           }
+          const accel = (activeCar.speed - prevSpd) / Math.max(0.01, dt);
           const steerFactor = Math.abs(activeCar.speed) > 0.8 ? Math.sign(activeCar.speed) : 0.45;
           activeCar.yaw -= moveX * 2.4 * steerFactor * dt;
           activeCar.mesh.position.x = Math.max(-88, Math.min(88, activeCar.mesh.position.x - Math.sin(activeCar.yaw) * activeCar.speed * dt));
           activeCar.mesh.position.z = Math.max(-88, Math.min(88, activeCar.mesh.position.z - Math.cos(activeCar.yaw) * activeCar.speed * dt));
           resolveCityCollisions(activeCar.mesh.position, 2.0);
           activeCar.mesh.rotation.y = activeCar.yaw;
+
+          // Front steering angle, spinning wheels, steering wheel rotation, suspension pitch & roll
+          activeCar.steerAngle = THREE.MathUtils.lerp(activeCar.steerAngle, -moveX * 0.42, 1 - Math.exp(-12 * dt));
+          for (const fp of (activeCar.frontSteerPivots || [])) fp.rotation.y = activeCar.steerAngle;
+          if (activeCar.steeringWheel) activeCar.steeringWheel.rotation.z = activeCar.steerAngle * 2.2;
           for (const w of activeCar.wheels) w.rotation.x -= activeCar.speed * dt * 0.85;
+          if (activeCar.chassisGroup) {
+            const tgtPitch = THREE.MathUtils.clamp(-accel * 0.0028, -0.09, 0.09);
+            const tgtRoll = THREE.MathUtils.clamp(moveX * Math.min(1, Math.abs(activeCar.speed) / 20) * 0.09, -0.1, 0.1);
+            activeCar.pitchAngle = THREE.MathUtils.lerp(activeCar.pitchAngle, tgtPitch, 1 - Math.exp(-9 * dt));
+            activeCar.rollAngle = THREE.MathUtils.lerp(activeCar.rollAngle, tgtRoll, 1 - Math.exp(-9 * dt));
+            activeCar.chassisGroup.rotation.x = activeCar.pitchAngle;
+            activeCar.chassisGroup.rotation.z = activeCar.rollAngle;
+          }
+          if (Math.abs(moveX) > 0.65 && Math.abs(activeCar.speed) > 16 && Math.random() < dt * 8) {
+            sfx.tireScreech();
+          }
+          exhaustAccum += dt * (Math.abs(activeCar.speed) > 4 ? 14 : 4);
+          if (exhaustAccum >= 1) {
+            exhaustAccum = 0;
+            spawnExhaust(
+              activeCar.mesh.position.x + Math.sin(activeCar.yaw) * 2.0,
+              0.32,
+              activeCar.mesh.position.z + Math.cos(activeCar.yaw) * 2.0,
+              boostTimer > 0 ? '#f97316' : '#cbd5e1',
+              boostTimer > 0 ? 1.2 : 0.75
+            );
+          }
+          sfx.updateEngine(Math.abs(activeCar.speed) / 28, true, boostTimer > 0);
+          currentHeroSpeed = Math.abs(activeCar.speed);
+
           hero.position.copy(activeCar.mesh.position);
           hero.rotation.y = activeCar.yaw;
+          if (heroParts.rig && heroParts.anim) {
+            hero.scale.setScalar(0.82);
+            updateHumanoidRig(heroParts.rig, heroParts.anim, dt, { isDriving: true, steerInput: moveX });
+          }
           score += dt * 4;
         } else if (CFG.category === 'racing') {
+          sfx.updateEngine(0.85, true, boostTimer > 0);
           hero.position.x = Math.max(-10.5, Math.min(10.5, hero.position.x + moveX * CFG.playerSpeed * dt));
-          hero.rotation.z = THREE.MathUtils.lerp(hero.rotation.z, -moveX * 0.14, 1 - Math.exp(-10 * dt));
-          hero.rotation.y = THREE.MathUtils.lerp(hero.rotation.y, -moveX * 0.08, 1 - Math.exp(-10 * dt));
+          hero.rotation.y = THREE.MathUtils.lerp(hero.rotation.y, -moveX * 0.09, 1 - Math.exp(-10 * dt));
+          for (const fp of heroParts.frontSteerPivots) fp.rotation.y = THREE.MathUtils.lerp(fp.rotation.y, -moveX * 0.36, 1 - Math.exp(-12 * dt));
+          if (heroParts.chassisGroup) {
+            heroParts.chassisGroup.rotation.z = THREE.MathUtils.lerp(heroParts.chassisGroup.rotation.z, -moveX * 0.13, 1 - Math.exp(-10 * dt));
+            heroParts.chassisGroup.rotation.x = THREE.MathUtils.lerp(heroParts.chassisGroup.rotation.x, boostTimer > 0 ? -0.05 : 0.015 * Math.sin(gtaClock * 18), 1 - Math.exp(-10 * dt));
+          }
           groundTex.offset.y -= dt * (CFG.playerSpeed * 0.14 * speedBoost);
           groundBump.offset.y = groundTex.offset.y;
           if (roadTex) roadTex.offset.y -= dt * (CFG.playerSpeed * 0.48 * speedBoost);
           for (const w of heroParts.wheels) w.rotation.x -= dt * CFG.playerSpeed * 0.9 * speedBoost;
+          exhaustAccum += dt * (boostTimer > 0 ? 18 : 7);
+          if (exhaustAccum >= 1) {
+            exhaustAccum = 0;
+            spawnExhaust(hero.position.x, 0.32, hero.position.z + 2.0, boostTimer > 0 ? '#38bdf8' : '#cbd5e1', boostTimer > 0 ? 1.25 : 0.7);
+          }
+          currentHeroSpeed = CFG.playerSpeed * speedBoost;
           score += dt * 24 * speedBoost * combo;
         } else if (isFlight) {
           hero.position.x = Math.max(-28, Math.min(28, hero.position.x + moveX * CFG.playerSpeed * 0.9 * dt));
@@ -2393,29 +3034,44 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             if (hero.position.distanceTo(rg.position) < 4.4) {
               ringsCleared++; score += 150;
               flashBanner('RING +150');
+              spawnWorldPopup(rg.position.x, rg.position.y, rg.position.z, '+150 RING', '#facc15');
               spawnSparks(rg.position.x, rg.position.y, rg.position.z, 12);
               playTone(740, 0.16, 'sine', 0.09);
               rg.position.z -= 240;
             }
           }
+          currentHeroSpeed = CFG.playerSpeed * speedBoost;
           score += dt * 10;
         } else {
-          const moving = Math.hypot(moveX, moveZ) > 0.08;
+          sfx.updateEngine(0, false, false);
+          const inputMag = Math.min(1, Math.hypot(moveX, moveZ));
+          const moving = inputMag > 0.08;
           const bound = isGtaCity ? 88 : isParkour ? 18 : 24;
-          hero.position.x = Math.max(-bound, Math.min(bound, hero.position.x + moveX * (isHorror && flareTimer > 0 ? CFG.playerSpeed * 1.15 : CFG.playerSpeed) * dt * speedBoost));
-          hero.position.z = Math.max(isParkour ? -82 : -bound, Math.min(bound, hero.position.z + moveZ * (isHorror && flareTimer > 0 ? CFG.playerSpeed * 1.15 : CFG.playerSpeed) * dt * speedBoost));
+          const effSpeed = (isHorror && flareTimer > 0 ? CFG.playerSpeed * 1.15 : CFG.playerSpeed) * speedBoost;
+          currentHeroSpeed = moving ? effSpeed * inputMag : 0;
+          hero.position.x = Math.max(-bound, Math.min(bound, hero.position.x + moveX * effSpeed * dt));
+          hero.position.z = Math.max(isParkour ? -82 : -bound, Math.min(bound, hero.position.z + moveZ * effSpeed * dt));
           resolveCityCollisions(hero.position, isTank ? 1.85 : 0.85);
           if (moving) {
-            hero.rotation.y = Math.atan2(-moveX, -moveZ);
-            walkPhase += dt * 12;
-            if (!hero.userData.hasGlb) {
-              if (heroParts.leftLeg) heroParts.leftLeg.rotation.x = Math.sin(walkPhase) * 0.55;
-              if (heroParts.rightLeg) heroParts.rightLeg.rotation.x = -Math.sin(walkPhase) * 0.55;
-              if (heroParts.leftArm) heroParts.leftArm.rotation.x = -Math.sin(walkPhase) * 0.45;
-              if (heroParts.rightArm && meleeSwing <= 0) heroParts.rightArm.rotation.x = Math.sin(walkPhase) * 0.45;
-            }
+            const targetYaw = Math.atan2(-moveX, -moveZ);
+            let diff = targetYaw - hero.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            hero.rotation.y += diff * (1 - Math.exp(-14 * dt));
+            walkPhase += dt * (sprinting ? 14 : 10);
           }
-          if (meleeSwing > 0 && heroParts.weapon) {
+          const floorYNow = isParkour ? getPlatformSupportY(hero.position.x, hero.position.z, hero.position.y) : isVoxel ? getVoxelGroundHeight(hero.position.x, hero.position.z) : 0;
+          const grounded = hero.position.y <= floorYNow + 0.15;
+          if (heroParts.rig && heroParts.anim) {
+            updateHumanoidRig(heroParts.rig, heroParts.anim, dt, {
+              speed: currentHeroSpeed,
+              maxSpeed: CFG.playerSpeed * 1.2,
+              grounded,
+              vy,
+              isAiming: isAiming || CFG.category === 'shooter',
+              onFootstep: (sn) => sfx.footstep(sn)
+            });
+          } else if (meleeSwing > 0 && heroParts.weapon) {
             meleeSwing -= dt;
             heroParts.weapon.rotation.x = -1.6;
           }
@@ -2440,7 +3096,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             vy = 0;
           }
           if (hero.position.y < -6.2) {
-            hp = Math.max(0, hp - 20);
+            hp = Math.max(0, hp - 20); hitVignetteTimer = 0.28;
             hero.position.copy(checkpointPos);
             vy = 0;
             flashBanner('RESPAWNED AT CHECKPOINT');
@@ -2453,6 +3109,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
                 checkpointPos.set(cp.x, cp.y, cp.z);
                 score += 120;
                 flashBanner('CHECKPOINT STAGE ' + cp.stage);
+                spawnWorldPopup(cp.x, cp.y + 1, cp.z, '+120 CHECKPOINT', '#22c55e');
                 playTone(680, 0.16, 'triangle', 0.09);
               }
             }
@@ -2461,7 +3118,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             if (p.goal && hero.position.x >= p.minX && hero.position.x <= p.maxX && hero.position.z >= p.minZ && hero.position.z <= p.maxZ && Math.abs(hero.position.y - p.topY) < 1.2) {
               parkourStage += 1; score += 500;
               flashBanner('SUMMIT REACHED! +500');
-              spawnSparks(hero.position.x, hero.position.y + 1, hero.position.z, 18);
+              spawnExplosion(hero.position.x, hero.position.y + 0.5, hero.position.z, '#facc15', 6);
               playTone(880, 0.28, 'triangle', 0.11);
               hero.position.set(0, 0, 0); checkpointPos.set(0, 0, 0);
             }
@@ -2469,7 +3126,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           for (const hb of hazardBars) {
             hb.mesh.position.z = hb.baseZ + Math.sin(gtaClock * 2.5 + hb.phase) * 2.0;
             if (Math.abs(hero.position.z - hb.mesh.position.z) < 0.7 && Math.abs(hero.position.y - hb.mesh.position.y) < 0.9 && Math.abs(hero.position.x - hb.mesh.position.x) < 2.4) {
-              hp -= 15; hero.position.copy(checkpointPos); vy = 0;
+              hp -= 15; hitVignetteTimer = 0.28; hero.position.copy(checkpointPos); vy = 0;
               playTone(150, 0.2, 'sawtooth', 0.09);
             }
           }
@@ -2489,16 +3146,14 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             if (collectedKeys >= neededKeys) {
               score += 1000;
               flashBanner('ESCAPED! +1000');
-              spawnSparks(exitPortal.position.x, 1.5, exitPortal.position.z, 20);
+              spawnExplosion(exitPortal.position.x, 1.5, exitPortal.position.z, '#10b981', 6);
               playTone(920, 0.28, 'triangle', 0.12);
               collectedKeys = 0;
               pickups.forEach((p) => { p.visible = true; });
               hero.position.set(0, 0, 0);
-            } else {
-              if (toastEl) {
-                toastEl.textContent = 'FIND ALL ' + neededKeys + ' KEYS FIRST (' + collectedKeys + '/' + neededKeys + ')';
-                toastEl.style.opacity = '1';
-              }
+            } else if (toastEl) {
+              toastEl.textContent = 'FIND ALL ' + neededKeys + ' KEYS FIRST (' + collectedKeys + '/' + neededKeys + ')';
+              toastEl.style.opacity = '1';
             }
           } else if (toastEl && isHorror) {
             toastEl.style.opacity = '0';
@@ -2510,7 +3165,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             toastEl.textContent = 'DRIVING ' + activeCar.name.toUpperCase() + ' · F / CAR TO EXIT';
             toastEl.style.opacity = '1';
           } else {
-            const nearCar = parkedCars.find((c) => hero.position.distanceTo(c.mesh.position) < 6.8);
+            const nearCar = parkedCars.find((c) => hero.position.distanceTo(c.mesh.position) < 7.0);
             if (nearCar) {
               toastEl.textContent = 'PRESS F OR TAP CAR TO DRIVE ' + nearCar.name.toUpperCase();
               toastEl.style.opacity = '1';
@@ -2540,7 +3195,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           if (sportsBall.position.z < -27.2 && Math.abs(sportsBall.position.x) < 4.5) {
             goals++; score += isCricket ? 6 : 250; combo = Math.min(8, combo + 1);
             flashBanner(isCricket ? 'SIXER! +6 RUNS' : 'GOAL! +250');
-            spawnSparks(sportsBall.position.x, 1.5, -27.5, 16);
+            spawnExplosion(sportsBall.position.x, 1.2, -27.5, '#22c55e', 5.0);
             playTone(880, 0.25, 'triangle', 0.12);
             sportsBall.position.set(0, bRad, isCricket ? -18 : -2); ballVel.set(0, 0, 0);
           } else if (Math.abs(sportsBall.position.x) > 30 || Math.abs(sportsBall.position.z) > 32) {
@@ -2552,6 +3207,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           const b = bullets[i];
           b.mesh.position.x += b.vx * dt;
           b.mesh.position.z += b.vz * dt;
+          if (b.isRocket && Math.random() < dt * 28) {
+            spawnExhaust(b.mesh.position.x, b.mesh.position.y, b.mesh.position.z, '#94a3b8', 0.7);
+          }
           b.life -= dt;
           if (b.life <= 0) { scene.remove(b.mesh); bullets.splice(i, 1); }
         }
@@ -2566,7 +3224,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           }
           otherBox.setFromObject(p);
           if (heroBox.intersectsBox(otherBox)) {
-            score += isGtaCity ? 500 : 80 * combo;
+            const gain = isGtaCity ? 500 : 80 * combo;
+            score += gain;
+            spawnWorldPopup(p.position.x, p.position.y + 0.5, p.position.z, isGtaCity ? '+$' + gain : '+' + gain, '#4ade80');
             if (isHorror || isMaze) {
               collectedKeys++;
               p.visible = false;
@@ -2585,11 +3245,26 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           }
         }
 
+        if (isGtaCity) sfx.updateSiren(wantedStars > 0, dt);
+
         let closestEnemyDist = 99;
         for (const e of enemies) {
+          if (e.koTimer > 0) {
+            e.koTimer -= dt;
+            if (e.rig && e.anim) updateHumanoidRig(e.rig, e.anim, dt, { isDead: true });
+            if (e.koTimer <= 0) {
+              if (e.anim) e.anim.deadTimer = 0;
+              e.mesh.position.set(isGtaCity ? [-54, 54][Math.floor(Math.random() * 2)] : (Math.random() - 0.5) * 24, isFlight ? 7 : 0, isGtaCity ? [-54, 54][Math.floor(Math.random() * 2)] : -45 - Math.random() * 25);
+            }
+            continue;
+          }
+
+          let eSpeedNow = 0;
           if (CFG.category === 'racing') {
-            e.mesh.position.z += (CFG.playerSpeed * speedBoost + e.speed) * dt;
+            eSpeedNow = CFG.playerSpeed * speedBoost + e.speed;
+            e.mesh.position.z += eSpeedNow * dt;
             e.mesh.position.x = Math.max(-10, Math.min(10, e.mesh.position.x + e.vx * dt));
+            for (const w of (e.mesh.userData.wheels || [])) w.rotation.x += e.speed * dt * 0.8;
             if (e.mesh.position.z > 12) e.mesh.position.set((Math.random() - 0.5) * 16, 0, -78 - Math.random() * 35);
           } else {
             const dx = hero.position.x - e.mesh.position.x;
@@ -2597,59 +3272,104 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             const dist = Math.max(0.01, Math.hypot(dx, dz));
             if (dist < closestEnemyDist) closestEnemyDist = dist;
             if (isGtaCity) {
-              const sA = e.mesh.userData.sirenA, sB = e.mesh.userData.sirenB;
+              const sA = e.mesh.userData.sirenA, sB = e.mesh.userData.sirenB, sLight = e.mesh.userData.sirenLight;
+              const flash = Math.floor(gtaClock * 8) % 2 === 0;
               if (sA && sB) {
-                const flash = Math.floor(gtaClock * 8) % 2 === 0;
                 sA.visible = wantedStars > 0 ? flash : false;
                 sB.visible = wantedStars > 0 ? !flash : false;
               }
+              if (sLight) {
+                sLight.intensity = wantedStars > 0 ? 4.5 : 0;
+                sLight.color.setHex(flash ? 0xef4444 : 0x3b82f6);
+              }
               const chaseMult = wantedStars > 0 ? (0.72 + wantedStars * 0.14) : 0.35;
-              e.mesh.position.x += (dx / dist) * e.speed * chaseMult * dt;
-              e.mesh.position.z += (dz / dist) * e.speed * chaseMult * dt;
+              eSpeedNow = e.speed * chaseMult;
+              e.mesh.position.x += (dx / dist) * eSpeedNow * dt;
+              e.mesh.position.z += (dz / dist) * eSpeedNow * dt;
               resolveCityCollisions(e.mesh.position, 1.8);
               e.mesh.rotation.y = Math.atan2(-dx, -dz);
+              for (const w of (e.mesh.userData.wheels || [])) w.rotation.x -= eSpeedNow * dt * 0.85;
             } else if (isHorror && flareTimer > 0 && dist < 12) {
-              e.mesh.position.x -= (dx / dist) * e.speed * 0.9 * dt;
-              e.mesh.position.z -= (dz / dist) * e.speed * 0.9 * dt;
+              eSpeedNow = e.speed * 0.9;
+              e.mesh.position.x -= (dx / dist) * eSpeedNow * dt;
+              e.mesh.position.z -= (dz / dist) * eSpeedNow * dt;
               resolveCityCollisions(e.mesh.position, 0.85);
             } else {
               const mult = isHorror || isMaze ? 0.62 : e.policy === 1 ? 0.52 : 0.55;
-              e.mesh.position.x += (dx / dist) * e.speed * mult * dt;
-              e.mesh.position.z += (dz / dist) * e.speed * mult * dt;
+              eSpeedNow = e.speed * mult;
+              e.mesh.position.x += (dx / dist) * eSpeedNow * dt;
+              e.mesh.position.z += (dz / dist) * eSpeedNow * dt;
               resolveCityCollisions(e.mesh.position, isTank ? 1.85 : 0.85);
-              e.mesh.rotation.y = Math.atan2(dx, dz);
+              e.mesh.rotation.y = Math.atan2(-dx, -dz);
             }
+          }
+
+          if (e.rig && e.anim) {
+            updateHumanoidRig(e.rig, e.anim, dt, {
+              speed: eSpeedNow,
+              maxSpeed: 9,
+              grounded: true,
+              isZombieArmReach: !isKnightTheme && CFG.category !== 'sports'
+            });
+          } else if (e.dragonParts) {
+            const dp = e.dragonParts;
+            if (dp.wingL) dp.wingL.rotation.z = -0.3 + Math.sin(gtaClock * 8) * 0.45;
+            if (dp.wingR) dp.wingR.rotation.z = 0.3 - Math.sin(gtaClock * 8) * 0.45;
+            if (dp.tail) dp.tail.rotation.y = Math.sin(gtaClock * 5) * 0.32;
+            if (dp.jaw) dp.jaw.rotation.x = Math.max(0, Math.sin(gtaClock * 4)) * 0.25;
+          } else if (e.mesh.userData.halo) {
+            e.mesh.userData.halo.rotation.z += dt * 4;
           }
 
           otherBox.setFromObject(e.mesh);
           for (let bi = bullets.length - 1; bi >= 0; bi--) {
             if (otherBox.distanceToPoint(bullets[bi].mesh.position) < (isGtaCity || isTank ? 2.1 : 1.3)) {
-              score += isGtaCity ? 200 : isTank ? 180 : 85 * combo;
+              const pts = isGtaCity ? 200 : isTank ? 180 : 85 * combo;
+              score += pts;
               if (isGtaCity) wantedStars = Math.min(5, wantedStars + 1);
-              spawnSparks(e.mesh.position.x, 1.2, e.mesh.position.z, 14);
-              e.mesh.position.set(isGtaCity ? [-54, 54][bi % 2] : (Math.random() - 0.5) * 24, isFlight ? 7 : 0, isGtaCity ? [-54, 54][(bi + 1) % 2] : -45 - Math.random() * 25);
+              spawnExplosion(e.mesh.position.x, 1.0, e.mesh.position.z, '#fb923c', isTank || isGtaCity ? 6.0 : 4.2);
+              spawnWorldPopup(e.mesh.position.x, 1.6, e.mesh.position.z, isGtaCity ? '+$' + pts : '+' + pts, '#fde047');
+              if (e.rig && e.anim) {
+                e.koTimer = 0.75;
+              } else {
+                e.mesh.position.set(isGtaCity ? [-54, 54][bi % 2] : (Math.random() - 0.5) * 24, isFlight ? 7 : 0, isGtaCity ? [-54, 54][(bi + 1) % 2] : -45 - Math.random() * 25);
+              }
               scene.remove(bullets[bi].mesh);
               bullets.splice(bi, 1);
-              playTone(isTank ? 140 : 320, 0.18, 'sawtooth', 0.09);
+              break;
             }
           }
 
-          if (heroBox.intersectsBox(otherBox)) {
+          if (e.koTimer <= 0 && heroBox.intersectsBox(otherBox)) {
             if (isGtaCity && activeCar && Math.abs(activeCar.speed) > 10) {
               score += 250; wantedStars = Math.min(5, wantedStars + 1);
               flashBanner('TAKEDOWN! +$250');
-              spawnSparks(e.mesh.position.x, 1.0, e.mesh.position.z, 14);
+              spawnExplosion(e.mesh.position.x, 0.9, e.mesh.position.z, '#fb923c', 5.5);
+              spawnWorldPopup(e.mesh.position.x, 1.8, e.mesh.position.z, '+$250 TAKEDOWN', '#4ade80');
               e.mesh.position.set(Math.random() > 0.5 ? -54 : 54, 0, Math.random() > 0.5 ? -54 : 54);
-              playTone(280, 0.2, 'sawtooth', 0.1);
             } else {
-              hp -= CFG.difficulty === 'Hardcore' ? 32 : 20;
+              const dmg = CFG.difficulty === 'Hardcore' ? 32 : 20;
+              if (armor > 0) {
+                const absorbed = Math.min(armor, dmg * 0.65);
+                armor -= absorbed;
+                hp -= (dmg - absorbed);
+              } else {
+                hp -= dmg;
+              }
+              hitVignetteTimer = 0.35;
+              if (heroParts.anim) heroParts.anim.hitTimer = 0.35;
               combo = 1;
-              if (CFG.hasCameraShake) shakeTrauma = 0.72;
+              if (CFG.hasCameraShake) {
+                shakeTrauma = 0.82;
+                shakeDir.set(hero.position.x - e.mesh.position.x, 0.4, hero.position.z - e.mesh.position.z).normalize();
+              }
               spawnSparks(hero.position.x, 1.0, hero.position.z, 10);
+              spawnWorldPopup(hero.position.x, 1.8, hero.position.z, '-' + Math.round(dmg), '#ef4444');
               e.mesh.position.set(isGtaCity ? 54 : (Math.random() - 0.5) * 20, isFlight ? 7 : 0, isGtaCity ? -54 : -26 - Math.random() * 20);
               playTone(140, 0.24, 'sawtooth', 0.11);
               if (hp <= 0) {
                 hp = 0;
+                sfx.updateEngine(0, false, false);
                 bestScore = Math.max(bestScore, Math.round(score));
                 document.getElementById('final-score').textContent = String(Math.round(score));
                 document.getElementById('best-score').textContent = String(bestScore);
@@ -2667,42 +3387,61 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           }
         }
 
+        // Spring-Damped Cinematic Follow Camera + Dynamic FOV + Head-Bob + Directional Shake
         const isFps = CFG.cameraView === 'First-Person' && !activeCar && !isParkour && !isVoxel && !isTank;
+        const speedNorm = Math.min(1.4, currentHeroSpeed / Math.max(1, CFG.playerSpeed));
+        const headBob = (!activeCar && currentHeroSpeed > 1) ? Math.sin(walkPhase * 2) * (isFps ? 0.055 : 0.03) : 0;
+
         if (isGtaCity && activeCar) {
-          const distBack = 9.5;
+          const distBack = 9.4 + Math.min(2.2, Math.abs(activeCar.speed) * 0.06);
           camTarget.set(
             hero.position.x + Math.sin(activeCar.yaw) * distBack,
-            hero.position.y + 4.4,
+            hero.position.y + 4.2,
             hero.position.z + Math.cos(activeCar.yaw) * distBack
           );
-          camera.position.lerp(camTarget, 1 - Math.exp(-8 * dt));
-          camera.lookAt(hero.position.x, hero.position.y + 1.35, hero.position.z);
+          desiredLook.set(hero.position.x - Math.sin(activeCar.yaw) * 3.0, hero.position.y + 1.35, hero.position.z - Math.cos(activeCar.yaw) * 3.0);
         } else {
-          const camOffsetY = isFps ? 1.85 : CFG.cameraView === 'Isometric 3D' ? 11.5 : isParkour ? 5.2 : 4.2;
-          const camOffsetZ = isFps ? -0.35 : CFG.cameraView === 'Isometric 3D' ? 9.5 : isParkour ? 9.2 : 8.2;
+          const aimScale = isAiming ? 0.78 : 1.0;
+          const camOffsetY = isFps ? 1.85 + headBob : CFG.cameraView === 'Isometric 3D' ? 11.5 : isParkour ? 5.2 : 4.2 + headBob;
+          const camOffsetZ = isFps ? -0.35 : (CFG.cameraView === 'Isometric 3D' ? 9.5 : isParkour ? 9.2 : 8.2) * aimScale;
           camTarget.set(hero.position.x * 0.88, hero.position.y + camOffsetY, hero.position.z + camOffsetZ);
-          camera.position.lerp(camTarget, 1 - Math.exp(-9 * dt));
           const lookZ = isFps ? hero.position.z - 14 : hero.position.z - 4;
-          camera.lookAt(hero.position.x, hero.position.y + (isFps ? 1.65 : 1.15), lookZ);
+          desiredLook.set(hero.position.x, hero.position.y + (isFps ? 1.65 : 1.18), lookZ);
         }
-        camera.fov = THREE.MathUtils.lerp(camera.fov, boostTimer > 0 ? 70 : 60, 1 - Math.exp(-6 * dt));
+
+        camera.position.lerp(camTarget, 1 - Math.exp(-8.5 * dt));
+        camLookTarget.lerp(desiredLook, 1 - Math.exp(-11 * dt));
+        camera.lookAt(camLookTarget);
+
+        const targetFov = isAiming ? 48 : (boostTimer > 0 || sprinting || speedNorm > 1.05) ? 71 : 60 + speedNorm * 4;
+        camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-6 * dt));
         camera.updateProjectionMatrix();
+
         if (shakeTrauma > 0) {
-          shakeTrauma = Math.max(0, shakeTrauma - dt * 1.8);
-          camera.position.x += (Math.random() - 0.5) * shakeTrauma * 0.55;
-          camera.position.y += (Math.random() - 0.5) * shakeTrauma * 0.38;
+          shakeTrauma = Math.max(0, shakeTrauma - dt * 1.9);
+          const mag = shakeTrauma * shakeTrauma * 0.55;
+          camera.position.addScaledVector(shakeDir, (Math.random() - 0.35) * mag);
+          camera.position.y += (Math.random() - 0.5) * mag * 0.6;
         }
         drawGtaMinimap();
         syncHud();
       }
 
-      renderer.render(scene, camera);
+      renderFrame();
       if (isSoftwareGl) afterDraw(tick); else animId = requestAnimationFrame(tick);
     }
 
     syncHud();
     tick();
-    try { window.parent?.postMessage({ type: 'NEXORA_GAME_READY' }, '*'); } catch {}
+    const notifyParentReady = () => {
+      try { window.parent?.postMessage({ type: 'NEXORA_GAME_READY' }, '*'); } catch {}
+    };
+    notifyParentReady();
+    const readyPing = setInterval(() => {
+      if (_nexoraParentAcked) { clearInterval(readyPing); return; }
+      notifyParentReady();
+    }, 450);
+    setTimeout(() => clearInterval(readyPing), 12000);
   </script>
 </body>
 </html>`;

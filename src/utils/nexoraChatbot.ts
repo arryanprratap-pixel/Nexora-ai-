@@ -767,6 +767,57 @@ Student: "Sir, jahan kal tha wahin hoga, itna bhaari building kaun utha kar le j
 3. **Being present** enough to enjoy tiny everyday moments — good music, a quiet walk, or laughing with a friend.`,
   },
   {
+    keywords: ['samurai', 'armor', 'katana', 'shogun', 'bushido', 'japan'],
+    match: /samurai|katana|shogun|bushido/i,
+    english: `**Samurai armor history** spans more than 800 years of Japanese craftsmanship balancing mobility with protection:
+
+- **Ō-yoroi (Heian–Kamakura period, 10th–14th c.):** Boxy armor worn by mounted archers, built from hundreds of small lacquered iron and leather scales (*kozane*) laced together with silk cords (*odoshi*).
+- **Dō-maru & Hara-ate (Muromachi period):** Closer-fitting, lighter armor wrapped around the torso for fast infantry & sword combat as warfare shifted from horseback archery to foot soldiers.
+- **Tōsei-gusoku (Sengoku–Edo period, 16th–19th c.):** Modern plate-style armor adapted to resist matchlock firearms (*tanegashima*), featuring solid iron breastplates (*dō*), protective *kabuto* helmets with crests, and throat guards (*nodowa*).`,
+    hinglish: `**Samurai armor history** Japan ki 800+ saal purani war craft hai:
+- **Ō-yoroi:** Ghode par ladne wale archers ke liye lacquered iron aur leather scales se bana armor.
+- **Dō-maru:** Paidal ladne wale warriors ke liye halka aur flexible armor.
+- **Tōsei-gusoku:** Sengoku period me guns se bachne ke liye solid iron plates aur *kabuto* helmet wala armor bana!`,
+  },
+  {
+    keywords: ['react', 'hooks', 'usestate', 'useeffect', 'component', 'jsx', 'frontend'],
+    match: /\breact\b|usestate|useeffect|react hooks/i,
+    english: `**React** is a JavaScript library for building fast interactive UIs out of reusable components, and **React Hooks** let functional components manage state and side effects cleanly:
+
+- **\`useState\`:** Stores dynamic UI values (counters, form inputs, toggles) and re-renders the component when updated.
+- **\`useEffect\`:** Runs side effects after render — like fetching APIs, timers, or event listeners — with a cleanup function.
+- **\`useMemo\` / \`useRef\`:** \`useMemo\` caches expensive calculations; \`useRef\` holds mutable DOM references or values without triggering re-renders.`,
+    hinglish: `**React Hooks** simple functions hain jo functional components me state aur lifecycle features dete hain:
+
+- **\`useState\`:** Component ka data (jaise score, input text, toggle) store aur update karta hai.
+- **\`useEffect\`:** API fetch, timers, ya event listeners jaise side-effects handle karta hai render ke baad.
+- **\`useRef\` & \`useMemo\`:** \`useRef\` DOM elements ya values ko bina re-render ke hold karta hai, aur \`useMemo\` heavy calculations cache karta hai!`,
+  },
+  {
+    keywords: ['python', 'javascript', 'typescript', 'node', 'programming', 'coding'],
+    match: /\b(what is python|what is javascript|python vs javascript|difference between js and ts|typescript)\b/i,
+    english: `Quick breakdown of the top languages:
+
+- **Python:** Clean, English-like syntax; dominant in AI/ML, automation, data science, and fast backend scripting.
+- **JavaScript:** Runs natively in every browser (plus servers via Node.js), powering interactive websites, games, and full-stack apps.
+- **TypeScript:** JavaScript with static type checking — catches bugs before your code even runs!`,
+    hinglish: `**Python** AI, data science aur automation ke liye best hai kyunki iska syntax bilkul simple hai. **JavaScript** har browser me chalta hai aur websites/3D games banata hai, aur **TypeScript** JavaScript me type safety add karta hai taaki bugs pehle hi pakde jaayein!`,
+  },
+  {
+    keywords: ['elon musk', 'spacex', 'tesla', 'starship', 'falcon'],
+    match: /elon musk|spacex|starship|tesla/i,
+    english: `**Elon Musk** is a tech entrepreneur known for founding/leading **SpaceX** (reusable orbital rockets like Falcon 9 and the heavy Starship vehicle), **Tesla** (electric vehicles, battery storage, and autonomous driving software), **Neuralink**, and **xAI**.`,
+    hinglish: `**Elon Musk** ek famous tech entrepreneur hain jo **SpaceX** (reusable Falcon 9 & Starship rockets), **Tesla** (electric cars aur battery tech), **Neuralink**, aur **xAI** ke CEO/founder hain.`,
+  },
+  {
+    keywords: ['gta', 'gta 6', 'rockstar', 'open world', 'sketchfab', 'game studio'],
+    match: /\bgta\b|gta\s*6|rockstar games|sketchfab/i,
+    english: `**Grand Theft Auto (GTA)** is Rockstar Games' open-world action series — **GTA VI** takes players back to Leonida (inspired by Vice City / Florida) with dual protagonists Lucia & Jason.
+
+Right inside **AI 3D Game Studio**, you can type prompts like \`GTA 6 neon vice city police chase\` or \`Ferrari highway racing\` to generate playable 3D worlds with automatic free Sketchfab \`.GLB\` models!`,
+    hinglish: `**GTA 6** Rockstar Games ka upcoming open-world game hai jo Leonida (Vice City / Florida) me set hai! Aur aap **AI 3D Game Studio** tab me \`GTA 6 city\` ya koi bhi 3D game prompt likh kar turant playable 3D game + automatic Sketchfab 3D models chala sakte ho.`,
+  },
+  {
     keywords: ['money', 'finance', 'invest', 'investing', 'saving', 'budget', 'rich'],
     match: /save money|invest|compound interest|budgeting|50\/30\/20/i,
     english: `The simplest personal finance rule of thumb is the **50 / 30 / 20 framework**:
@@ -813,79 +864,58 @@ function tryHandleFriendlyConversation(q: string, lang: AppLanguage): string | n
   if (/^(hi+|hello+|hey+|namaste|hii+|yo+|sup|what'?s up|wassup|good (morning|afternoon|evening|night)|kaise ho|how are you|how r u|how's it going|hey buddy|hello friend)[!.\s?,a-z]{0,20}$/i.test(q) &&
       !/\b(sky|code|math|solve|game|why|what is|explain)\b/i.test(q)) {
     if (hinglishDetected) {
-      return `Heyy! Main bilkul badhiya hoon, shukriya poochne ke liye! 😊 Aap kaise ho? Koi bhi sawal ho — science, coding, life, recipes, jokes ya kuch bhi random — seedha pooch lo, main yahin hoon!`;
+      return `Heyy! Main bilkul badhiya hoon, shukriya! 😊 Batao aaj kya jaanna hai ya kis cheez me help chahiye? Coding, science, general knowledge, recipes, ya kuch bhi pooch lo!`;
     }
-    return `Hey! Doing great — awesome to chat with you! 😊 What's on your mind today? Ask me literally anything — science, history, tech, recipes, life stuff, or just random fun thoughts!`;
+    return `Hey! Doing great — ready to help! 😊 Ask me anything — coding, science, history, math, recipes, or whatever you're curious about today.`;
   }
 
   // Gratitude / compliments
   if (/^(thanks?|thank you|thx|ty|shukriya|dhanyawad|awesome|cool|nice|great|love you|you are smart|good job|bahut badhiya)[!.\s]*$/i.test(q)) {
     return hinglishDetected
-      ? `Aww anytime yaar! Kuch aur poochhna ho toh bilkul befikar pooch lena! 🙌`
-      : `Anytime at all! Always happy to hang out and help whenever you need. 🙌`;
+      ? `Anytime yaar! Koi aur sawal ho toh seedha pooch lena. 🙌`
+      : `Anytime! Glad that helped — let me know if anything else comes up. 🙌`;
   }
 
   // Mood / emotional support
   if (/\b(i feel|i am|i'm|feeling)\s+(sad|tired|exhausted|stressed|anxious|lonely|bored|demotivated|overwhelmed|happy|excited)\b/i.test(q)) {
     if (/\b(happy|excited)\b/i.test(q)) {
-      return `Love hearing that!! 🎉 What's got you feeling good today? Celebrate the win — you deserve it!`;
+      return `Awesome to hear that!! 🎉 Enjoy the moment — what's got you excited today?`;
     }
     if (/\bbored\b/i.test(q)) {
-      return `Boredom hits hard sometimes! Want to hear a weird space fact, solve a quick riddle, brainstorm a wild 3D game idea, or chat about movies/music? Pick whatever sounds fun!`;
+      return `Let's fix that! Want a mind-blowing space fact, a quick brain riddle, or a fresh 3D game idea to build in Game Studio?`;
     }
     return hinglishDetected
-      ? `Arre, sun kar bura laga yaar — thoda deep breath lo. Kabhi kabhi din heavy lagta hai, aur isme kuch galat nahi. Agar baat karni ho ya distract hona ho, main yahin sunne ke liye hoon. 💙`
-      : `Hey, I'm really sorry you're feeling that way — some days just feel heavy, and it's completely okay to take a breather. Drink a glass of water, step away from screens for five minutes if you can, and if you want to vent or get your mind onto something fun, I'm right here with you. 💙`;
+      ? `Sun kar bura laga yaar — thoda deep breath lo aur paani piyo. Kabhi kabhi din heavy lagta hai, aur isme kuch galat nahi. Agar baat karni ho ya koi fun cheez dekhni ho, main yahin hoon. 💙`
+      : `I hear you — some days just feel heavy, and it's completely okay to take a breather. Step away for a few minutes, grab some water, and if you want to talk it out or switch gears to something fun, I'm right here. 💙`;
   }
 
   // Comparisons: "X vs Y"
-  const vsMatch = q.match(/([a-z0-9 .+#-]{2,28})\s+(?:vs\.?|versus|or|compared to)\s+([a-z0-9 .+#-]{2,28})/i);
+  const vsMatch = q.match(/([a-z0-9 .+#-]{2,28})\s+(?:vs\.?|versus|compared to)\s+([a-z0-9 .+#-]{2,28})/i);
   if (vsMatch) {
     const a = vsMatch[1].replace(/^(between|compare|which is better)\s+/i, '').trim();
     const b = vsMatch[2].replace(/[?!.]+$/, '').trim();
     if (a && b) {
-      return `Comparing **${a}** vs **${b}** comes down to what you prioritize most:
+      return `Comparing **${a}** vs **${b}**:
 
-- **Where ${a} shines:** Usually wins when you want its core strengths directly without compromise — look at ease of getting started, speed, and fit for your main goal.
-- **Where ${b} shines:** Often edges ahead on flexibility, ecosystem, or long-term scaling if you plan to push limits later.
+- **Choose ${a}** when you want faster onboarding, direct simplicity, or its specific ecosystem strengths.
+- **Choose ${b}** when you need deeper customization, scaling flexibility, or compatibility with its wider toolchain.
 
-Tell me what you're using it for (gaming, coding, budget, daily use) and I'll give you a straight pick between **${a}** and **${b}**!`;
+Tell me your exact use case (e.g., mobile game, study, budget, or production app) and I'll recommend the exact winner between **${a}** and **${b}**.`;
     }
   }
 
-  // Natural open-ended "what/why/how/who/tell me about X" synthesizer — friendly & zero robotic instructions!
-  const subjectRaw = q
-    .replace(/^(?:please\s+)?(?:can you\s+|could you\s+|hey\s+)?(?:tell me about|what is|what are|who is|who was|why does|why is|why do|how does|how do|how to|explain|define|meaning of)\s+/i, '')
-    .replace(/\?+$/, '')
-    .trim();
-
-  if (subjectRaw.length >= 2 && subjectRaw.length <= 90) {
-    const cleanSubject = subjectRaw.charAt(0).toUpperCase() + subjectRaw.slice(1);
-    if (/^(how to|how do i|how can i)/i.test(q)) {
+  // Actionable "how to" step guide when offline
+  if (/^(how to|how do i|how can i)\s+/i.test(q)) {
+    const subjectRaw = q
+      .replace(/^(?:please\s+)?(?:how to|how do i|how can i)\s+/i, '')
+      .replace(/\?+$/, '')
+      .trim();
+    if (subjectRaw.length >= 2) {
+      const cleanSubject = subjectRaw.charAt(0).toUpperCase() + subjectRaw.slice(1);
       return hinglishDetected
-        ? `**${cleanSubject}** ke liye sabse seedha aur practical tarika yeh hai:\n\n- **Step 1:** Sabse chhota working version start karo — perfection ke chakkar me ruko mat.\n- **Step 2:** Ek clear goal set karke step-by-step aage badho.\n- **Step 3:** Result test karo aur jahan dikkat aaye bas usi hisse ko improve karo.\n\nAgar aap apna exact situation bataoge toh main isko aur tailored bana dunga!`
-        : `Here is a straightforward, practical way to tackle **${cleanSubject}**:
-
-- **Start small:** Pick the simplest working first step instead of trying to solve everything at once.
-- **Keep a clear target:** Know what "done" looks like so you don't waste energy on extras too early.
-- **Test & adjust as you go:** Try your first pass quickly, see what feels right, and tweak from there.
-
-If you want specifics for your exact setup or constraints, drop those details and I'll tailor it right away!`;
+        ? `**${cleanSubject}** karne ka sabse practical tarika:\n\n1. **Setup ready karo:** Pehle zaroori tools ya ingredients ek jagah ikattha karo.\n2. **Chhota step pehle lo:** Sabse basic working version start karo aur turant test karo.\n3. **Refine karo:** Result dekh kar jo step slow ya weak lage use improve karo.`
+        : `Practical steps for **${cleanSubject}**:\n\n1. **Gather the essentials:** Prepare the core inputs, tools, or setup before starting.\n2. **Build the smallest working pass first:** Get a working baseline quickly rather than over-engineering step one.\n3. **Test and refine:** Check the output right away and adjust the weakest part first.`;
     }
-
-    if (hinglishDetected) {
-      return `**${cleanSubject}** ek bada hi interesting topic hai!
-
-Simple shabdon me dekho toh **${subjectRaw}** ka matlab kisi system, concept ya real-world cheez ke kaam karne ke tarike ko samajhna hai — ki uske main parts kya hain, woh kaise interact karte hain, aur humari daily life ya tech me uska kya use hota hai.
-
-Aapko **${subjectRaw}** ka kaunsa angle sabse zyada jaanna hai — uski history, kaise kaam karta hai, ya real-life example? 😊`;
-    }
-
-    return `Great question about **${cleanSubject}**!
-
-In plain terms, **${subjectRaw}** comes down to understanding how its core pieces fit together and why it matters in the real world — from the basic building blocks behind it to how people actually use or experience it day to day.
-
-Want to dive into a specific angle of **${subjectRaw}** (like its backstory, everyday examples, pros and cons, or deeper science)? Just say the word! 😊`;
   }
 
   return null;
@@ -924,12 +954,8 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
   if (asksIdentity && !/code|html|css|python|solve|explain/i.test(q)) {
     const identityText =
       language === 'Hinglish'
-        ? `Main **NEXORA Core** hoon — aapka friendly native AI dost, jo **100% NEXORA** ne banaya hai!
-
-Mere saath baat karne par aapke **zero Google Gemini ya koi bhi paid AI credits** use hote hain — bilkul **unlimited** hai! Maths ho, coding, science, recipes, jokes ya random baatein, dil khol kar poochiye. 😊`
-        : `Hey! I'm **NEXORA Core** — your friendly native AI buddy built right inside NEXORA with **unlimited credits**!
-
-Chatting with me runs 100% natively without touching Google Gemini, OpenAI, or any external paid credits at all. Ask me anything you're curious about — science, coding, maths, daily life, recipes, jokes, or anything on your mind! 😊`;
+        ? `Main **NEXORA Core** hoon — aapka AI assistant jo English, Hindi aur Hinglish me direct answers deta hai! Maths, coding, science, history, ya game ideas — kuch bhi poochiye, main seedha jawab dunga.`
+        : `I'm **NEXORA Core** — your AI assistant ready with unlimited help! Ask me about science, coding, maths, history, daily life, or anything else and I'll give you a direct answer.`;
 
     if (mathAns) {
       return applyStyleTone(`${mathAns}\n\n---\n\n${identityText}`, responseStyle);
@@ -944,7 +970,7 @@ Chatting with me runs 100% natively without touching Google Gemini, OpenAI, or a
       .find((m) => m.role === 'assistant' && m.content.trim().length > 0);
     if (prevAssistant) {
       if (/hinglish/i.test(q)) {
-        return `Yeh raha bilkul simple Hinglish me short point:\n\n${summarizePlainText(prevAssistant.content)}`;
+        return `Simple Hinglish summary:\n\n${summarizePlainText(prevAssistant.content)}`;
       }
       return summarizePlainText(prevAssistant.content);
     }
@@ -982,27 +1008,25 @@ Chatting with me runs 100% natively without touching Google Gemini, OpenAI, or a
   if (/\b(ideas?|brainstorm|plan|roadmap|title|youtube)\b/i.test(q)) {
     const subject = rawQuery.replace(/\b(give me|ideas for|brainstorm|make a|plan for|tips for)\b/gi, '').trim() || 'your idea';
     return applyStyleTone(
-      `Oh nice, here are some fun angles for **${subject}**:
+      `Here are 3 concrete directions for **${subject}**:
 
-1. **Hook People Fast:** Lead with a bold visual or unexpected twist right in the first few seconds.
-2. **Keep It Focused:** Nail one unforgettable core thing before piling on extras.
-3. **Add Your Personal Stamp:** Small authentic details (custom style, humor, or a signature theme) make **${subject}** stand out immediately.
-
-Want me to brainstorm 5 punchy titles or outline the very first step for **${subject}**?`,
+1. **Hook Early:** Lead with a clear problem or striking visual in the first 5 seconds.
+2. **Focus on One Core Feature:** Make the primary mechanic or takeaway unmistakable before adding extras.
+3. **Iterate with Real Feedback:** Ship a minimal pass, test it, and polish the highest-impact detail next.`,
       responseStyle
     );
   }
 
-  // Friendly general conversational answerer (zero robotic menu/instructions!)
+  // Direct conversational / comparison / how-to handler
   const conversational = tryHandleFriendlyConversation(rawQuery, language);
   if (conversational) {
     return applyStyleTone(conversational, responseStyle);
   }
 
-  // Final warm catch-all for ultra-short or casual thoughts — never a manual/instruction list
+  // Clean offline fallback without patronizing filler phrases
   const cleanPhrase = rawQuery.replace(/[?!.]+$/, '').trim();
-  if (language === 'Hinglish') {
-    return `Interesting baat kahi aapne — **"${cleanPhrase}"**! 😊 Bataiye iske baare me aap kya jaanna ya discuss karna chahte hain? Main aapke saath friendly chat ke liye bilkul ready hoon!`;
+  if (language === 'Hinglish' || /\b(kya|kaise|kyu|kaun|batao|samjhao|hindi|hinglish)\b/i.test(q)) {
+    return `Offline mode me **"${cleanPhrase}"** ka full live lookup available nahi hai. Kripya apna sawal thoda detail me likhein (jaise maths calculation, code error, ya specific concept), ya live AI connection check karein taaki main turant exact jawab de sakun.`;
   }
-  return `Ooh, **"${cleanPhrase}"** — tell me a bit more about what you have in mind with that! Whether you want facts, a fresh idea, help solving something, or just to bounce thoughts around, I'm all ears! 😊`;
+  return `Live lookup isn't reachable right now for **"${cleanPhrase}"**. Share specific details, code, or numbers you're working with—or retry once connected—and I'll give you a precise answer.`;
 }

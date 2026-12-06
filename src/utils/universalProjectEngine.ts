@@ -122,14 +122,15 @@ const WEB_APP_KEYWORDS: Array<{
 const MULTILINGUAL_LEXICON: Array<[RegExp, string]> = [
   // Hindi / Hinglish / Urdu
   [/(?:जीटीए|\bgta\b|चोर\s*पुलिस|गैंगस्टर|माफिया|गुंडा|\bcrime city\b|\bdesi crime\b|\bgunda\b|\bchor\s*police\b|\bshahar\b|\bshehar\b|\bsheher\b)/i, ' open_world_gta gangster crime city sandbox game '],
-  [/(?:गाड़ी|कार|रेसिंग|बाइक|मोटरसाइकिल|ट्रक|\bgaadi\b|\bgadi\b|\bauto\s*rickshaw\b|\btez\s*daud\b)/i, ' supercar racing car highway game '],
+  [/(?:गाड़ी|कार|रेसिंग|बाइक|मोटरसाइकिल|ट्रक|\bgaadi\b|\bgadi\b|\bauto\s*rickshaw\b|\btez\s*daud\b|\bchala(?:na|o|ne)\b)/i, ' supercar racing car highway game '],
   [/(?:टैंक|तोप|गोला|\btank\b|\bartillery\b)/i, ' tank_war armored tank warfare game '],
   [/(?:माइनक्राफ्ट|ब्लॉक|ब्लाक|\bminecraft\b|\bvoxel\b)/i, ' voxel_sandbox minecraft block builder game '],
   [/(?:बंदूक|गोली|शूटर|लड़ाई|तलवार|जंग|फौजी|\bbandook\b|\bgoli\b|\bgoliyan\b|\bladai\b|\btalwar\b|\byudh\b|\bkushti\b)/i, ' shooter gun combat fighting game '],
   [/(?:ग्रैनी|भूत|चुड़ैल|डरावना|खौफ|\bbhoot\b|\bchudail\b|\bdarawna\b|\bgranny\b)/i, ' horror_survival haunted escape game '],
-  [/(?:ज़ॉम्बी|राक्षस|जंगल|बचाव|\brakshas\b|\bjungle\b|\bzinda\b)/i, ' zombie survival forest game '],
+  [/(?:ज़ॉम्बी|राक्षस|जंगल|बचाव|डायनासोर|ड्रैगन|\brakshas\b|\bjungle\b|\bzinda\b|\bsher\b|\bdragon\b|\bdino)/i, ' zombie survival monster forest game '],
   [/(?:क्रिकेट|बैट|बॉल|विकेट|\bcricket\b|\bipl\b)/i, ' cricket sports stadium game '],
   [/(?:फुटबॉल|बास्केटबॉल|मैच|गोल|\bmaidan\b|\bkhel\b)/i, ' soccer football sports stadium game '],
+  [/(?:नाव|जहाज|समुंदर|पानी|\bnaav\b|\bsamundar\b|\bpirate\b)/i, ' boat ship coastal simulator game '],
   [/(?:हवाई\s*जहाज|विमान|रॉकेट|अंतरिक्ष|असमान|\bhawai\s*jahaz\b|\bviman\b|\bantariksh\b)/i, ' flight plane space jet simulator game '],
   [/(?:सांप|\bsaanp\b|\bsaap\b)/i, ' snake 2d arcade game '],
   [/(?:उड़ने|चिड़िया|पक्षी|udna|chidiya)/i, ' flappy bird 2d game '],
@@ -221,7 +222,7 @@ const GAME_KEYWORDS: Array<{
   {
     category: 'racing',
     subArchetype: 'supercar',
-    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|bike|driving|open[- ]world driv|lamborghini|ferrari|bugatti|porsche)\b/i,
+    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|motorbike|superbike|bike|ducati|harley|ktm|driving|open[- ]world driv|lamborghini|ferrari|bugatti|porsche|supra|mustang|bmw|thar)\b/i,
     title: 'Apex Supercar Circuit',
   },
   {
@@ -233,13 +234,13 @@ const GAME_KEYWORDS: Array<{
   {
     category: 'shooter',
     subArchetype: 'fps_shooter',
-    rx: /\b(fps|first[- ]?person shoot|sniper|call of duty|valorant|counter[- ]?strike|free\s*fire|pubg|bgmi)\b/i,
+    rx: /\b(fps|first[- ]?person shoot|sniper|call of duty|valorant|counter[- ]?strike|free\s*fire|pubg|bgmi|halo|doom)\b/i,
     title: 'Vanguard FPS Tactical Strike',
   },
   {
     category: 'shooter',
     subArchetype: 'space_shooter',
-    rx: /\b(space invader|starfighter|galaga|space shoot|alien shoot|galaxy shoot)\b/i,
+    rx: /\b(space invader|starfighter|galaga|space shoot|alien shoot|galaxy shoot|star wars|spaceship)\b/i,
     title: 'Starfighter Orbital Strike',
   },
   {
@@ -257,7 +258,7 @@ const GAME_KEYWORDS: Array<{
   {
     category: 'survival',
     subArchetype: 'zombie_survival',
-    rx: /\b(zombie|undead|apocalypse|monster|surviv(?:al|e)|island|forest|craft|horde|wilderness)\b/i,
+    rx: /\b(zombie|undead|apocalypse|monster|dinosaur|t-?rex|trex|raptor|dragon|wyvern|surviv(?:al|e)|island|forest|craft|horde|wilderness)\b/i,
     title: 'Dawn Horizon Survival',
   },
   {
@@ -269,7 +270,7 @@ const GAME_KEYWORDS: Array<{
   {
     category: 'fighting',
     subArchetype: 'knight_duel',
-    rx: /\b(fight(?:ing|er)?|duel|brawl|arena|gladiator|knight|sword|samurai|ninja|martial|boxing|karate|superhero|hero|wwe)\b/i,
+    rx: /\b(fight(?:ing|er)?|duel|brawl|arena|gladiator|knight|sword|samurai|ninja|martial|boxing|karate|superhero|batman|iron\s?man|superman|avengers|hero|wwe)\b/i,
     title: 'Titan Arena Combat',
   },
   {
@@ -293,7 +294,7 @@ const GAME_KEYWORDS: Array<{
   {
     category: 'simulator',
     subArchetype: 'flight_sim',
-    rx: /\b(simulat(?:or|ion)|flight|pilot|plane|jet|airplane|helicopter|rocket|tycoon|farm|truck|train|boat|ship)\b/i,
+    rx: /\b(simulat(?:or|ion)|flight|pilot|plane|jet|airplane|helicopter|chopper|rocket|tycoon|farm|truck|train|locomotive|boat|ship|pirate)\b/i,
     title: 'Aero Flight & World Sim',
   },
   {
@@ -494,13 +495,16 @@ function detectWorldBiome(
   if (/\b(stadium|pitch|field|soccer|football|basketball|court|match|cricket)\b/.test(lower) || category === 'sports') {
     return 'stadium';
   }
+  if (/\b(forest|jungle|woods|park|nature|trees)\b/.test(lower)) {
+    return 'forest';
+  }
   if (/\b(colosseum|arena|gladiator|dojo|knight|medieval|castle)\b/.test(lower) || category === 'fighting') {
     return 'colosseum';
   }
   if (/\b(cyber|neon grid|matrix|synthwave|tron|sci-?fi|futuristic)\b/.test(lower)) {
     return 'cyber_grid';
   }
-  if (/\b(forest|jungle|woods|park|nature|trees|zombie|survival|minecraft|voxel)\b/.test(lower) || category === 'survival' || subArchetype === 'voxel_sandbox') {
+  if (/\b(zombie|survival|minecraft|voxel)\b/.test(lower) || category === 'survival' || subArchetype === 'voxel_sandbox') {
     return 'forest';
   }
   if (/\b(city|street|highway|town|rooftop|urban|traffic|subway)\b/.test(lower) || category === 'racing' || category === 'runner') {
@@ -518,8 +522,32 @@ export function isIncrementalTweakPrompt(
   prevState?: UniversalProjectState | null
 ): boolean {
   if (!prevState) return false;
-  const lower = normalizeMultilingualPrompt(prompt);
+  const raw = (prompt || '').trim();
+  const lower = normalizeMultilingualPrompt(raw);
   if (!lower) return true;
+
+  // Never treat explicit new-game requests or new genres/themes as tweaks
+  if (/\b(new game|another game|different game|instead|make me|build a|create a|banao|banavo|game बनाओ|khel banao)\b/i.test(raw)) {
+    return false;
+  }
+
+  const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
+  const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
+  if (matchedApp && matchedApp.category !== prevState.category) return false;
+  if (
+    matchedGame &&
+    (matchedGame.category !== prevState.category || matchedGame.subArchetype !== prevState.subArchetype)
+  ) {
+    return false;
+  }
+
+  // Distinct subject entity words (dragon, bike, pirate ship, spiderman, etc.) signal a fresh build if absent from current prompt
+  const subjectTokenMatch = lower.match(
+    /\b(dragon|dinosaur|trex|t-rex|bike|motorcycle|ducati|pirate|ship|boat|train|spiderman|spider-man|batman|ironman|cricket|football|soccer|zombie|granny|minecraft|gta|tank|helicopter|lamborghini|ferrari|knight|samurai|ninja)\b/
+  );
+  if (subjectTokenMatch && !(prevState.rawPrompt || '').toLowerCase().includes(subjectTokenMatch[1])) {
+    return false;
+  }
 
   // Explicit refinement phrases
   if (
@@ -528,21 +556,15 @@ export function isIncrementalTweakPrompt(
     ) &&
     !/\b(make|build|create)\s+(a|an|me)\b/.test(lower)
   ) {
-    const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
-    const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
-    if (matchedApp && matchedApp.category !== prevState.category) return false;
-    if (matchedGame && (matchedGame.category !== prevState.category || matchedGame.subArchetype !== prevState.subArchetype)) return false;
     return true;
   }
 
   // Short modifier-only prompts ("rain", "faster", "hardcore", "sunset lighting", "combo multiplier")
-  const words = (prompt || '').trim().toLowerCase().split(/\s+/);
+  const words = raw.toLowerCase().split(/\s+/);
   const modifierOnlyRx =
-    /\b(rain|snow|mist|fog|night|sunset|daylight|dark mode|light mode|faster|turbo|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore)\b/;
-  if (words.length <= 6 && modifierOnlyRx.test(lower)) {
-    const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
-    const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
-    if (!matchedApp && !matchedGame) return true;
+    /\b(rain|snow|mist|fog|night|sunset|daylight|dark mode|light mode|faster|turbo|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore|camera|first-person|third-person|isometric)\b/;
+  if (words.length <= 6 && modifierOnlyRx.test(lower) && !matchedApp && !matchedGame) {
+    return true;
   }
 
   return false;

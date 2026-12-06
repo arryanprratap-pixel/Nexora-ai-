@@ -216,38 +216,27 @@ export default function App() {
     setIsStreaming(true);
 
     try {
-      if (useNexoraNative) {
+      const lastUserText = (text || '').trim();
+      const hasTextAttachments = attachments.some((a) => Boolean(a.textContent));
+      const isShortIdentityOnly =
+        /^\s*(who are you|who made you|what model are you|do you use (?:google )?gemini credits)\??\s*$/i.test(
+          lastUserText
+        );
+
+      if (useNexoraNative && (hasTextAttachments || isShortIdentityOnly)) {
         const fullReply = generateNexoraChatReply({
           messages: withUser.messages,
           language: settings.language,
           responseStyle: settings.responseStyle,
           attachments,
         });
-        const words = fullReply.split(/(\s+)/);
-        let assembled = '';
-        const step = Math.max(4, Math.ceil(words.length / 18));
-        for (let i = 0; i < words.length; i += step) {
-          if (controller.signal.aborted) break;
-          assembled += words.slice(i, i + step).join('');
-          const snapshot = assembled;
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.id === sessionId
-                ? updateLastAssistantMessage(s, assistantMsgId, snapshot, false)
-                : s
-            )
-          );
-          await new Promise((r) => setTimeout(r, 14));
-        }
-        if (!controller.signal.aborted) {
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.id === sessionId
-                ? updateLastAssistantMessage(s, assistantMsgId, fullReply, false)
-                : s
-            )
-          );
-        }
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? updateLastAssistantMessage(s, assistantMsgId, fullReply, false)
+              : s
+          )
+        );
         return;
       }
 
@@ -255,22 +244,42 @@ export default function App() {
         settings.language,
         settings.responseStyle
       );
-      await streamChatCompletion(
-        withUser.messages,
-        systemInstruction,
-        (partialText) => {
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.id === sessionId
-                ? updateLastAssistantMessage(s, assistantMsgId, partialText, false)
-                : s
-            )
-          );
-        },
-        controller.signal,
-        activeModel.provider,
-        activeModel.id
-      );
+
+      try {
+        await streamChatCompletion(
+          withUser.messages,
+          systemInstruction,
+          (partialText) => {
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === sessionId
+                  ? updateLastAssistantMessage(s, assistantMsgId, partialText, false)
+                  : s
+              )
+            );
+          },
+          controller.signal,
+          useNexoraNative ? 'nexora' : activeModel.provider,
+          useNexoraNative ? 'nexora-core-1' : activeModel.id
+        );
+      } catch (streamErr) {
+        if ((streamErr as Error)?.name === 'AbortError' || !useNexoraNative) {
+          throw streamErr;
+        }
+        const fallbackReply = generateNexoraChatReply({
+          messages: withUser.messages,
+          language: settings.language,
+          responseStyle: settings.responseStyle,
+          attachments,
+        });
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? updateLastAssistantMessage(s, assistantMsgId, fallbackReply, false)
+              : s
+          )
+        );
+      }
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
         return;

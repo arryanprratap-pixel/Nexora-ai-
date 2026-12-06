@@ -19,10 +19,12 @@ import {
   isAllowedAssetDownloadUrl,
   isValidAssetUid,
   sanitizeSearchQuery,
+  scoreSketchfabCandidateForSlot,
   type AssetSlotKey,
   type FreeAssetItem,
 } from './src/utils/assetLibraryLogic.ts';
 import type {
+  AiProviderId,
   GameTargetEngine,
   StudioCreationMode,
   StudioScriptFile,
@@ -357,7 +359,7 @@ app.post('/api/chat', async (req, res) => {
         }>;
       }>;
       systemInstruction?: string;
-      provider?: 'gemini' | 'openai' | 'anthropic' | 'deepseek' | 'openrouter';
+      provider?: AiProviderId;
       modelId?: string;
     };
 
@@ -369,7 +371,7 @@ app.post('/api/chat', async (req, res) => {
 
     const safeSystem =
       systemInstruction ||
-      'You are NEXORA AI, an intelligent, helpful, friendly AI assistant capable of understanding English, Hindi, and Hinglish.';
+      'You are NEXORA AI, an intelligent, helpful, friendly AI assistant capable of understanding English, Hindi, and Hinglish. Always answer the user question directly and accurately with concrete facts, steps, or code — never give generic filler like "great question" without answering.';
 
     const hasGeminiConfigured = Boolean(
       (process.env.GEMINI_API_KEY || '').trim() &&
@@ -382,7 +384,62 @@ app.post('/api/chat', async (req, res) => {
         msg
       );
 
-    if (provider !== 'gemini') {
+    if (provider === 'nexora' && !hasGeminiConfigured) {
+      const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
+      const cleanQuery = lastUser
+        .replace(/^(?:please\s+)?(?:can you\s+|could you\s+)?(?:tell me about|who is|who was|what is|what are|explain|define)\s+/i, '')
+        .replace(/[?!.]+$/, '')
+        .trim();
+
+      let publicAnswer = '';
+      if (cleanQuery.length >= 2) {
+        try {
+          const ddgResp = await fetch(
+            `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
+            { signal: AbortSignal.timeout(4500) }
+          );
+          if (ddgResp.ok) {
+            const ddg = (await ddgResp.json().catch(() => ({}))) as {
+              AbstractText?: string;
+              Answer?: string;
+              Definition?: string;
+            };
+            publicAnswer = (ddg.Answer || ddg.AbstractText || ddg.Definition || '').trim();
+          }
+        } catch {
+          // try Wikipedia summary next
+        }
+        if (!publicAnswer) {
+          try {
+            const wikiTitle = encodeURIComponent(cleanQuery.replace(/\s+/g, '_'));
+            const wikiResp = await fetch(
+              `https://en.wikipedia.org/api/rest_v1/page/summary/${wikiTitle}`,
+              { signal: AbortSignal.timeout(4500) }
+            );
+            if (wikiResp.ok) {
+              const wiki = (await wikiResp.json().catch(() => ({}))) as { extract?: string };
+              if (wiki.extract && wiki.extract.trim()) {
+                publicAnswer = wiki.extract.trim();
+              }
+            }
+          } catch {
+            // fallback handled on client/local engine
+          }
+        }
+      }
+
+      if (publicAnswer) {
+        res.write(`data: ${JSON.stringify({ text: publicAnswer })}\n\n`);
+        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+        res.end();
+        return;
+      }
+      res.write(`data: ${JSON.stringify({ status: 503, error: 'Live answer lookup unavailable.' })}\n\n`);
+      res.end();
+      return;
+    }
+
+    if (provider !== 'gemini' && provider !== 'nexora') {
       let providerSent = false;
       try {
         if (provider === 'openai') {
@@ -3536,10 +3593,26 @@ app.use('/api/assets', (req, res, next) => {
 
 const AUTO_RESOLVE_CACHE_TTL_MS = 15 * 60 * 1000;
 const AUTO_RESOLVE_NEGATIVE_TTL_MS = 3 * 60 * 1000;
+const VERIFIED_GLB_URL_TTL_MS = 4 * 60 * 1000;
 const autoResolveQueryCache = new Map<
   string,
   { expiresAt: number; item: (FreeAssetItem & { downloadUrl: string }) | null }
 >();
+const verifiedGlbUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const glbBinaryCache = new Map<string, Buffer>();
+
+function cacheGlbBinary(uid: string, buf: Buffer) {
+  if (buf.byteLength > 14 * 1024 * 1024) return;
+  if (glbBinaryCache.size >= 18) {
+    const oldest = glbBinaryCache.keys().next().value;
+    if (oldest) glbBinaryCache.delete(oldest);
+  }
+  glbBinaryCache.set(uid, buf);
+}
+
+function isValidGlbBinary(buf: Buffer): boolean {
+  return buf.byteLength >= 64 && buf.subarray(0, 4).toString('ascii') === 'glTF';
+}
 
 function setAutoResolveCache(
   queryKey: string,
@@ -3557,9 +3630,10 @@ function setAutoResolveCache(
 
 async function resolveBestFreeSketchfabModel(
   query: string,
-  token: string
+  token: string,
+  slot?: AssetSlotKey
 ): Promise<(FreeAssetItem & { downloadUrl: string }) | null> {
-  const cacheKey = query.toLowerCase();
+  const cacheKey = `${slot || 'any'}::${query.toLowerCase()}`;
   const cached = autoResolveQueryCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.item;
@@ -3570,7 +3644,7 @@ async function resolveBestFreeSketchfabModel(
   searchUrl.searchParams.set('q', query);
   searchUrl.searchParams.set('downloadable', 'true');
   searchUrl.searchParams.set('archives_flavours', 'false');
-  searchUrl.searchParams.set('count', '12');
+  searchUrl.searchParams.set('count', '24');
 
   const resp = await fetch(searchUrl.toString(), {
     method: 'GET',
@@ -3593,14 +3667,16 @@ async function resolveBestFreeSketchfabModel(
     return null;
   }
 
-  const ranked = [...freeItems].sort((a, b) => {
-    const aFit = a.vertexCount > 100 && a.vertexCount <= 85_000 ? 0 : 1;
-    const bFit = b.vertexCount > 100 && b.vertexCount <= 85_000 ? 0 : 1;
-    if (aFit !== bFit) return aFit - bFit;
-    return (a.vertexCount || 50_000) - (b.vertexCount || 50_000);
-  });
+  const ranked = freeItems
+    .map((item) => ({ item, score: scoreSketchfabCandidateForSlot(item, query, slot) }))
+    .filter((entry) => entry.score > -100)
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return (a.item.vertexCount || 40_000) - (b.item.vertexCount || 40_000);
+    })
+    .map((entry) => entry.item);
 
-  for (const candidate of ranked.slice(0, 3)) {
+  for (const candidate of ranked.slice(0, 6)) {
     try {
       const dlResp = await fetch(
         `https://api.sketchfab.com/v3/models/${encodeURIComponent(candidate.id)}/download`,
@@ -3620,7 +3696,11 @@ async function resolveBestFreeSketchfabModel(
       };
       const glbUrl = dlJson.glb?.url;
       const glbSize = Number(dlJson.glb?.size || 0);
-      if (glbUrl && isAllowedAssetDownloadUrl(glbUrl) && (glbSize <= 0 || glbSize <= 18 * 1024 * 1024)) {
+      if (glbUrl && isAllowedAssetDownloadUrl(glbUrl) && (glbSize <= 0 || glbSize <= 14 * 1024 * 1024)) {
+        verifiedGlbUrlCache.set(candidate.id, {
+          url: glbUrl,
+          expiresAt: Date.now() + VERIFIED_GLB_URL_TTL_MS,
+        });
         const resolvedItem: FreeAssetItem & { downloadUrl: string } = {
           ...candidate,
           downloadUrl: `/api/assets/sketchfab/${encodeURIComponent(candidate.id)}/download`,
@@ -3677,7 +3757,7 @@ app.post('/api/assets/auto-resolve', async (req, res) => {
     await Promise.all(
       parsedSlots.map(async ({ slot, queries }) => {
         for (const q of queries) {
-          const item = await resolveBestFreeSketchfabModel(q, token);
+          const item = await resolveBestFreeSketchfabModel(q, token, slot);
           if (item) {
             resolved[slot] = item;
             return;
@@ -3775,72 +3855,92 @@ app.get('/api/assets/sketchfab/:uid/download', async (req, res) => {
       return;
     }
 
-    // Verify model metadata first to guarantee free/non-store status
-    const metaResp = await fetch(
-      `https://api.sketchfab.com/v3/models/${encodeURIComponent(uid)}`,
-      {
-        method: 'GET',
-        signal: AbortSignal.timeout(12_000),
-        headers: {
-          Authorization: `Token ${token}`,
-          Accept: 'application/json',
-          'User-Agent': 'NEXORA-AI-Studio',
-        },
+    const cachedBin = glbBinaryCache.get(uid);
+    if (cachedBin && isValidGlbBinary(cachedBin)) {
+      res.setHeader('Content-Type', 'model/gltf-binary');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.send(cachedBin);
+      return;
+    }
+
+    let glbUrl = '';
+    const cachedUrlEntry = verifiedGlbUrlCache.get(uid);
+    if (cachedUrlEntry && cachedUrlEntry.expiresAt > Date.now() && isAllowedAssetDownloadUrl(cachedUrlEntry.url)) {
+      glbUrl = cachedUrlEntry.url;
+    } else {
+      // Verify model metadata first to guarantee free/non-store status
+      const metaResp = await fetch(
+        `https://api.sketchfab.com/v3/models/${encodeURIComponent(uid)}`,
+        {
+          method: 'GET',
+          signal: AbortSignal.timeout(12_000),
+          headers: {
+            Authorization: `Token ${token}`,
+            Accept: 'application/json',
+            'User-Agent': 'NEXORA-AI-Studio',
+          },
+        }
+      );
+      if (!metaResp.ok) {
+        res.status(metaResp.status).json({ error: 'Could not verify Sketchfab model details.' });
+        return;
       }
-    );
-    if (!metaResp.ok) {
-      res.status(metaResp.status).json({ error: 'Could not verify Sketchfab model details.' });
-      return;
-    }
-    const meta = (await metaResp.json().catch(() => ({}))) as Record<string, unknown>;
-    if (
-      meta.isDownloadable !== true ||
-      meta.isStore === true ||
-      meta.store === true ||
-      (typeof meta.price === 'number' && meta.price > 0)
-    ) {
-      res.status(403).json({
-        error: 'Only free downloadable Sketchfab models are permitted.',
-      });
-      return;
-    }
-
-    const dlResp = await fetch(
-      `https://api.sketchfab.com/v3/models/${encodeURIComponent(uid)}/download`,
-      {
-        method: 'GET',
-        signal: AbortSignal.timeout(15_000),
-        headers: {
-          Authorization: `Token ${token}`,
-          Accept: 'application/json',
-          'User-Agent': 'NEXORA-AI-Studio',
-        },
+      const meta = (await metaResp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (
+        meta.isDownloadable !== true ||
+        meta.isStore === true ||
+        meta.store === true ||
+        (typeof meta.price === 'number' && meta.price > 0)
+      ) {
+        res.status(403).json({
+          error: 'Only free downloadable Sketchfab models are permitted.',
+        });
+        return;
       }
-    );
 
-    const dlJson = (await dlResp.json().catch(() => ({}))) as {
-      glb?: { url?: string; size?: number };
-      gltf?: { url?: string; size?: number };
-      detail?: string;
-    };
+      const dlResp = await fetch(
+        `https://api.sketchfab.com/v3/models/${encodeURIComponent(uid)}/download`,
+        {
+          method: 'GET',
+          signal: AbortSignal.timeout(15_000),
+          headers: {
+            Authorization: `Token ${token}`,
+            Accept: 'application/json',
+            'User-Agent': 'NEXORA-AI-Studio',
+          },
+        }
+      );
 
-    if (!dlResp.ok) {
-      res.status(dlResp.status).json({
-        error: dlJson.detail || `Sketchfab download endpoint returned HTTP ${dlResp.status}.`,
-      });
-      return;
-    }
+      const dlJson = (await dlResp.json().catch(() => ({}))) as {
+        glb?: { url?: string; size?: number };
+        gltf?: { url?: string; size?: number };
+        detail?: string;
+      };
 
-    const glbUrl = dlJson.glb?.url;
-    if (!glbUrl || !isAllowedAssetDownloadUrl(glbUrl)) {
-      res.status(422).json({
-        error:
-          'This free model does not provide a direct .GLB stream. Open its Sketchfab page to download the archive manually.',
-      });
-      return;
+      if (!dlResp.ok) {
+        res.status(dlResp.status).json({
+          error: dlJson.detail || `Sketchfab download endpoint returned HTTP ${dlResp.status}.`,
+        });
+        return;
+      }
+
+      glbUrl = dlJson.glb?.url || '';
+      if (!glbUrl || !isAllowedAssetDownloadUrl(glbUrl)) {
+        res.status(422).json({
+          error:
+            'This free model does not provide a direct .GLB stream. Open its Sketchfab page to download the archive manually.',
+        });
+        return;
+      }
     }
 
     const { buffer } = await fetchAllowlistedModelBinary(glbUrl);
+    if (!isValidGlbBinary(buffer)) {
+      verifiedGlbUrlCache.delete(uid);
+      res.status(422).json({ error: 'Downloaded file was not a valid GLB binary.' });
+      return;
+    }
+    cacheGlbBinary(uid, buffer);
     res.setHeader('Content-Type', 'model/gltf-binary');
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.send(buffer);

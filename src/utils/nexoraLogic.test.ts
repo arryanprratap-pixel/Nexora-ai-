@@ -108,6 +108,7 @@ import {
   filterFreeBlendSwapAssets,
   filterFreeSketchfabModels,
   isAllowedAssetDownloadUrl,
+  scoreSketchfabCandidateForSlot,
 } from './assetLibraryLogic';
 import { synthesizeLocalVideoStoryboard } from './localVideoDirector';
 import { extractDirectTypedCode } from './directCodeRunner';
@@ -1652,4 +1653,178 @@ test('deriveAssetQueriesForState & deriveAssetSlotsForVideoStoryboard map 3D pro
     videoSlots.some((s) => s.queries.some((q) => q.includes('knight') || q.includes('dragon')))
   );
 });
+
+test('generateNexoraChatReply never emits filler echo phrases and answers real questions', () => {
+  const queries = [
+    'Who is Elon Musk and what is SpaceX?',
+    'React hooks kya hote hain Hinglish me batao',
+    'Samurai armor history in detail',
+    'What is Python vs JavaScript?',
+    'How does Sketchfab 3D auto-import work?',
+    'Some totally obscure custom topic xyz987',
+  ];
+  for (const q of queries) {
+    const reply = generateNexoraChatReply({
+      messages: [{ id: 'u1', role: 'user', content: q, createdAt: Date.now() }],
+      language: /kya|batao/i.test(q) ? 'Hinglish' : 'English',
+      responseStyle: 'Balanced',
+    });
+    assert.equal(/bada hi interesting topic/i.test(reply), false, `Filler detected for "${q}": ${reply}`);
+    assert.equal(/Great question about/i.test(reply), false, `Filler detected for "${q}": ${reply}`);
+    assert.equal(/Interesting baat kahi aapne/i.test(reply), false, `Filler detected for "${q}": ${reply}`);
+    assert.ok(reply.trim().length > 40);
+  }
+  const elonReply = generateNexoraChatReply({
+    messages: [{ id: 'u2', role: 'user', content: 'Who is Elon Musk?', createdAt: Date.now() }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.ok(/SpaceX|Tesla/i.test(elonReply));
+  const hooksReply = generateNexoraChatReply({
+    messages: [{ id: 'u3', role: 'user', content: 'What are React hooks?', createdAt: Date.now() }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.ok(/useState|useEffect/i.test(hooksReply));
+});
+
+test('Prompt switching never sticks to GTA when asking for dragon, bike, spiderman, pirate boat, or cricket, while real tweaks stay incremental', () => {
+  const gta = synthesizeUniversalProject({
+    prompt: 'GTA 6 open world crime city',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(gta.projectState.subArchetype, 'open_world_gta');
+
+  assert.equal(isIncrementalTweakPrompt('Add rain and neon fog', gta.projectState), true);
+  assert.equal(isIncrementalTweakPrompt('Make it night', gta.projectState), true);
+  assert.equal(isIncrementalTweakPrompt('Dragon knight survival forest', gta.projectState), false);
+  assert.equal(isIncrementalTweakPrompt('Ducati bike racing', gta.projectState), false);
+  assert.equal(isIncrementalTweakPrompt('Spiderman rooftop parkour', gta.projectState), false);
+  assert.equal(isIncrementalTweakPrompt('Pirate ship sea battle', gta.projectState), false);
+
+  const bikeProject = synthesizeUniversalProject(
+    {
+      prompt: 'Ducati superbike racing on wet neon highway',
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    },
+    gta.projectState
+  );
+  assert.equal(bikeProject.projectState.subArchetype, 'supercar');
+  assert.notEqual(bikeProject.projectState.subArchetype, 'open_world_gta');
+  assert.ok(bikeProject.html.includes('MeshoptDecoder'));
+  assert.ok(bikeProject.html.includes("setDecoderConfig({ type: 'js' })"));
+  assert.ok(bikeProject.html.includes('NEXORA_GLB_RESULT'));
+  assert.ok(bikeProject.html.includes('NEXORA_ASSETS_ACK'));
+  assert.ok(bikeProject.html.includes('isBikeTheme'));
+
+  const dragonProject = synthesizeUniversalProject(
+    {
+      prompt: 'Dragon knight sword survival quest',
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    },
+    bikeProject.projectState
+  );
+  assert.equal(dragonProject.projectState.subArchetype, 'zombie_survival');
+  assert.ok(dragonProject.html.includes('isDragonEnemy'));
+
+  const boatState = parseUniversalPrompt('Pirate ship sea treasure adventure', 'threejs', 'game', 'Balanced');
+  const boatSlots = deriveAssetQueriesForState(boatState);
+  assert.ok(boatSlots.some((s) => s.queries.some((q) => /boat|ship/i.test(q))));
+
+  const bikeSlots = deriveAssetQueriesForState(bikeProject.projectState);
+  assert.ok(bikeSlots.some((s) => s.queries.some((q) => /motorcycle|ducati|sportbike/i.test(q))));
+
+  const dragonSlots = deriveAssetQueriesForState(dragonProject.projectState);
+  assert.ok(dragonSlots.some((s) => s.slot === 'enemy' && s.queries.some((q) => /dragon/i.test(q))));
+
+  const lampCandidate = {
+    id: 'lamp1',
+    source: 'sketchfab' as const,
+    name: 'street lamp',
+    author: 'a',
+    license: 'cc',
+    thumbnailUrl: null,
+    viewerUrl: null,
+    vertexCount: 400,
+    faceCount: 400,
+    downloadable: true,
+    isFree: true as const,
+    tags: ['street', 'lowpoly'],
+  };
+  const characterCandidate = {
+    ...lampCandidate,
+    id: 'hero1',
+    name: 'Male Action Character Low Poly',
+    tags: ['character', 'male'],
+  };
+  assert.ok(scoreSketchfabCandidateForSlot(lampCandidate, 'male character low poly', 'hero') < -100);
+  assert.ok(scoreSketchfabCandidateForSlot(characterCandidate, 'male character low poly', 'hero') > 50);
+});
+
+test('AAA Three.js generator outputs valid JS syntax, PBR textures, articulated skeleton rigs, vehicles, VFX, and HUD without backdrop-filter', () => {
+  const prompts = [
+    'GTA 6 open world crime city with police chase and sports cars',
+    'Samurai sword fighter arena 3D with combo attacks',
+    'FPS futuristic tactical sniper shooter arena',
+    'Jurassic dinosaur forest survival adventure',
+  ];
+
+  for (const prompt of prompts) {
+    const proj = synthesizeUniversalProject({
+      prompt,
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    });
+    const html = proj.html;
+
+    // Zero backdrop-filter over WebGL canvas & zero TODO placeholders
+    assert.equal(html.includes('backdrop-filter'), false, `backdrop-filter found for: ${prompt}`);
+    assert.equal(/\/\/\s*TODO|rest of code here/i.test(html), false, `placeholder found for: ${prompt}`);
+
+    // Required AAA subsystems
+    for (const token of [
+      'EffectComposer',
+      'UnrealBloomPass',
+      'OutputPass',
+      'makePbrTextureSet',
+      'heightCanvasToNormalCanvas',
+      'normalMap',
+      'roughnessMap',
+      'buildArticulatedHumanoid',
+      'updateHumanoidRig',
+      'ambientPedestrians',
+      'ambientTraffic',
+      'frontSteerPivots',
+      'doorPivot',
+      'spawnExplosion',
+      'spawnWorldPopup',
+      'pause-screen',
+      'hud-hp-ghost',
+      'hud-armor-fill',
+      'danger-vignette',
+      'jump-btn',
+      'sprint-btn',
+      'aim-btn',
+    ]) {
+      assert.ok(html.includes(token), `Missing "${token}" for prompt: ${prompt}`);
+    }
+
+    // Extract inline module script and validate JS syntax parses cleanly
+    const match = html.match(/<script type="module">([\s\S]*?)<\/script>/);
+    assert.ok(match && match[1].length > 5000, `Missing module script for: ${prompt}`);
+    const strippedBody = match[1].replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];\s*$/gm, '');
+    assert.doesNotThrow(() => {
+      new Function(strippedBody);
+    }, `JS syntax error in synthesized game for: ${prompt}`);
+  }
+});
+
+
 
