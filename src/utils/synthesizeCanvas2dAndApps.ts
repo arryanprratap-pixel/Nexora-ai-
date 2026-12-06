@@ -1,20 +1,91 @@
 import type { UniversalProjectState } from '../types/nexora';
 
+interface Canvas2dPalette {
+  bgTop: string;
+  bgBottom: string;
+  floorTop: string;
+  floorBottom: string;
+  isDark: boolean;
+}
+
+function getCanvas2dPalette(state: UniversalProjectState): Canvas2dPalette {
+  const biome = state.worldBiome || 'city';
+  const sub = state.subArchetype || 'shooter_2d';
+
+  if (biome === 'space' || sub === 'space_shooter') {
+    return {
+      bgTop: '#030712',
+      bgBottom: '#1e1b4b',
+      floorTop: '#0f172a',
+      floorBottom: '#020617',
+      isDark: true,
+    };
+  }
+  if (state.category === 'racing') {
+    return {
+      bgTop: state.themeMode === 'neon_night' || state.themeMode === 'cyber' ? '#090d1f' : '#1e3a8a',
+      bgBottom: state.themeMode === 'neon_night' || state.themeMode === 'cyber' ? '#311042' : '#fb923c',
+      floorTop: '#1f2937',
+      floorBottom: '#111827',
+      isDark: true,
+    };
+  }
+  if (sub === 'snake' || sub === 'brick_breaker' || sub === 'pong') {
+    return {
+      bgTop: '#050816',
+      bgBottom: '#111c3a',
+      floorTop: '#0b1120',
+      floorBottom: '#020617',
+      isDark: true,
+    };
+  }
+  if (biome === 'stadium' || state.category === 'sports') {
+    return {
+      bgTop: '#0f172a',
+      bgBottom: '#1e3a5f',
+      floorTop: '#15803d',
+      floorBottom: '#166534',
+      isDark: true,
+    };
+  }
+  if (state.themeMode === 'sunset') {
+    return {
+      bgTop: '#1e3a8a',
+      bgBottom: '#fb923c',
+      floorTop: '#3f6212',
+      floorBottom: '#365314',
+      isDark: false,
+    };
+  }
+  if (state.themeMode === 'neon_night' || state.themeMode === 'cyber' || state.themeMode === 'studio_dark') {
+    return {
+      bgTop: '#060a17',
+      bgBottom: '#172554',
+      floorTop: '#0f172a',
+      floorBottom: '#020617',
+      isDark: true,
+    };
+  }
+  return {
+    bgTop: '#0284c7',
+    bgBottom: '#bae6fd',
+    floorTop: '#22c55e',
+    floorBottom: '#15803d',
+    isDark: false,
+  };
+}
+
 export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): string {
-  const isDark =
-    state.themeMode === 'neon_night' ||
-    state.themeMode === 'cyber' ||
-    state.themeMode === 'studio_dark' ||
-    state.worldBiome === 'space';
-  const bgTop = isDark ? '#060a17' : state.themeMode === 'sunset' ? '#1e3a8a' : '#0284c7';
-  const bgBottom = isDark ? '#141e36' : state.themeMode === 'sunset' ? '#fb923c' : '#bae6fd';
+  const pal = getCanvas2dPalette(state);
   const safeTitle = state.title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const subArchetype = state.subArchetype || 'shooter_2d';
+  const worldBiome = state.worldBiome || 'city';
 
   const cfgJson = JSON.stringify({
     title: state.title,
     category: state.category,
     subArchetype,
+    worldBiome,
     difficulty: state.difficulty,
     primaryColor: state.primaryColor,
     accentColor: state.accentColor,
@@ -24,9 +95,11 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
     hasCameraShake: state.hasCameraShake,
     hasComboMultiplier: state.hasComboMultiplier,
     weather: state.weather,
-    isDark,
-    bgTop,
-    bgBottom,
+    isDark: pal.isDark,
+    bgTop: pal.bgTop,
+    bgBottom: pal.bgBottom,
+    floorTop: pal.floorTop,
+    floorBottom: pal.floorBottom,
   });
 
   const actionLabel =
@@ -55,7 +128,7 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
     * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-      background: ${bgTop}; font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      background: ${pal.bgTop}; font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
       color: #f8fafc; touch-action: none;
     }
     canvas { display: block; width: 100%; height: 100%; position: fixed; inset: 0; z-index: 0; }
@@ -66,14 +139,14 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
     body[data-state="playing"] .hud { display: flex; }
     .hud-box {
       display: flex; gap: 18px; align-items: center;
-      background: rgba(9, 13, 24, 0.8); border: 1px solid rgba(255,255,255,0.16);
+      background: rgba(9, 13, 24, 0.84); border: 1px solid rgba(255,255,255,0.16);
       border-radius: 12px; padding: 8px 14px; pointer-events: auto;
     }
     .kicker { font-size: 10px; font-weight: 700; letter-spacing: .08em; color: #94a3b8; text-transform: uppercase; }
     .val { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
     .icon-btn {
       width: 36px; height: 36px; border-radius: 10px; cursor: pointer;
-      background: rgba(9, 13, 24, 0.82); border: 1px solid rgba(255,255,255,0.22);
+      background: rgba(9, 13, 24, 0.84); border: 1px solid rgba(255,255,255,0.22);
       color: #fff; font-size: 11px; font-weight: 700;
     }
     .overlay {
@@ -96,7 +169,7 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
     body[data-state="playing"] .touch-ui { display: block; }
     .thumbstick {
       position: fixed; left: 20px; bottom: 20px; width: 110px; height: 110px; border-radius: 50%;
-      background: rgba(15, 23, 42, 0.5); border: 2px solid rgba(255,255,255,0.26); pointer-events: auto;
+      background: rgba(15, 23, 42, 0.56); border: 2px solid rgba(255,255,255,0.26); pointer-events: auto;
     }
     .thumb-knob {
       position: absolute; left: 50%; top: 50%; width: 42px; height: 42px; margin: -21px 0 0 -21px;
@@ -124,7 +197,7 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
   </div>
 
   <div id="start-screen" class="overlay">
-    <div class="kicker" style="color:${state.accentColor};">${subArchetype.replace('_', ' ')} · 2D ENGINE</div>
+    <div class="kicker" style="color:${state.accentColor};">${subArchetype.replace(/_/g, ' ')} · 2D ENGINE</div>
     <h1>${safeTitle}</h1>
     <p>WASD or Arrow keys to steer, Space to ${actionLabel.toLowerCase()}, or use responsive touch controls on mobile.</p>
     <button type="button" id="start-btn" class="cta" data-start="true">Play Game</button>
@@ -217,13 +290,23 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
       knobEl.style.transform = 'translate(0,0)';
     });
 
-    // Parallax stars / skyline state
     const stars = Array.from({ length: 65 }, (_, i) => ({
       x: (i * 137) % Math.max(800, window.innerWidth),
-      y: (i * 89) % Math.max(500, window.innerHeight * 0.75),
+      y: (i * 89) % Math.max(500, window.innerHeight * 0.72),
       r: 1 + (i % 3) * 0.7,
       spd: 22 + (i % 4) * 16,
     }));
+    const clouds = Array.from({ length: 7 }, (_, i) => ({
+      x: (i * 220) % Math.max(900, window.innerWidth),
+      y: 70 + (i % 4) * 48,
+      w: 84 + (i % 3) * 32,
+      spd: 18 + (i % 3) * 9,
+    }));
+    const skyline = Array.from({ length: 16 }, (_, i) => ({
+      w: 44 + (i % 4) * 22,
+      h: 55 + ((i * 37) % 95),
+    }));
+    let roadOffset = 0;
 
     const player = { x: 140, y: 200, w: 46, h: 32, vy: 0 };
     let score = 0, bestScore = 0, hp = 100, combo = 1, boost = 0, shake = 0;
@@ -232,19 +315,122 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
     const shots = [];
     const sparks = [];
 
-    // Snake specific state
     const CELL = 24;
     let snakeBody = [];
     let snakeFood = { x: 10, y: 10 };
     let snakeTick = 0;
-
-    // Flappy specific state
     let pipes = [];
-
-    // Brick breaker state
     let paddle = { x: 200, w: 120, h: 16 };
     let ball = { x: 250, y: 300, vx: 260, vy: -320, r: 9 };
     let bricks = [];
+
+    function drawSceneBackdrop(dt) {
+      const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      grad.addColorStop(0, CFG.bgTop); grad.addColorStop(1, CFG.bgBottom);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      if (CFG.worldBiome === 'space' || CFG.subArchetype === 'space_shooter') {
+        const px = canvas.width * 0.78, py = canvas.height * 0.28;
+        const glow = ctx.createRadialGradient(px, py, 14, px, py, 110);
+        glow.addColorStop(0, CFG.accentColor + '55');
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(px, py, 110, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#312e81';
+        ctx.beginPath(); ctx.arc(px, py, 44, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(165, 243, 252, 0.35)';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.ellipse(px, py, 74, 16, -0.24, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.72)';
+        for (const s of stars) {
+          s.x -= s.spd * dt; if (s.x < 0) s.x = canvas.width;
+          ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+        }
+        return;
+      }
+
+      if (CFG.category === 'racing') {
+        const horizonY = Math.max(96, canvas.height * 0.24);
+        let sx = -(roadOffset * 0.25) % 140;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+        for (let i = 0; sx < canvas.width + 120; i++) {
+          const b = skyline[i % skyline.length];
+          ctx.fillRect(sx, horizonY - b.h, b.w - 6, b.h);
+          sx += b.w;
+        }
+        const roadGrad = ctx.createLinearGradient(0, horizonY, 0, canvas.height);
+        roadGrad.addColorStop(0, CFG.floorTop); roadGrad.addColorStop(1, CFG.floorBottom);
+        ctx.fillStyle = roadGrad;
+        ctx.fillRect(0, horizonY, canvas.width, canvas.height - horizonY);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(0, horizonY, canvas.width, 8);
+        ctx.fillRect(0, canvas.height - 16, canvas.width, 16);
+        roadOffset = (roadOffset + (boost > 0 ? 520 : 320) * dt) % 100;
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        const lanes = 3;
+        for (let l = 1; l < lanes; l++) {
+          const ly = horizonY + ((canvas.height - horizonY) / lanes) * l;
+          for (let dx = -roadOffset; dx < canvas.width; dx += 100) {
+            ctx.fillRect(dx, ly - 3, 52, 6);
+          }
+        }
+        return;
+      }
+
+      if (CFG.subArchetype === 'snake' || CFG.subArchetype === 'brick_breaker' || CFG.subArchetype === 'pong') {
+        const spot = ctx.createRadialGradient(canvas.width * 0.5, canvas.height * 0.45, 20, canvas.width * 0.5, canvas.height * 0.45, canvas.width * 0.65);
+        spot.addColorStop(0, CFG.primaryColor + '2b');
+        spot.addColorStop(1, 'rgba(2, 6, 23, 0)');
+        ctx.fillStyle = spot;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+        ctx.lineWidth = 1;
+        for (let x = 0; x < canvas.width; x += 48) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+        }
+        for (let y = 0; y < canvas.height; y += 48) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+        }
+        return;
+      }
+
+      if (CFG.worldBiome === 'stadium' || CFG.category === 'sports') {
+        const pitchY = canvas.height * 0.28;
+        ctx.fillStyle = CFG.floorTop;
+        ctx.fillRect(0, pitchY, canvas.width, canvas.height - pitchY);
+        ctx.fillStyle = CFG.floorBottom;
+        for (let x = 0; x < canvas.width; x += 90) {
+          ctx.fillRect(x, pitchY, 45, canvas.height - pitchY);
+        }
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(24, pitchY + 14, canvas.width - 48, canvas.height - pitchY - 28);
+        return;
+      }
+
+      // Daylight / Sunset outdoor sky with drifting clouds & rolling hills
+      if (CFG.isDark) {
+        ctx.fillStyle = 'rgba(255,255,255,0.52)';
+        for (const s of stars) {
+          s.x -= s.spd * dt; if (s.x < 0) s.x = canvas.width;
+          ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+        }
+      } else {
+        ctx.fillStyle = 'rgba(255,255,255,0.42)';
+        for (const cl of clouds) {
+          cl.x -= cl.spd * dt; if (cl.x + cl.w < 0) cl.x = canvas.width + 40;
+          ctx.beginPath(); ctx.roundRect(cl.x, cl.y, cl.w, 26, 13); ctx.fill();
+          ctx.beginPath(); ctx.arc(cl.x + cl.w * 0.35, cl.y, 18, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.fillStyle = CFG.isDark ? 'rgba(30, 41, 59, 0.7)' : 'rgba(14, 116, 144, 0.22)';
+      for (let hx = 0; hx < canvas.width + 180; hx += 180) {
+        ctx.beginPath();
+        ctx.arc(hx, canvas.height - 76, 115, Math.PI, 0);
+        ctx.fill();
+      }
+    }
 
     function endRun() {
       bestScore = Math.max(bestScore, Math.round(score));
@@ -293,21 +479,26 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
       }
 
       player.x = canvas.width * 0.22;
-      player.y = CFG.category === 'platformer' || CFG.category === 'runner' ? canvas.height - 130 : canvas.height * 0.5;
+      player.y = CFG.category === 'platformer' || CFG.category === 'runner'
+        ? canvas.height - 130
+        : CFG.category === 'racing'
+          ? canvas.height * 0.62
+          : canvas.height * 0.5;
       player.vy = 0;
+      const minY = CFG.category === 'racing' ? Math.max(115, canvas.height * 0.28) : 90;
       for (let i = 0; i < CFG.enemyCount; i++) {
         hazards.push({
           x: canvas.width + i * 200,
-          y: 90 + Math.random() * Math.max(120, canvas.height - 210),
+          y: minY + Math.random() * Math.max(100, canvas.height - minY - 90),
           w: 44, h: 32,
           vx: -(180 + Math.random() * 140),
-          vy: (Math.random() - 0.5) * 85
+          vy: CFG.category === 'racing' ? 0 : (Math.random() - 0.5) * 85
         });
       }
       for (let i = 0; i < 6; i++) {
         coins.push({
           x: canvas.width * 0.45 + i * 160,
-          y: 90 + Math.random() * Math.max(120, canvas.height - 210),
+          y: minY + Math.random() * Math.max(100, canvas.height - minY - 90),
           w: 24, h: 24
         });
       }
@@ -391,18 +582,7 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
 
-      const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
-      grad.addColorStop(0, CFG.bgTop); grad.addColorStop(1, CFG.bgBottom);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // Parallax Sky Stars
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
-      for (const s of stars) {
-        s.x -= s.spd * dt;
-        if (s.x < 0) s.x = canvas.width;
-        ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
-      }
+      drawSceneBackdrop(dt);
 
       if (document.body.dataset.state !== 'playing') return;
 
@@ -435,13 +615,10 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
           }
           hp = snakeBody.length;
         }
-        // Subtle grid
-        ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.06)';
         for (let x = 0; x < cols; x++) for (let y = 0; y < rows; y++) ctx.strokeRect(x * CELL, 72 + y * CELL, CELL, CELL);
-        // Glowing apple/orb
         ctx.fillStyle = CFG.accentColor;
         ctx.beginPath(); ctx.arc(snakeFood.x * CELL + CELL / 2, 72 + snakeFood.y * CELL + CELL / 2, CELL * 0.42, 0, Math.PI * 2); ctx.fill();
-        // Snake segments
         snakeBody.forEach((seg, idx) => {
           ctx.fillStyle = idx === 0 ? '#ffffff' : CFG.primaryColor;
           ctx.beginPath(); ctx.roundRect(seg.x * CELL + 2, 72 + seg.y * CELL + 2, CELL - 4, CELL - 4, 6); ctx.fill();
@@ -497,9 +674,10 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
         ctx.fillStyle = '#ffffff';
         ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2); ctx.fill();
       } else {
-        // Parallax Road / Arena Floor
-        ctx.fillStyle = CFG.isDark ? '#0f172a' : '#334155';
-        ctx.fillRect(0, canvas.height - 86, canvas.width, 86);
+        if (CFG.category !== 'racing' && CFG.worldBiome !== 'space' && CFG.worldBiome !== 'stadium') {
+          ctx.fillStyle = CFG.floorTop;
+          ctx.fillRect(0, canvas.height - 86, canvas.width, 86);
+        }
         const spd = (CFG.playerSpeed * 24) * (boost > 0 ? 1.55 : 1);
         if (boost > 0) boost -= dt;
 
@@ -508,7 +686,8 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
           player.vy += 1400 * dt; player.y += player.vy * dt;
           if (player.y > canvas.height - 130) { player.y = canvas.height - 130; player.vy = 0; }
         } else {
-          player.y = Math.max(68, Math.min(canvas.height - 130, player.y + my * spd * dt));
+          const minY = CFG.category === 'racing' ? Math.max(106, canvas.height * 0.25) : 68;
+          player.y = Math.max(minY, Math.min(canvas.height - 58, player.y + my * spd * dt));
         }
         score += dt * 15 * combo;
 
@@ -521,7 +700,10 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
 
         for (const c of coins) {
           c.x -= 160 * dt;
-          if (c.x < -30) { c.x = canvas.width + 40; c.y = 85 + Math.random() * Math.max(120, canvas.height - 220); }
+          if (c.x < -30) {
+            const minY = CFG.category === 'racing' ? Math.max(115, canvas.height * 0.28) : 85;
+            c.x = canvas.width + 40; c.y = minY + Math.random() * Math.max(100, canvas.height - minY - 90);
+          }
           ctx.fillStyle = '#fbbf24';
           ctx.beginPath(); ctx.arc(c.x + c.w / 2, c.y + c.h / 2, c.w / 2, 0, Math.PI * 2); ctx.fill();
           if (aabb(player, c)) {
@@ -535,8 +717,9 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
 
         for (const h of hazards) {
           h.x += h.vx * dt; h.y += h.vy * dt;
-          if (h.y < 70 || h.y > canvas.height - 130) h.vy *= -1;
-          if (h.x < -50) { h.x = canvas.width + 50; h.y = 85 + Math.random() * Math.max(120, canvas.height - 220); }
+          const minY = CFG.category === 'racing' ? Math.max(115, canvas.height * 0.28) : 70;
+          if (h.y < minY || h.y > canvas.height - 90) h.vy *= -1;
+          if (h.x < -50) { h.x = canvas.width + 50; h.y = minY + Math.random() * Math.max(100, canvas.height - minY - 90); }
           if (CFG.category === 'racing') drawRaceCar(h.x, h.y, h.w, h.h, '#ef4444', '#fde047');
           else drawStarfighter(h.x, h.y, h.w, h.h, '#f97316', '#fde047');
 
@@ -584,16 +767,273 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
 </html>`;
 }
 
+interface WebAppVisualTheme {
+  bodyBg: string;
+  cardBg: string;
+  inputBg: string;
+  btnBg: string;
+  border: string;
+  text: string;
+  muted: string;
+  patternCss: string;
+}
+
+function getWebAppVisualTheme(state: UniversalProjectState): WebAppVisualTheme {
+  const sub = state.subArchetype || state.category;
+  const forceLight = state.themeMode === 'studio_light' || state.themeMode === 'daylight';
+  const forceDark = state.themeMode === 'studio_dark' || state.themeMode === 'neon_night' || state.themeMode === 'cyber';
+
+  if (sub === 'weather') {
+    if (forceDark || state.weather === 'rain') {
+      return {
+        bodyBg: 'linear-gradient(155deg, #0c192c 0%, #1e3a5f 55%, #0f172a 100%)',
+        cardBg: '#10233c',
+        inputBg: '#0b182b',
+        btnBg: '#1b3557',
+        border: '#2b4d78',
+        text: '#f0f9ff',
+        muted: '#93c5fd',
+        patternCss: '',
+      };
+    }
+    return {
+      bodyBg: 'linear-gradient(155deg, #0284c7 0%, #38bdf8 48%, #e0f2fe 100%)',
+      cardBg: '#f8fdff',
+      inputBg: '#e0f2fe',
+      btnBg: '#bae6fd',
+      border: '#7dd3fc',
+      text: '#0c4a6e',
+      muted: '#0369a1',
+      patternCss: '',
+    };
+  }
+
+  if (sub === 'beatmaker' || sub === 'piano' || sub === 'music_player') {
+    if (forceLight) {
+      return {
+        bodyBg: 'linear-gradient(145deg, #f3e8ff 0%, #ede9fe 52%, #fae8ff 100%)',
+        cardBg: '#ffffff',
+        inputBg: '#f5f3ff',
+        btnBg: '#ede9fe',
+        border: '#ddd6fe',
+        text: '#2e1065',
+        muted: '#6d28d9',
+        patternCss: '',
+      };
+    }
+    return {
+      bodyBg: 'radial-gradient(circle at 22% 14%, #4c1d95 0%, #170a2e 52%, #060312 100%)',
+      cardBg: '#160d2d',
+      inputBg: '#0d071d',
+      btnBg: '#251547',
+      border: '#3b216f',
+      text: '#faf5ff',
+      muted: '#c4b5fd',
+      patternCss: '',
+    };
+  }
+
+  if (sub === 'drawing' || sub === 'photo_editor') {
+    return {
+      bodyBg: forceLight
+        ? 'linear-gradient(150deg, #f4f4f5 0%, #e4e4e7 100%)'
+        : 'radial-gradient(circle at 50% 0%, #1f2937 0%, #090c12 85%)',
+      cardBg: forceLight ? '#ffffff' : '#141923',
+      inputBg: forceLight ? '#f4f4f5' : '#0b0e14',
+      btnBg: forceLight ? '#e4e4e7' : '#1f2937',
+      border: forceLight ? '#d4d4d8' : '#2b3444',
+      text: forceLight ? '#18181b' : '#f8fafc',
+      muted: forceLight ? '#52525b' : '#94a3b8',
+      patternCss: forceLight
+        ? 'background-image: radial-gradient(rgba(24,24,27,0.08) 1px, transparent 1px); background-size: 20px 20px;'
+        : 'background-image: radial-gradient(rgba(255,255,255,0.07) 1px, transparent 1px); background-size: 20px 20px;',
+    };
+  }
+
+  if (sub === 'fitness') {
+    return {
+      bodyBg: forceLight
+        ? 'linear-gradient(150deg, #dcfce7 0%, #ecfdf5 55%, #f8fafc 100%)'
+        : 'linear-gradient(145deg, #052e16 0%, #0b241f 55%, #07110e 100%)',
+      cardBg: forceLight ? '#ffffff' : '#0f2620',
+      inputBg: forceLight ? '#ecfdf5' : '#071713',
+      btnBg: forceLight ? '#d1fae5' : '#163b32',
+      border: forceLight ? '#86efac' : '#1e4d41',
+      text: forceLight ? '#052e16' : '#ecfdf5',
+      muted: forceLight ? '#15803d' : '#6ee7b7',
+      patternCss: '',
+    };
+  }
+
+  if (sub === 'notes') {
+    if (forceDark) {
+      return {
+        bodyBg: 'linear-gradient(160deg, #1c1917 0%, #292524 100%)',
+        cardBg: '#231f1d',
+        inputBg: '#171412',
+        btnBg: '#36302d',
+        border: '#44403c',
+        text: '#fef3c7',
+        muted: '#d6d3d1',
+        patternCss: '',
+      };
+    }
+    return {
+      bodyBg: 'linear-gradient(180deg, #fef3c7 0%, #fffbeb 48%, #f5f5f4 100%)',
+      cardBg: '#fffdf7',
+      inputBg: '#fef9e7',
+      btnBg: '#fde68a',
+      border: '#e5d5b5',
+      text: '#292524',
+      muted: '#78716c',
+      patternCss: '',
+    };
+  }
+
+  if (sub === 'timer' || sub === 'clock_app') {
+    return {
+      bodyBg: forceLight
+        ? 'linear-gradient(155deg, #ccfbf1 0%, #ecfeff 60%, #f8fafc 100%)'
+        : 'radial-gradient(circle at 50% 10%, #134e4a 0%, #071f22 60%, #041014 100%)',
+      cardBg: forceLight ? '#ffffff' : '#0b272b',
+      inputBg: forceLight ? '#f0fdfa' : '#06181b',
+      btnBg: forceLight ? '#ccfbf1' : '#113a40',
+      border: forceLight ? '#99f6e4' : '#155e63',
+      text: forceLight ? '#134e4a' : '#ecfeff',
+      muted: forceLight ? '#0f766e' : '#5eead4',
+      patternCss: '',
+    };
+  }
+
+  if (sub === 'quiz' || sub === 'typing_test') {
+    return {
+      bodyBg: forceLight
+        ? 'linear-gradient(140deg, #e0e7ff 0%, #eef2ff 55%, #f8fafc 100%)'
+        : 'linear-gradient(135deg, #1e1b4b 0%, #1e3a8a 52%, #0f172a 100%)',
+      cardBg: forceLight ? '#ffffff' : '#121a3a',
+      inputBg: forceLight ? '#eef2ff' : '#0b1026',
+      btnBg: forceLight ? '#e0e7ff' : '#1e2b5c',
+      border: forceLight ? '#c7d2fe' : '#31448a',
+      text: forceLight ? '#1e1b4b' : '#f8fafc',
+      muted: forceLight ? '#4338ca' : '#a5b4fc',
+      patternCss: '',
+    };
+  }
+
+  if (sub === 'tic_tac_toe' || sub === 'memory_match') {
+    return {
+      bodyBg: forceLight
+        ? 'linear-gradient(145deg, #fae8ff 0%, #e0f2fe 100%)'
+        : 'radial-gradient(circle at 50% 20%, #311042 0%, #0f172a 58%, #020617 100%)',
+      cardBg: forceLight ? '#ffffff' : '#13162b',
+      inputBg: forceLight ? '#f3e8ff' : '#0b0d1b',
+      btnBg: forceLight ? '#e9d5ff' : '#1f2345',
+      border: forceLight ? '#d8b4fe' : '#3730a3',
+      text: forceLight ? '#3b0764' : '#f8fafc',
+      muted: forceLight ? '#7e22ce' : '#c084fc',
+      patternCss: '',
+    };
+  }
+
+  if (sub === 'calculator' || sub === 'bmi_calc' || sub === 'converter') {
+    return {
+      bodyBg: forceDark
+        ? 'linear-gradient(160deg, #090d16 0%, #172554 100%)'
+        : 'linear-gradient(155deg, #dbeafe 0%, #eff6ff 55%, #f1f5f9 100%)',
+      cardBg: forceDark ? '#111827' : '#ffffff',
+      inputBg: forceDark ? '#0b101d' : '#f1f5f9',
+      btnBg: forceDark ? '#1e293b' : '#e2e8f0',
+      border: forceDark ? '#273549' : '#cbd5e1',
+      text: forceDark ? '#f8fafc' : '#0f172a',
+      muted: forceDark ? '#94a3b8' : '#475569',
+      patternCss: forceDark
+        ? 'background-image: linear-gradient(rgba(56,189,248,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,0.05) 1px, transparent 1px); background-size: 26px 26px;'
+        : 'background-image: linear-gradient(rgba(37,99,235,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(37,99,235,0.06) 1px, transparent 1px); background-size: 26px 26px;',
+    };
+  }
+
+  if (sub === 'color_studio' || sub === 'password_gen') {
+    return {
+      bodyBg: forceLight
+        ? 'linear-gradient(135deg, #fdf4ff 0%, #f0f9ff 100%)'
+        : 'linear-gradient(135deg, #0f172a 0%, #24123b 52%, #090d16 100%)',
+      cardBg: forceLight ? '#ffffff' : '#151226',
+      inputBg: forceLight ? '#f8fafc' : '#0c0a17',
+      btnBg: forceLight ? '#f1f5f9' : '#241e40',
+      border: forceLight ? '#e2e8f0' : '#3a3063',
+      text: forceLight ? '#0f172a' : '#f8fafc',
+      muted: forceLight ? '#64748b' : '#a78bfa',
+      patternCss: '',
+    };
+  }
+
+  if (sub === 'portfolio_site') {
+    const isFood = /\b(restaurant|cafe|coffee|bakery|food|pizza|kitchen|menu)\b/i.test(state.rawPrompt || '');
+    if (isFood) {
+      return {
+        bodyBg: 'linear-gradient(155deg, #451a03 0%, #1c1917 55%, #0c0a09 100%)',
+        cardBg: '#231915',
+        inputBg: '#17110e',
+        btnBg: '#3b2820',
+        border: '#573c2e',
+        text: '#fef3c7',
+        muted: '#fdba74',
+        patternCss: '',
+      };
+    }
+    return {
+      bodyBg: forceLight
+        ? 'linear-gradient(145deg, #fff7ed 0%, #f8fafc 55%, #eff6ff 100%)'
+        : `radial-gradient(circle at 18% 12%, ${state.primaryColor}33 0%, #0b1120 55%, #050811 100%)`,
+      cardBg: forceLight ? '#ffffff' : '#10182b',
+      inputBg: forceLight ? '#f8fafc' : '#090e1a',
+      btnBg: forceLight ? '#f1f5f9' : '#1c2944',
+      border: forceLight ? '#e2e8f0' : '#28385a',
+      text: forceLight ? '#0f172a' : '#f8fafc',
+      muted: forceLight ? '#475569' : '#94a3b8',
+      patternCss: '',
+    };
+  }
+
+  if (sub === 'dashboard') {
+    return {
+      bodyBg: forceDark
+        ? 'linear-gradient(160deg, #090d16 0%, #111827 100%)'
+        : 'linear-gradient(160deg, #eff6ff 0%, #f8fafc 55%, #f1f5f9 100%)',
+      cardBg: forceDark ? '#111827' : '#ffffff',
+      inputBg: forceDark ? '#090d16' : '#f8fafc',
+      btnBg: forceDark ? '#1e293b' : '#f1f5f9',
+      border: forceDark ? '#1f2937' : '#dbeafe',
+      text: forceDark ? '#f8fafc' : '#0f172a',
+      muted: forceDark ? '#94a3b8' : '#475569',
+      patternCss: '',
+    };
+  }
+
+  // todo / kanban / custom_app
+  return {
+    bodyBg: forceDark
+      ? 'linear-gradient(155deg, #0b1120 0%, #131c31 100%)'
+      : 'linear-gradient(150deg, #ecfeff 0%, #f0fdf4 52%, #f8fafc 100%)',
+    cardBg: forceDark ? '#111827' : '#ffffff',
+    inputBg: forceDark ? '#090d16' : '#f8fafc',
+    btnBg: forceDark ? '#1e293b' : '#f1f5f9',
+    border: forceDark ? '#1f2937' : '#d1fae5',
+    text: forceDark ? '#f8fafc' : '#0f172a',
+    muted: forceDark ? '#94a3b8' : '#475569',
+    patternCss: '',
+  };
+}
+
 export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): string {
   const safeTitle = state.title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const sub = state.subArchetype || state.category;
-  const isLight =
-    state.themeMode === 'studio_light' || state.themeMode === 'daylight';
-  const bg = isLight ? '#f8fafc' : '#090d16';
-  const card = isLight ? '#ffffff' : '#111827';
-  const border = isLight ? '#e2e8f0' : '#1f2937';
-  const text = isLight ? '#0f172a' : '#f8fafc';
-  const muted = isLight ? '#64748b' : '#94a3b8';
+  const theme = getWebAppVisualTheme(state);
+  const bg = theme.inputBg;
+  const card = theme.cardBg;
+  const border = theme.border;
+  const text = theme.text;
+  const muted = theme.muted;
 
   const baseHead = `<!DOCTYPE html>
 <html lang="en">
@@ -601,27 +1041,28 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeTitle}</title>
-  <!-- SUMMARY: Zero-credit interactive ${sub} web app with persistent state -->
+  <!-- SUMMARY: Zero-credit interactive ${sub} web app with tailored backdrop and persistent state -->
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0; min-height: 100vh; font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
-      background: ${bg}; color: ${text}; padding: 12px; display: flex; flex-direction: column; align-items: center;
-      overflow-x: hidden;
+      background: ${theme.bodyBg}; color: ${text}; padding: 14px; display: flex; flex-direction: column; align-items: center;
+      overflow-x: hidden; ${theme.patternCss}
     }
     .shell {
       width: 100%; max-width: 920px; background: ${card}; border: 1px solid ${border};
-      border-radius: 18px; padding: 16px; box-shadow: 0 20px 45px rgba(0,0,0,0.16);
+      border-radius: 18px; padding: 18px; box-shadow: 0 20px 45px rgba(0,0,0,0.18);
       overflow-x: hidden;
     }
     .hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
-    h1 { margin: 0; font-size: clamp(1.1rem, 4vw, 1.35rem); font-weight: 800; }
+    h1 { margin: 0; font-size: clamp(1.1rem, 4vw, 1.38rem); font-weight: 800; }
     .sub { font-size: 0.82rem; color: ${muted}; }
     .btn {
-      border: 1px solid ${border}; background: ${isLight ? '#f1f5f9' : '#1e293b'}; color: ${text};
+      border: 1px solid ${border}; background: ${theme.btnBg}; color: ${text};
       padding: 8px 14px; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer;
-      white-space: nowrap;
+      white-space: nowrap; transition: transform 0.12s ease, opacity 0.12s ease;
     }
+    .btn:active { transform: scale(0.97); }
     .btn.primary { background: ${state.primaryColor}; color: #fff; border-color: transparent; }
     input, select, textarea {
       background: ${bg}; color: ${text}; border: 1px solid ${border};
@@ -649,6 +1090,484 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
     })();
   </script>
 </head>`;
+
+  if (sub === 'tic_tac_toe') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:480px;text-align:center;">
+    <div class="hdr">
+      <div style="text-align:left;"><h1>${safeTitle}</h1><div class="sub">Smart AI & Local 2-Player Strategy</div></div>
+      <select id="ttt-mode"><option value="ai">Vs Smart AI</option><option value="2p">2 Players</option></select>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px;">
+      <div style="padding:10px;border-radius:10px;background:${bg};border:1px solid ${border};"><div class="sub">Player X</div><strong id="sx" style="font-size:1.3rem;">0</strong></div>
+      <div style="padding:10px;border-radius:10px;background:${bg};border:1px solid ${border};"><div class="sub">Draws</div><strong id="sd" style="font-size:1.3rem;">0</strong></div>
+      <div style="padding:10px;border-radius:10px;background:${bg};border:1px solid ${border};"><div class="sub">Player O</div><strong id="so" style="font-size:1.3rem;">0</strong></div>
+    </div>
+    <div id="ttt-status" style="font-weight:700;margin-bottom:12px;color:${state.accentColor};">Player X's Turn</div>
+    <div id="ttt-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:320px;margin:0 auto 16px;"></div>
+    <button type="button" id="ttt-reset" class="btn primary">New Round</button>
+  </div>
+  <script>
+    let board = Array(9).fill(''), turn = 'X', over = false;
+    let scores = JSON.parse(__nxStore.get('nx_ttt_scores', '{"X":0,"O":0,"D":0}'));
+    const wins = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+    const grid = document.getElementById('ttt-grid');
+    const st = document.getElementById('ttt-status');
+    const modeEl = document.getElementById('ttt-mode');
+    function checkWin(b) {
+      for (const w of wins) if (b[w[0]] && b[w[0]] === b[w[1]] && b[w[1]] === b[w[2]]) return w;
+      return null;
+    }
+    function syncScores() {
+      document.getElementById('sx').textContent = scores.X;
+      document.getElementById('sd').textContent = scores.D;
+      document.getElementById('so').textContent = scores.O;
+      __nxStore.set('nx_ttt_scores', JSON.stringify(scores));
+    }
+    function aiPick() {
+      const empty = board.map((v, i) => v ? -1 : i).filter(i => i >= 0);
+      if (!empty.length || over) return;
+      for (const mark of ['O', 'X']) {
+        for (const i of empty) {
+          const copy = board.slice(); copy[i] = mark;
+          if (checkWin(copy)) return makeMove(i);
+        }
+      }
+      if (!board[4]) return makeMove(4);
+      makeMove(empty[Math.floor(Math.random() * empty.length)]);
+    }
+    function makeMove(i) {
+      if (over || board[i]) return;
+      board[i] = turn;
+      const winLine = checkWin(board);
+      if (winLine) {
+        over = true; scores[turn]++; syncScores();
+        st.textContent = 'Player ' + turn + ' Wins!';
+        render(winLine); return;
+      }
+      if (board.every(Boolean)) {
+        over = true; scores.D++; syncScores();
+        st.textContent = 'Draw Match!';
+        render(); return;
+      }
+      turn = turn === 'X' ? 'O' : 'X';
+      st.textContent = "Player " + turn + "'s Turn";
+      render();
+      if (!over && modeEl.value === 'ai' && turn === 'O') setTimeout(aiPick, 260);
+    }
+    function render(winLine = null) {
+      grid.innerHTML = '';
+      board.forEach((v, i) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn';
+        const isWin = winLine && winLine.includes(i);
+        b.style.cssText = 'height:88px;font-size:2.1rem;font-weight:800;border-radius:14px;' +
+          (isWin ? 'background:${state.primaryColor};color:#fff;' : 'background:${bg};color:' + (v === 'X' ? '${state.accentColor}' : '#f472b6') + ';');
+        b.textContent = v;
+        b.addEventListener('click', () => makeMove(i));
+        grid.appendChild(b);
+      });
+    }
+    document.getElementById('ttt-reset').addEventListener('click', () => {
+      board = Array(9).fill(''); turn = 'X'; over = false; st.textContent = "Player X's Turn"; render();
+    });
+    modeEl.addEventListener('change', () => { board = Array(9).fill(''); turn = 'X'; over = false; render(); });
+    syncScores(); render();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (sub === 'memory_match') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:540px;text-align:center;">
+    <div class="hdr">
+      <div style="text-align:left;"><h1>${safeTitle}</h1><div class="sub">4x4 Memory Card Flip Challenge</div></div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span id="mm-moves" class="sub" style="font-weight:700;">Moves: 0</span>
+        <button type="button" id="mm-rst" class="btn primary">Shuffle</button>
+      </div>
+    </div>
+    <div id="mm-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;"></div>
+    <div id="mm-msg" class="sub" style="margin-top:14px;font-weight:700;">Match all 8 pairs!</div>
+  </div>
+  <script>
+    const icons = ['🚀','⚡','🎮','💎','🔥','🌟','🎵','🦊'];
+    let deck = [], flipped = [], matched = new Set(), moves = 0, lock = false;
+    const grid = document.getElementById('mm-grid');
+    function init() {
+      deck = icons.concat(icons).sort(() => Math.random() - 0.5);
+      flipped = []; matched = new Set(); moves = 0; lock = false;
+      document.getElementById('mm-moves').textContent = 'Moves: 0';
+      document.getElementById('mm-msg').textContent = 'Match all 8 pairs!';
+      render();
+    }
+    function render() {
+      grid.innerHTML = '';
+      deck.forEach((sym, i) => {
+        const up = flipped.includes(i) || matched.has(i);
+        const c = document.createElement('button');
+        c.type = 'button'; c.className = 'btn';
+        c.style.cssText = 'height:78px;font-size:1.8rem;border-radius:12px;background:' + (matched.has(i) ? '${state.primaryColor}' : up ? '${theme.btnBg}' : '${bg}') + ';';
+        c.textContent = up ? sym : '?';
+        c.addEventListener('click', () => {
+          if (lock || up) return;
+          flipped.push(i); render();
+          if (flipped.length === 2) {
+            moves++; document.getElementById('mm-moves').textContent = 'Moves: ' + moves;
+            const [a, b] = flipped;
+            if (deck[a] === deck[b]) {
+              matched.add(a); matched.add(b); flipped = []; render();
+              if (matched.size === deck.length) document.getElementById('mm-msg').textContent = 'Cleared in ' + moves + ' moves!';
+            } else {
+              lock = true; setTimeout(() => { flipped = []; lock = false; render(); }, 650);
+            }
+          }
+        });
+        grid.appendChild(c);
+      });
+    }
+    document.getElementById('mm-rst').addEventListener('click', init);
+    init();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (sub === 'bmi_calc') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:560px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">BMI Health, EMI Loan & Tip Calculator</div></div>
+      <select id="calc-tab"><option value="bmi">BMI Health</option><option value="emi">Loan / EMI</option><option value="tip">Bill & Tip</option></select>
+    </div>
+    <div id="calc-body"></div>
+  </div>
+  <script>
+    const body = document.getElementById('calc-body');
+    const tabEl = document.getElementById('calc-tab');
+    function render() {
+      const m = tabEl.value;
+      if (m === 'bmi') {
+        body.innerHTML = '<div style="display:grid;gap:10px;"><label>Weight (kg) <input id="w" type="number" value="68" style="width:100%;margin-top:4px;"></label><label>Height (cm) <input id="h" type="number" value="172" style="width:100%;margin-top:4px;"></label><div id="res" style="padding:16px;border-radius:12px;background:${bg};border:1px solid ${border};text-align:center;"></div></div>';
+        const calc = () => {
+          const w = Number(document.getElementById('w').value) || 1;
+          const hm = (Number(document.getElementById('h').value) || 100) / 100;
+          const bmi = w / (hm * hm);
+          const cat = bmi < 18.5 ? 'Underweight' : bmi < 25 ? 'Healthy Normal' : bmi < 30 ? 'Overweight' : 'Obese';
+          document.getElementById('res').innerHTML = '<div class="sub">Your BMI</div><div style="font-size:2.2rem;font-weight:800;color:${state.primaryColor};">' + bmi.toFixed(1) + '</div><strong>' + cat + '</strong>';
+        };
+        ['w','h'].forEach(id => document.getElementById(id).addEventListener('input', calc)); calc();
+      } else if (m === 'emi') {
+        body.innerHTML = '<div style="display:grid;gap:10px;"><label>Principal Amount <input id="p" type="number" value="50000" style="width:100%;margin-top:4px;"></label><label>Annual Rate (%) <input id="r" type="number" step="0.1" value="8.5" style="width:100%;margin-top:4px;"></label><label>Months <input id="n" type="number" value="36" style="width:100%;margin-top:4px;"></label><div id="res" style="padding:16px;border-radius:12px;background:${bg};border:1px solid ${border};text-align:center;"></div></div>';
+        const calc = () => {
+          const P = Number(document.getElementById('p').value) || 0;
+          const mr = (Number(document.getElementById('r').value) || 0) / 1200;
+          const N = Math.max(1, Number(document.getElementById('n').value) || 1);
+          const emi = mr > 0 ? (P * mr * Math.pow(1 + mr, N)) / (Math.pow(1 + mr, N) - 1) : P / N;
+          document.getElementById('res').innerHTML = '<div class="sub">Monthly Payment</div><div style="font-size:2rem;font-weight:800;color:${state.primaryColor};">' + emi.toFixed(2) + '</div><div class="sub">Total: ' + (emi * N).toFixed(2) + '</div>';
+        };
+        ['p','r','n'].forEach(id => document.getElementById(id).addEventListener('input', calc)); calc();
+      } else {
+        body.innerHTML = '<div style="display:grid;gap:10px;"><label>Bill Amount <input id="bill" type="number" value="120" style="width:100%;margin-top:4px;"></label><label>Tip % <input id="tip" type="number" value="15" style="width:100%;margin-top:4px;"></label><label>Split People <input id="ppl" type="number" min="1" value="2" style="width:100%;margin-top:4px;"></label><div id="res" style="padding:16px;border-radius:12px;background:${bg};border:1px solid ${border};text-align:center;"></div></div>';
+        const calc = () => {
+          const b = Number(document.getElementById('bill').value) || 0;
+          const t = b * ((Number(document.getElementById('tip').value) || 0) / 100);
+          const ppl = Math.max(1, Number(document.getElementById('ppl').value) || 1);
+          document.getElementById('res').innerHTML = '<div class="sub">Per Person</div><div style="font-size:2rem;font-weight:800;color:${state.primaryColor};">' + ((b + t) / ppl).toFixed(2) + '</div><div class="sub">Tip: ' + t.toFixed(2) + ' · Total: ' + (b + t).toFixed(2) + '</div>';
+        };
+        ['bill','tip','ppl'].forEach(id => document.getElementById(id).addEventListener('input', calc)); calc();
+      }
+    }
+    tabEl.addEventListener('change', render); render();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (sub === 'music_player') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:620px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Procedural Synth Audio Player & Spectrum Visualizer</div></div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" id="mp-prev" class="btn">Prev</button>
+        <button type="button" id="mp-play" class="btn primary">Play</button>
+        <button type="button" id="mp-next" class="btn">Next</button>
+      </div>
+    </div>
+    <div style="padding:14px;border-radius:14px;background:${bg};border:1px solid ${border};margin-bottom:14px;">
+      <div id="mp-title" style="font-weight:800;font-size:1.1rem;">Midnight Synthwave</div>
+      <div id="mp-meta" class="sub">110 BPM · Electronic Ambient</div>
+      <canvas id="mp-vis" width="560" height="120" style="width:100%;height:110px;margin-top:10px;border-radius:10px;"></canvas>
+    </div>
+    <div id="mp-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+  </div>
+  <script>
+    const tracks = [
+      { title: 'Midnight Synthwave', genre: 'Electronic · 110 BPM', notes: [220, 261.6, 329.6, 392, 329.6, 261.6], ms: 260, wave: 'sawtooth' },
+      { title: 'Cyber Horizon Drift', genre: 'Ambient Bass · 124 BPM', notes: [146.8, 220, 293.6, 349.2, 293.6, 220], ms: 210, wave: 'triangle' },
+      { title: 'Emerald Lo-Fi Rain', genre: 'Chill Lo-Fi · 88 BPM', notes: [261.6, 329.6, 392, 493.8, 392, 329.6], ms: 340, wave: 'sine' },
+      { title: 'Arcade Starlight', genre: 'Chiptune · 138 BPM', notes: [329.6, 392, 523.2, 659.2, 523.2, 392], ms: 175, wave: 'square' }
+    ];
+    let cur = 0, playing = false, step = 0, iv = null, actx = null;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const vis = document.getElementById('mp-vis'), vctx = vis.getContext('2d');
+    const bars = Array(24).fill(8);
+    function tone(freq, wave) {
+      if (!AudioCtx) return;
+      if (!actx) actx = new AudioCtx();
+      if (actx.state === 'suspended') actx.resume();
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = wave; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.11, actx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.25);
+      o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.26);
+    }
+    function drawVis() {
+      requestAnimationFrame(drawVis);
+      vctx.clearRect(0, 0, vis.width, vis.height);
+      bars.forEach((h, i) => {
+        bars[i] = playing ? Math.max(8, h * 0.88 + Math.random() * 24) : Math.max(6, h * 0.9);
+        vctx.fillStyle = i % 2 === 0 ? '${state.primaryColor}' : '${state.accentColor}';
+        vctx.fillRect(i * 23 + 4, vis.height - bars[i], 15, bars[i]);
+      });
+    }
+    function renderList() {
+      const tr = tracks[cur];
+      document.getElementById('mp-title').textContent = tr.title;
+      document.getElementById('mp-meta').textContent = tr.genre;
+      document.getElementById('mp-list').innerHTML = tracks.map((t, i) => '<button type="button" class="btn tr-btn" data-i="' + i + '" style="text-align:left;display:flex;justify-content:space-between;' + (i === cur ? 'border-color:${state.accentColor};' : '') + '"><span>' + (i + 1) + '. ' + t.title + '</span><span class="sub">' + t.genre + '</span></button>').join('');
+      document.querySelectorAll('.tr-btn').forEach(b => b.addEventListener('click', () => { cur = Number(b.dataset.i); startTrack(true); }));
+    }
+    function startTrack(autoPlay) {
+      clearInterval(iv);
+      if (autoPlay) playing = true;
+      document.getElementById('mp-play').textContent = playing ? 'Pause' : 'Play';
+      renderList();
+      if (playing) {
+        const tr = tracks[cur];
+        iv = setInterval(() => {
+          tone(tr.notes[step % tr.notes.length], tr.wave);
+          bars[(step * 3) % bars.length] = 95;
+          step++;
+        }, tr.ms);
+      }
+    }
+    document.getElementById('mp-play').addEventListener('click', () => { playing = !playing; startTrack(playing); });
+    document.getElementById('mp-prev').addEventListener('click', () => { cur = (cur - 1 + tracks.length) % tracks.length; startTrack(playing); });
+    document.getElementById('mp-next').addEventListener('click', () => { cur = (cur + 1) % tracks.length; startTrack(playing); });
+    renderList(); drawVis();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (sub === 'clock_app') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:600px;text-align:center;">
+    <div class="hdr">
+      <div style="text-align:left;"><h1>${safeTitle}</h1><div class="sub">Live Analog & World Clock</div></div>
+      <div id="clk-date" class="sub" style="font-weight:700;"></div>
+    </div>
+    <canvas id="clk-face" width="220" height="220" style="margin:6px auto;display:block;"></canvas>
+    <div id="clk-dig" style="font-size:2.6rem;font-weight:800;font-variant-numeric:tabular-nums;margin-bottom:14px;">00:00:00</div>
+    <div id="clk-zones" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;"></div>
+  </div>
+  <script>
+    const c = document.getElementById('clk-face'), ctx = c.getContext('2d');
+    const zones = [['New York', 'America/New_York'], ['London', 'Europe/London'], ['Mumbai', 'Asia/Kolkata'], ['Tokyo', 'Asia/Tokyo']];
+    function tick() {
+      const now = new Date();
+      document.getElementById('clk-dig').textContent = now.toLocaleTimeString();
+      document.getElementById('clk-date').textContent = now.toDateString();
+      document.getElementById('clk-zones').innerHTML = zones.map(([n, tz]) => '<div style="padding:10px;border-radius:10px;background:${bg};border:1px solid ${border};"><div class="sub">' + n + '</div><strong>' + now.toLocaleTimeString([], { timeZone: tz, hour: '2-digit', minute: '2-digit' }) + '</strong></div>').join('');
+      ctx.clearRect(0, 0, 220, 220);
+      ctx.save(); ctx.translate(110, 110);
+      ctx.fillStyle = '${bg}'; ctx.strokeStyle = '${state.primaryColor}'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(0, 0, 96, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      const s = now.getSeconds(), m = now.getMinutes() + s / 60, h = (now.getHours() % 12) + m / 60;
+      const hand = (ang, len, w, col) => {
+        ctx.save(); ctx.rotate(ang); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(0, 8); ctx.lineTo(0, -len); ctx.stroke(); ctx.restore();
+      };
+      hand((h / 12) * Math.PI * 2, 52, 5, '${text}');
+      hand((m / 60) * Math.PI * 2, 74, 3.5, '${text}');
+      hand((s / 60) * Math.PI * 2, 84, 2, '${state.accentColor}');
+      ctx.restore();
+    }
+    setInterval(tick, 1000); tick();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (sub === 'typing_test') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:680px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Real-Time WPM & Accuracy Speed Test</div></div>
+      <div style="display:flex;gap:12px;font-weight:800;">
+        <span id="wpm">0 WPM</span>
+        <span id="acc" style="color:${state.accentColor};">100%</span>
+        <button type="button" id="tt-new" class="btn primary">New Text</button>
+      </div>
+    </div>
+    <div id="tt-target" style="padding:16px;border-radius:12px;background:${bg};border:1px solid ${border};font-size:1.1rem;line-height:1.7;margin-bottom:12px;"></div>
+    <textarea id="tt-in" rows="3" style="width:100%;" placeholder="Start typing the text above..."></textarea>
+  </div>
+  <script>
+    const samples = [
+      'Speed and accuracy improve every day when you keep your hands relaxed on the home row.',
+      'Building interactive 3D games and responsive web apps in the browser feels instantaneous.',
+      'Clean typography and calm negative space make every digital product easier to explore.'
+    ];
+    let target = samples[0], startTs = 0;
+    const targetEl = document.getElementById('tt-target'), inEl = document.getElementById('tt-in');
+    function resetText() {
+      target = samples[Math.floor(Math.random() * samples.length)];
+      inEl.value = ''; startTs = 0;
+      document.getElementById('wpm').textContent = '0 WPM';
+      document.getElementById('acc').textContent = '100%';
+      render('');
+    }
+    function render(typed) {
+      let html = '', ok = 0;
+      for (let i = 0; i < target.length; i++) {
+        const ch = target[i];
+        if (i < typed.length) {
+          const good = typed[i] === ch; if (good) ok++;
+          html += '<span style="color:' + (good ? '#10b981' : '#ef4444') + ';font-weight:700;">' + ch + '</span>';
+        } else {
+          html += '<span style="opacity:0.7;">' + ch + '</span>';
+        }
+      }
+      targetEl.innerHTML = html;
+      if (typed.length > 0 && startTs > 0) {
+        const mins = Math.max(0.02, (Date.now() - startTs) / 60000);
+        document.getElementById('wpm').textContent = Math.round((typed.length / 5) / mins) + ' WPM';
+        document.getElementById('acc').textContent = Math.round((ok / typed.length) * 100) + '%';
+      }
+    }
+    inEl.addEventListener('input', () => {
+      if (!startTs && inEl.value.length > 0) startTs = Date.now();
+      render(inEl.value);
+    });
+    document.getElementById('tt-new').addEventListener('click', resetText);
+    resetText();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (sub === 'color_studio') {
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:700px;">
+    <div class="hdr">
+      <div><h1>${safeTitle}</h1><div class="sub">Interactive 5-Swatch Palette & CSS Gradient Lab</div></div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" id="pal-gen" class="btn primary">Generate Palette</button>
+        <button type="button" id="pal-cp" class="btn">Copy CSS</button>
+      </div>
+    </div>
+    <div id="grad-prev" style="height:88px;border-radius:14px;border:1px solid ${border};margin-bottom:14px;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,0.4);">Live Gradient Preview</div>
+    <div id="swatches" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;"></div>
+  </div>
+  <script>
+    let cols = ['#2563eb', '#06b6d4', '#10b981', '#f59e0b', '#ec4899'];
+    function randHex() { return '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0'); }
+    function render() {
+      document.getElementById('grad-prev').style.background = 'linear-gradient(135deg, ' + cols[0] + ', ' + cols[1] + ', ' + cols[4] + ')';
+      document.getElementById('swatches').innerHTML = cols.map((c, i) => '<button type="button" class="btn sw" data-i="' + i + '" style="padding:0;overflow:hidden;border-radius:12px;"><div style="height:84px;background:' + c + ';"></div><div style="padding:8px;font-family:monospace;font-weight:700;">' + c.toUpperCase() + '</div></button>').join('');
+      document.querySelectorAll('.sw').forEach(b => b.addEventListener('click', () => {
+        navigator.clipboard?.writeText(cols[Number(b.dataset.i)]);
+        b.lastChild.textContent = 'COPIED';
+      }));
+    }
+    document.getElementById('pal-gen').addEventListener('click', () => { cols = cols.map(() => randHex()); render(); });
+    document.getElementById('pal-cp').addEventListener('click', (e) => {
+      navigator.clipboard?.writeText('linear-gradient(135deg, ' + cols.join(', ') + ')');
+      e.target.textContent = 'Copied!'; setTimeout(() => { e.target.textContent = 'Copy CSS'; }, 1200);
+    });
+    render();
+  </script>
+</body>
+</html>`;
+  }
+
+  if (sub === 'portfolio_site') {
+    const isFood = /\b(restaurant|cafe|coffee|bakery|food|pizza|kitchen|menu)\b/i.test(state.rawPrompt || '');
+    const isShop = /\b(e-?commerce|store|shop|product|fashion|shoe|watch)\b/i.test(state.rawPrompt || '');
+    const itemsJson = JSON.stringify(
+      isFood
+        ? [
+            { name: 'Signature Ember Bowl', tag: 'Popular', price: '$16', desc: 'Charred seasonal vegetables, herb glaze & artisan flatbread.' },
+            { name: 'Truffle Stone-Fired Pie', tag: 'Chef Special', price: '$21', desc: 'Crisp sourdough crust with aged mozzarella & wild mushrooms.' },
+            { name: 'Spiced Citrus Cold Brew', tag: 'Drinks', price: '$7', desc: 'Slow-steeped single origin espresso over cardamom ice.' },
+          ]
+        : isShop
+          ? [
+              { name: 'Aero Pro Headphones', tag: 'Audio', price: '$149', desc: 'Active studio acoustics with 40-hour wireless battery.' },
+              { name: 'Titanium Chrono Watch', tag: 'Wearables', price: '$229', desc: 'Sapphire crystal face with brushed matte case.' },
+              { name: 'Minimal Travel Pack', tag: 'Gear', price: '$95', desc: 'Weatherproof ballistic nylon with padded laptop sleeve.' },
+            ]
+          : [
+              { name: 'Interactive 3D Commerce', tag: 'WebGL', price: '2026', desc: 'Real-time product showcase built with custom shaders.' },
+              { name: 'Design System Architecture', tag: 'UI/UX', price: '2026', desc: 'Accessible component tokens & high-contrast typography.' },
+              { name: 'Motion & Micro-Interactions', tag: 'Frontend', price: '2026', desc: '60fps responsive layouts tailored for mobile & desktop.' },
+            ]
+    );
+    return `${baseHead}
+<body>
+  <div class="shell" style="max-width:860px;padding:0;overflow:hidden;">
+    <div style="padding:36px 24px;background:linear-gradient(135deg, ${state.primaryColor}30, ${state.accentColor}22);border-bottom:1px solid ${border};">
+      <div class="sub" style="font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:${state.accentColor};">${isFood ? 'Artisan Dining & Menu' : isShop ? 'Curated Online Store' : 'Digital Portfolio & Studio'}</div>
+      <h1 style="font-size:clamp(1.6rem,4.5vw,2.4rem);margin:6px 0 10px;">${safeTitle}</h1>
+      <p class="sub" style="max-width:560px;margin:0 0 16px;font-size:0.95rem;">${isFood ? 'Fresh seasonal plates crafted daily with bold flavors.' : isShop ? 'Browse featured products and add items directly to your bag.' : 'Selected interactive projects, engineering case studies, and direct inquiries.'}</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <a href="#catalog" class="btn primary" style="text-decoration:none;">${isFood ? 'Explore Menu' : isShop ? 'Shop Collection' : 'View Work'}</a>
+        <span id="bag-pill" class="btn">${isShop || isFood ? 'Cart (0)' : 'Available for Projects'}</span>
+      </div>
+    </div>
+    <div id="catalog" style="padding:20px 24px;">
+      <div id="site-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:22px;"></div>
+      <form id="contact-form" style="padding:16px;border-radius:14px;background:${bg};border:1px solid ${border};display:grid;gap:10px;">
+        <strong>${isFood ? 'Reserve a Table' : isShop ? 'Order Updates & Support' : 'Send an Inquiry'}</strong>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">
+          <input id="cf-name" type="text" placeholder="Your name" required />
+          <input id="cf-email" type="email" placeholder="you@example.com" required />
+        </div>
+        <button type="submit" class="btn primary" style="justify-self:start;">Submit Request</button>
+        <div id="cf-msg" class="sub"></div>
+      </form>
+    </div>
+  </div>
+  <script>
+    const catalog = ${itemsJson};
+    let cart = 0;
+    const grid = document.getElementById('site-grid');
+    grid.innerHTML = catalog.map((it, i) => '<div style="padding:16px;border-radius:14px;background:${bg};border:1px solid ${border};display:flex;flex-direction:column;justify-content:space-between;gap:10px;"><div><div class="sub" style="color:${state.accentColor};font-weight:700;">' + it.tag + ' · ' + it.price + '</div><h3 style="margin:6px 0;">' + it.name + '</h3><div class="sub">' + it.desc + '</div></div><button type="button" class="btn add-item" data-i="' + i + '">${isShop || isFood ? 'Add to Order' : 'Inspect Case Study'}</button></div>').join('');
+    grid.querySelectorAll('.add-item').forEach(b => b.addEventListener('click', () => {
+      cart++;
+      document.getElementById('bag-pill').textContent = ${isShop || isFood ? `'Cart (' + cart + ')'` : `'Saved (' + cart + ')'`};
+      b.textContent = 'Selected!';
+    }));
+    document.getElementById('contact-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      document.getElementById('cf-msg').textContent = 'Thanks ' + document.getElementById('cf-name').value + '! Confirmation recorded.';
+      e.target.reset();
+    });
+  </script>
+</body>
+</html>`;
+  }
 
   if (state.category === 'calculator') {
     return `${baseHead}
@@ -1103,7 +2022,7 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
 <body>
   <div class="shell" style="max-width:560px;">
     <div class="hdr">
-      <div><h1>${safeTitle}</h1><div class="sub">Secure Password & Palette Generator</div></div>
+      <div><h1>${safeTitle}</h1><div class="sub">Secure Password & Key Generator</div></div>
       <button type="button" id="gen" class="btn primary">Regenerate</button>
     </div>
     <div id="pw-box" style="padding:14px;border-radius:12px;background:${bg};border:1px solid ${border};font-family:monospace;font-size:1.15rem;font-weight:700;word-break:break-all;margin-bottom:12px;"></div>
@@ -1252,7 +2171,6 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
 </html>`;
   }
 
-  // Bespoke Custom Interactive Workspace & Todo/Kanban (tailored directly to user's prompt — never generic dashboard dummy stats!)
   const topicWord = (state.promptKeywords?.[0] || 'item').replace(/[^a-z0-9]/gi, '');
   const capWord = topicWord.charAt(0).toUpperCase() + topicWord.slice(1);
   const storeKey = `nx_app_${topicWord.toLowerCase() || 'items'}`;

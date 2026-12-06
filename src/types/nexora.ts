@@ -545,6 +545,14 @@ export type UniversalSubArchetype =
   | 'fitness'
   | 'dashboard'
   | 'todo'
+  | 'tic_tac_toe'
+  | 'memory_match'
+  | 'bmi_calc'
+  | 'music_player'
+  | 'clock_app'
+  | 'portfolio_site'
+  | 'typing_test'
+  | 'color_studio'
   | 'custom_app';
 
 export type UniversalWorldBiome =

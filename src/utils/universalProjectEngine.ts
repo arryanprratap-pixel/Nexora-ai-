@@ -28,10 +28,40 @@ const WEB_APP_KEYWORDS: Array<{
   title: string;
 }> = [
   {
+    category: 'puzzle',
+    subArchetype: 'tic_tac_toe',
+    rx: /\b(tic[- ]?tac[- ]?toe|noughts and crosses|x and o|zero kata)\b/i,
+    title: 'Neon Tic-Tac-Toe Arena',
+  },
+  {
+    category: 'quiz',
+    subArchetype: 'memory_match',
+    rx: /\b(memory game|memory match|card match|matching cards|flip cards|flash ?cards?)\b/i,
+    title: 'Memory Card Match Studio',
+  },
+  {
+    category: 'quiz',
+    subArchetype: 'typing_test',
+    rx: /\b(typing test|typing speed|wpm test|speed typing|typing game)\b/i,
+    title: 'Velocity WPM Typing Lab',
+  },
+  {
+    category: 'calculator',
+    subArchetype: 'bmi_calc',
+    rx: /\b(bmi|body mass|loan calc|emi calc|age calc|tip calc|gst calc|discount calc)\b/i,
+    title: 'Smart BMI & Finance Calculator',
+  },
+  {
     category: 'calculator',
     subArchetype: 'calculator',
-    rx: /\b(calculator|scientific calc|math calc|arithmetic|percentage calc|tip calc|bmi calc)\b/i,
+    rx: /\b(calculator|scientific calc|math calc|arithmetic|percentage calc)\b/i,
     title: 'Pro Scientific Calculator',
+  },
+  {
+    category: 'beatmaker',
+    subArchetype: 'music_player',
+    rx: /\b(music player|mp3 player|audio player|spotify|playlist|song player)\b/i,
+    title: 'NEXORA Wave Music Player',
   },
   {
     category: 'beatmaker',
@@ -42,7 +72,7 @@ const WEB_APP_KEYWORDS: Array<{
   {
     category: 'beatmaker',
     subArchetype: 'beatmaker',
-    rx: /\b(beat ?maker|drum ?machine|sequencer|music maker|audio studio|looper|beat studio|midi)\b/i,
+    rx: /\b(beat ?maker|drum ?machine|sequencer|music maker|audio studio|looper|beat studio|midi|dj)\b/i,
     title: 'NEXORA Beat Sequencer Studio',
   },
   {
@@ -58,6 +88,18 @@ const WEB_APP_KEYWORDS: Array<{
     title: 'Studio Photo Filter Lab',
   },
   {
+    category: 'password_gen',
+    subArchetype: 'color_studio',
+    rx: /\b(color picker|color palette|palette generator|gradient generator|hex color)\b/i,
+    title: 'Chroma Color & Gradient Studio',
+  },
+  {
+    category: 'timer',
+    subArchetype: 'clock_app',
+    rx: /\b(world clock|digital clock|analog clock|clock app|alarm clock)\b/i,
+    title: 'World Clock & Precision Alarm',
+  },
+  {
     category: 'timer',
     subArchetype: 'timer',
     rx: /\b(timer|pomodoro|stopwatch|countdown|interval clock|alarm)\b/i,
@@ -66,7 +108,7 @@ const WEB_APP_KEYWORDS: Array<{
   {
     category: 'quiz',
     subArchetype: 'quiz',
-    rx: /\b(quiz|trivia|flashcard|exam prep|mcq|test app|study game)\b/i,
+    rx: /\b(quiz|trivia|exam prep|mcq|test app|study game)\b/i,
     title: 'Interactive Knowledge Quiz',
   },
   {
@@ -84,8 +126,8 @@ const WEB_APP_KEYWORDS: Array<{
   {
     category: 'password_gen',
     subArchetype: 'password_gen',
-    rx: /\b(password|keygen|passphrase|color palette|palette generator|qr|hash)\b/i,
-    title: 'Password & Color Studio',
+    rx: /\b(password|keygen|passphrase|qr|hash)\b/i,
+    title: 'Password & Security Studio',
   },
   {
     category: 'dashboard',
@@ -106,15 +148,21 @@ const WEB_APP_KEYWORDS: Array<{
     title: 'Kanban Project Board',
   },
   {
+    category: 'custom_app',
+    subArchetype: 'portfolio_site',
+    rx: /\b(portfolio|landing page|restaurant|cafe|e-?commerce|online store|shop website|agency website|blog website|resume website|company website|web ?site)\b/i,
+    title: 'Interactive Showcase Website',
+  },
+  {
     category: 'dashboard',
     subArchetype: 'dashboard',
-    rx: /\b(dashboard|analytics|metrics|finance|budget|expense|sales)\b/i,
+    rx: /\b(dashboard|analytics|metrics|finance|budget|expense|sales|income tracker)\b/i,
     title: 'Analytics & Budget Tracker',
   },
   {
     category: 'todo',
     subArchetype: 'todo',
-    rx: /\b(to-?do|todo|task list|checklist|planner|productivity|reminder|habit)\b/i,
+    rx: /\b(to-?do|todo|task list|checklist|planner|productivity|reminder|habit|shopping list|grocery|calendar)\b/i,
     title: 'Productivity Task Hub',
   },
 ];
@@ -451,15 +499,17 @@ function detectColorPreference(
 function detectThemeMode(
   lower: string,
   isApp: boolean,
+  category: UniversalProjectCategory,
+  subArchetype: UniversalSubArchetype,
   prevTheme?: UniversalThemeMode
 ): UniversalThemeMode {
-  if (/\b(neon|night|midnight|dark cyberpunk|cyberpunk|cyber|horror|zombie|space|galaxy|mars)\b/.test(lower)) {
-    return /\b(cyber|space|galaxy)\b/.test(lower) ? 'cyber' : 'neon_night';
+  if (/\b(neon|night|midnight|dark cyberpunk|cyberpunk|cyber|horror|zombie|space|galaxy|mars|synthwave|sci-?fi|futuristic)\b/.test(lower)) {
+    return /\b(cyber|space|galaxy|sci-?fi|futuristic|fps|shooter)\b/.test(lower) ? 'cyber' : 'neon_night';
   }
-  if (/\b(sunset|golden hour|dusk|evening|desert|canyon)\b/.test(lower)) {
+  if (/\b(sunset|golden hour|dusk|evening|desert|canyon|vice\s*city|miami|samurai|gladiator|colosseum)\b/.test(lower)) {
     return 'sunset';
   }
-  if (/\b(daylight|sunny|bright|outdoor|beach|island|tropical|stadium|soccer|football|park)\b/.test(lower)) {
+  if (/\b(daylight|sunny|bright|outdoor|beach|island|tropical|stadium|soccer|football|park|cricket)\b/.test(lower)) {
     return 'daylight';
   }
   if (/\b(light theme|light mode|white ui|clean light|paper)\b/.test(lower)) {
@@ -468,11 +518,39 @@ function detectThemeMode(
   if (/\b(dark mode|dark theme|obsidian|studio dark)\b/.test(lower)) {
     return 'studio_dark';
   }
-  if (/\b(emerald|forest|jungle)\b/.test(lower)) {
+  if (/\b(emerald|forest|jungle|dino|dragon|survival|minecraft|voxel)\b/.test(lower)) {
     return 'emerald';
   }
   if (prevTheme) return prevTheme;
-  return isApp ? 'studio_light' : 'daylight';
+
+  // Genre & App-specific realistic atmospheric defaults (never identical backgrounds!)
+  if (isApp) {
+    if (
+      subArchetype === 'beatmaker' ||
+      subArchetype === 'piano' ||
+      subArchetype === 'music_player' ||
+      subArchetype === 'drawing' ||
+      subArchetype === 'photo_editor' ||
+      subArchetype === 'timer' ||
+      subArchetype === 'clock_app' ||
+      subArchetype === 'quiz' ||
+      subArchetype === 'typing_test' ||
+      subArchetype === 'tic_tac_toe' ||
+      subArchetype === 'memory_match' ||
+      subArchetype === 'color_studio' ||
+      subArchetype === 'fitness'
+    ) {
+      return 'studio_dark';
+    }
+    return 'studio_light';
+  }
+
+  if (subArchetype === 'open_world_gta' || subArchetype === 'knight_duel') return 'sunset';
+  if (subArchetype === 'fps_shooter' || subArchetype === 'space_shooter' || subArchetype === 'shooter_2d') return 'cyber';
+  if (subArchetype === 'zombie_survival' || subArchetype === 'horror_survival') return 'neon_night';
+  if (subArchetype === 'tank_war') return 'sunset';
+  if (category === 'survival' || subArchetype === 'voxel_sandbox') return 'emerald';
+  return 'daylight';
 }
 
 function detectWorldBiome(
@@ -483,25 +561,25 @@ function detectWorldBiome(
   if (/\b(space|mars|moon|galaxy|orbit|planet|cosmos|starship|alien)\b/.test(lower) || subArchetype === 'space_shooter') {
     return 'space';
   }
-  if (/\b(snow|winter|ice|arctic|glacier|blizzard|mountain peak)\b/.test(lower)) {
+  if (/\b(snow|winter|ice|arctic|glacier|blizzard|mountain peak|ski)\b/.test(lower)) {
     return 'snow_peak';
   }
-  if (/\b(beach|island|ocean|sea|coast|tropical|water|boat)\b/.test(lower)) {
+  if (/\b(beach|island|ocean|sea|coast|tropical|water|boat|pirate|ship|vice\s*city|miami)\b/.test(lower)) {
     return 'coastal';
   }
-  if (/\b(desert|sand|dune|canyon|egypt|pyramid)\b/.test(lower) || subArchetype === 'tank_war') {
+  if (/\b(desert|sand|dune|canyon|egypt|pyramid|army|military)\b/.test(lower) || subArchetype === 'tank_war') {
     return 'desert';
   }
   if (/\b(stadium|pitch|field|soccer|football|basketball|court|match|cricket)\b/.test(lower) || category === 'sports') {
     return 'stadium';
   }
-  if (/\b(forest|jungle|woods|park|nature|trees)\b/.test(lower)) {
+  if (/\b(forest|jungle|woods|park|nature|trees|dino|dinosaur|dragon)\b/.test(lower)) {
     return 'forest';
   }
-  if (/\b(colosseum|arena|gladiator|dojo|knight|medieval|castle)\b/.test(lower) || category === 'fighting') {
+  if (/\b(colosseum|arena|gladiator|dojo|knight|medieval|castle|samurai|ninja)\b/.test(lower) || category === 'fighting') {
     return 'colosseum';
   }
-  if (/\b(cyber|neon grid|matrix|synthwave|tron|sci-?fi|futuristic)\b/.test(lower)) {
+  if (/\b(cyber|neon grid|matrix|synthwave|tron|sci-?fi|futuristic|fps|sniper|valorant|halo)\b/.test(lower)) {
     return 'cyber_grid';
   }
   if (/\b(zombie|survival|minecraft|voxel)\b/.test(lower) || category === 'survival' || subArchetype === 'voxel_sandbox') {
@@ -526,14 +604,16 @@ export function isIncrementalTweakPrompt(
   const lower = normalizeMultilingualPrompt(raw);
   if (!lower) return true;
 
-  // Never treat explicit new-game requests or new genres/themes as tweaks
-  if (/\b(new game|another game|different game|instead|make me|build a|create a|banao|banavo|game बनाओ|khel banao)\b/i.test(raw)) {
+  // Never treat explicit new-game/new-app/new-website requests or new genres/themes as tweaks
+  if (/\b(new game|another game|different game|new app|another app|different app|website|landing page|instead|make me|build a|build an|create a|create an|banao|banavo|game बनाओ|khel banao|app banao)\b/i.test(raw)) {
     return false;
   }
 
   const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
   const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
-  if (matchedApp && matchedApp.category !== prevState.category) return false;
+  if (matchedApp && (matchedApp.category !== prevState.category || matchedApp.subArchetype !== prevState.subArchetype)) {
+    return false;
+  }
   if (
     matchedGame &&
     (matchedGame.category !== prevState.category || matchedGame.subArchetype !== prevState.subArchetype)
@@ -541,9 +621,9 @@ export function isIncrementalTweakPrompt(
     return false;
   }
 
-  // Distinct subject entity words (dragon, bike, pirate ship, spiderman, etc.) signal a fresh build if absent from current prompt
+  // Distinct subject entity words signal a fresh build if absent from current prompt
   const subjectTokenMatch = lower.match(
-    /\b(dragon|dinosaur|trex|t-rex|bike|motorcycle|ducati|pirate|ship|boat|train|spiderman|spider-man|batman|ironman|cricket|football|soccer|zombie|granny|minecraft|gta|tank|helicopter|lamborghini|ferrari|knight|samurai|ninja)\b/
+    /\b(dragon|dinosaur|trex|t-rex|bike|motorcycle|ducati|pirate|ship|boat|train|spiderman|spider-man|batman|ironman|cricket|football|soccer|zombie|granny|minecraft|gta|tank|helicopter|lamborghini|ferrari|knight|samurai|ninja|calculator|weather|piano|beatmaker|music|fitness|workout|timer|pomodoro|clock|quiz|notes|converter|password|portfolio|restaurant|tic|memory|typing|palette|kanban)\b/
   );
   if (subjectTokenMatch && !(prevState.rawPrompt || '').toLowerCase().includes(subjectTokenMatch[1])) {
     return false;
@@ -572,8 +652,8 @@ export function isIncrementalTweakPrompt(
 
 export function parseUniversalPrompt(
   prompt: string,
-  engine: GameTargetEngine,
-  mode: StudioCreationMode,
+  engine: GameTargetEngine | 'auto',
+  mode: StudioCreationMode | 'auto',
   difficulty: GameDifficulty,
   prevState?: UniversalProjectState | null
 ): UniversalProjectState {
@@ -585,7 +665,7 @@ export function parseUniversalPrompt(
   const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
 
   const explicitNewAppIntent =
-    /\b(web ?app|website|dashboard|tracker|manager|planner|tool|utility|calculator|converter|journal|notes app|portfolio|store|shop|crm|kanban|calendar|form)\b/i.test(
+    /\b(web ?app|website|site|landing page|dashboard|tracker|manager|planner|tool|utility|calculator|converter|journal|notes app|portfolio|store|shop|crm|kanban|calendar|form|resume|blog|menu|clock|alarm|player|picker|generator)\b/i.test(
       lower
     ) && !matchedGame;
   const explicitNewGameIntent =
@@ -602,19 +682,26 @@ export function parseUniversalPrompt(
     category = prevState.category;
     subArchetype = prevState.subArchetype || (isWebAppCategory(prevState.category) ? 'custom_app' : 'supercar');
     fallbackTitle = prevState.title;
+  } else if (
+    matchedApp &&
+    (matchedApp.subArchetype === 'tic_tac_toe' ||
+      matchedApp.subArchetype === 'memory_match' ||
+      matchedApp.subArchetype === 'typing_test') &&
+    !/\b3d\b/.test(lower)
+  ) {
+    category = matchedApp.category;
+    subArchetype = matchedApp.subArchetype;
+    fallbackTitle = matchedApp.title;
   } else if (matchedGame && !matchedApp) {
-    // Explicit game keywords ALWAYS win even if Creation dropdown had been left on Web App
     category = matchedGame.category;
     subArchetype = matchedGame.subArchetype;
     fallbackTitle = matchedGame.title;
   } else if (matchedApp && !matchedGame) {
-    // Explicit web app keywords ALWAYS win even if Builder was on 3D Game mode
     category = matchedApp.category;
     subArchetype = matchedApp.subArchetype;
     fallbackTitle = matchedApp.title;
   } else if (matchedGame && matchedApp) {
-    // Both matched (e.g. "Quiz game", "Music rhythm game") — prefer engine/mode hint
-    if (mode === 'webapp' || engine === 'webapp') {
+    if (mode === 'webapp' || engine === 'webapp' || /\b(app|website|tool|board|tracker)\b/.test(lower)) {
       category = matchedApp.category;
       subArchetype = matchedApp.subArchetype;
       fallbackTitle = matchedApp.title;
@@ -641,29 +728,32 @@ export function parseUniversalPrompt(
             : 'sandbox_world';
     fallbackTitle = deriveNiceTitle(text, 'NEXORA Interactive Adventure');
   } else if (mode === 'webapp' || engine === 'webapp' || explicitNewAppIntent) {
-    // Custom bespoke interactive workspace tailored to ANY user web app prompt
     category = 'custom_app';
-    subArchetype = 'custom_app';
+    subArchetype = /\b(website|site|landing|portfolio|agency|shop|store|cafe|restaurant|blog|resume)\b/.test(lower)
+      ? 'portfolio_site'
+      : 'custom_app';
     fallbackTitle = deriveNiceTitle(text, 'Custom Interactive Workspace');
   } else {
-    // Default rich playable 3D adventure matching whatever prompt was typed (never reuse stale prevState)
     category = mode === 'game2d' || engine === 'canvas2d' ? 'shooter' : 'sandbox';
     subArchetype = mode === 'game2d' || engine === 'canvas2d' ? 'shooter_2d' : 'sandbox_world';
     fallbackTitle = deriveNiceTitle(text, 'Horizon 3D World');
   }
 
-  const isApp = isWebAppCategory(category);
+  const isApp = isWebAppCategory(category) || subArchetype === 'tic_tac_toe';
   const asks2D =
-    /\b(2d|top-?down|side[- ]?scroller|pixel)\b/.test(lower) ||
-    subArchetype === 'snake' ||
-    subArchetype === 'flappy' ||
-    subArchetype === 'brick_breaker' ||
-    subArchetype === 'pong';
+    !isApp &&
+    (/\b(2d|top-?down|side[- ]?scroller|pixel)\b/.test(lower) ||
+      subArchetype === 'snake' ||
+      subArchetype === 'flappy' ||
+      subArchetype === 'brick_breaker' ||
+      subArchetype === 'pong');
+  const asksBlender = !isApp && /\b(blender|bpy|python 3d)\b/.test(lower);
+  const asksVideo3D = !isApp && /\b(3d video|cutscene|animated movie|animated video|cinematic film)\b/.test(lower);
 
   let resolvedKind: StudioCreationMode;
   if (isApp) {
     resolvedKind = 'webapp';
-  } else if (mode === 'video3d' && !explicitNewGameIntent && !/\b(playable|2d|web ?app)\b/.test(lower)) {
+  } else if ((mode === 'video3d' || asksVideo3D) && !explicitNewGameIntent && !/\b(playable|2d|web ?app)\b/.test(lower)) {
     resolvedKind = 'video3d';
   } else if ((mode === 'game2d' || engine === 'canvas2d' || asks2D) && !/\b3d\b/.test(lower)) {
     resolvedKind = 'game2d';
@@ -671,7 +761,7 @@ export function parseUniversalPrompt(
     resolvedKind = 'game';
   }
 
-  if (resolvedKind !== 'game2d') {
+  if (resolvedKind !== 'game2d' && subArchetype !== 'tic_tac_toe') {
     if (subArchetype === 'shooter_2d') {
       subArchetype = /\b(space|alien|galaxy|star)\b/.test(lower) ? 'space_shooter' : 'fps_shooter';
     } else if (subArchetype === 'platformer_2d') {
@@ -684,7 +774,7 @@ export function parseUniversalPrompt(
     resolvedEngine = 'webapp';
   } else if (resolvedKind === 'game2d') {
     resolvedEngine = 'canvas2d';
-  } else if (engine === 'blender') {
+  } else if (engine === 'blender' || asksBlender) {
     resolvedEngine = 'blender';
   } else {
     resolvedEngine = 'threejs';
@@ -697,7 +787,13 @@ export function parseUniversalPrompt(
       : fallbackTitle
     : prevState?.title || fallbackTitle;
 
-  const themeMode = detectThemeMode(lower, isApp, incremental ? prevState?.themeMode : undefined);
+  const themeMode = detectThemeMode(
+    lower,
+    isApp,
+    category,
+    subArchetype,
+    incremental ? prevState?.themeMode : undefined
+  );
   const colors = detectColorPreference(
     lower,
     incremental ? prevState?.primaryColor : undefined,
@@ -1031,15 +1127,21 @@ export interface UniversalSynthesisResult {
 export function synthesizeUniversalProject(
   params: {
     prompt: string;
-    engine: GameTargetEngine;
-    creationKind: StudioCreationMode;
-    difficulty: GameDifficulty;
+    engine?: GameTargetEngine | 'auto';
+    creationKind?: StudioCreationMode | 'auto';
+    difficulty?: GameDifficulty;
     cameraView?: GameCameraView;
     speedMode?: GameSpeedMode;
   },
   previousState?: UniversalProjectState | null
 ): UniversalSynthesisResult {
-  const direct = extractDirectTypedCode(params.prompt, params.engine);
+  const effectiveEngine = params.engine || 'auto';
+  const effectiveMode = params.creationKind || 'auto';
+  const effectiveDifficulty = params.difficulty || 'Balanced';
+  const direct = extractDirectTypedCode(
+    params.prompt,
+    effectiveEngine === 'auto' ? 'threejs' : effectiveEngine
+  );
   if (direct.detected) {
     if (direct.kind === 'html' || direct.kind === 'javascript_threejs') {
       const hasThree = /THREE\.|three(?:\.min|\.module)?\.js|from\s+['"]three['"]|new\s+THREE\./i.test(
@@ -1060,7 +1162,7 @@ export function synthesizeUniversalProject(
         direct.title,
         derivedEngine,
         derivedKind,
-        params.difficulty,
+        effectiveDifficulty,
         null
       );
       state.title = direct.title;
@@ -1092,7 +1194,13 @@ export function synthesizeUniversalProject(
       difficulty: params.difficulty,
       files: direct.files,
     });
-    const state = parseUniversalPrompt(direct.title, derivedEngine, 'game', params.difficulty, null);
+    const state = parseUniversalPrompt(
+      direct.title,
+      derivedEngine,
+      'game',
+      effectiveDifficulty,
+      null
+    );
     state.title = direct.title;
     return {
       title: direct.title,
@@ -1109,9 +1217,9 @@ export function synthesizeUniversalProject(
 
   const projectState = parseUniversalPrompt(
     params.prompt,
-    params.engine,
-    params.creationKind,
-    params.difficulty,
+    effectiveEngine,
+    effectiveMode,
+    effectiveDifficulty,
     previousState
   );
 

@@ -1826,5 +1826,74 @@ test('AAA Three.js generator outputs valid JS syntax, PBR textures, articulated 
   }
 });
 
+test('Zero-settings auto-detection switches cleanly across 3D, 2D, and Web Apps with distinct tailored backgrounds', () => {
+  const sequence = [
+    { prompt: 'GTA 6 open world crime city', expectEngine: 'threejs', expectSub: 'open_world_gta' },
+    { prompt: 'Weather forecast app', expectEngine: 'webapp', expectSub: 'weather' },
+    { prompt: 'Tic tac toe game', expectEngine: 'webapp', expectSub: 'tic_tac_toe' },
+    { prompt: 'Music player with playlist', expectEngine: 'webapp', expectSub: 'music_player' },
+    { prompt: 'BMI and EMI loan calculator', expectEngine: 'webapp', expectSub: 'bmi_calc' },
+    { prompt: 'Memory card match game', expectEngine: 'webapp', expectSub: 'memory_match' },
+    { prompt: 'Analog world clock app', expectEngine: 'webapp', expectSub: 'clock_app' },
+    { prompt: 'Typing speed WPM test', expectEngine: 'webapp', expectSub: 'typing_test' },
+    { prompt: 'Color palette and gradient picker', expectEngine: 'webapp', expectSub: 'color_studio' },
+    { prompt: 'Italian restaurant menu website', expectEngine: 'webapp', expectSub: 'portfolio_site' },
+    { prompt: '2D supercar highway racing', expectEngine: 'canvas2d', expectSub: 'supercar' },
+    { prompt: 'Pirate ship ocean battle 3D', expectEngine: 'threejs', expectSub: 'flight_sim' },
+  ];
+
+  let prevState = null;
+  const webAppBgs = new Set<string>();
+
+  for (const step of sequence) {
+    const res = synthesizeUniversalProject(
+      { prompt: step.prompt, engine: 'auto', creationKind: 'auto', difficulty: 'Balanced' },
+      prevState
+    );
+    assert.equal(res.engine, step.expectEngine, `Wrong engine for "${step.prompt}"`);
+    assert.equal(res.projectState.subArchetype, step.expectSub, `Wrong subArchetype for "${step.prompt}"`);
+    assert.equal(/TODO|rest of code here/i.test(res.html), false);
+    assert.equal(res.html.includes('backdrop-filter'), false);
+
+    if (res.engine === 'webapp') {
+      const bgMatch = res.html.match(/body\s*\{[\s\S]*?background:\s*([^;]+);/);
+      assert.ok(bgMatch && bgMatch[1], `Missing body background for "${step.prompt}"`);
+      webAppBgs.add(bgMatch[1].trim());
+      // Verify inline scripts parse cleanly
+      const scripts = Array.from(res.html.matchAll(/<script>([\s\S]*?)<\/script>/g));
+      assert.ok(scripts.length >= 1);
+      for (const s of scripts) {
+        assert.doesNotThrow(() => new Function(s[1]), `JS syntax error in webapp "${step.prompt}"`);
+      }
+    } else if (res.engine === 'canvas2d') {
+      const scripts = Array.from(res.html.matchAll(/<script>([\s\S]*?)<\/script>/g));
+      assert.ok(scripts.length >= 1);
+      assert.doesNotThrow(() => new Function(scripts[0][1]), `JS syntax error in 2D "${step.prompt}"`);
+    }
+
+    prevState = res.projectState;
+  }
+
+  // Ensure apps don't all share the exact same flat background
+  assert.ok(webAppBgs.size >= 6, `Expected at least 6 distinct web app backgrounds, got ${webAppBgs.size}`);
+
+  // Distinct 2D backgrounds: racing asphalt vs space nebula vs neon grid
+  const race2d = synthesizeUniversalProject({ prompt: '2D car racing', engine: 'auto', creationKind: 'auto' });
+  const space2d = synthesizeUniversalProject({ prompt: '2D space alien shooter', engine: 'auto', creationKind: 'auto' });
+  assert.notEqual(
+    race2d.html.match(/"bgTop":"([^"]+)"/)?.[1],
+    space2d.html.match(/"bgTop":"([^"]+)"/)?.[1]
+  );
+
+  // Distinct 3D biome sky/ground palettes: coastal pirate vs colosseum samurai vs GTA sunset
+  const coastal3d = synthesizeUniversalProject({ prompt: 'Pirate ship coastal ocean 3D', engine: 'auto', creationKind: 'auto' });
+  const samurai3d = synthesizeUniversalProject({ prompt: 'Samurai sword colosseum 3D', engine: 'auto', creationKind: 'auto' });
+  const coastalSky = coastal3d.html.match(/"skyTop":"([^"]+)"/)?.[1];
+  const samuraiSky = samurai3d.html.match(/"skyTop":"([^"]+)"/)?.[1];
+  assert.ok(coastalSky && samuraiSky);
+  assert.notEqual(coastalSky, samuraiSky);
+});
+
+
 
 

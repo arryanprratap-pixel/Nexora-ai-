@@ -21,7 +21,6 @@ import {
   RotateCcw,
   Search,
   Send,
-  Settings,
   Smartphone,
   Sparkles,
   Trash2,
@@ -30,10 +29,8 @@ import {
 import { buildEngineWebPreviewHtml } from '../utils/enginePreviewBuilder';
 import { extractDirectTypedCode } from '../utils/directCodeRunner';
 import {
-  GAME_ENGINE_CATALOG,
   GAME_STUDIO_PRESETS,
   getEngineSpec,
-  inferAutoGameCamera,
   injectPreviewSafetyWrapper,
   validatePlayableGameHtml,
   validateStudioProjectOutput,
@@ -52,17 +49,12 @@ import type {
   GameCameraView,
   GameDifficulty,
   GamePresetSpec,
-  GameSpeedMode,
   GameTargetEngine,
   GeneratedGameProject,
   StudioCreationMode,
 } from '../types/nexora';
 
 const GAMES_STORAGE_KEY = 'nexora_games_v1';
-
-const DIFFICULTIES: GameDifficulty[] = ['Relaxed', 'Balanced', 'Hardcore'];
-
-type BuildTier = 'default' | 'plan' | 'max';
 
 const QUICK_REFINEMENTS_GAME = [
   'Add rain reflections and volumetric mist',
@@ -237,25 +229,11 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   );
 
   const [prompt, setPrompt] = useState('');
-  const [targetEngine, setTargetEngine] = useState<GameTargetEngine>(() => {
-    const first =
-      loadSavedGames().find((p) => p.id === (initialProjectId || '')) || loadSavedGames()[0];
-    return first?.engine || 'threejs';
-  });
-  const [creationKind, setCreationKind] = useState<StudioCreationMode>(() => {
-    const first =
-      loadSavedGames().find((p) => p.id === (initialProjectId || '')) || loadSavedGames()[0];
-    return first?.creationKind || 'game';
-  });
-  const [difficulty, setDifficulty] = useState<GameDifficulty>('Balanced');
-  const [buildTier, setBuildTier] = useState<BuildTier>('default');
-
   const [studioPane, setStudioPane] = useState<StudioPane>('builder');
   const [selectedFileIndex, setSelectedFileIndex] = useState(0);
   const [deviceMode, setDeviceMode] = useState<'desktop' | 'mobile'>('desktop');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showSavedDrawer, setShowSavedDrawer] = useState(false);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showStylePopover, setShowStylePopover] = useState(false);
   const [savedSearch, setSavedSearch] = useState('');
   const [publishOpen, setPublishOpen] = useState(false);
@@ -282,8 +260,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const ackedSlotsRef = useRef<Set<string>>(new Set());
   const autoAssetReqRef = useRef<number>(0);
 
-  const speedMode: GameSpeedMode = buildTier === 'max' ? 'quality' : 'fast';
-
   // Sync when opening a specific project from Creation History
   useEffect(() => {
     if (!initialProjectId) return;
@@ -292,9 +268,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     const found = saved.find((p) => p.id === initialProjectId);
     if (found) {
       setActiveProjectId(found.id);
-      setTargetEngine(found.engine || 'threejs');
-      setCreationKind(found.creationKind || 'game');
-      setDifficulty(found.difficulty);
       setSelectedFileIndex(0);
       setShowSavedDrawer(false);
       setStudioPane('preview');
@@ -307,8 +280,8 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   );
 
   const activeEngineSpec = useMemo(
-    () => getEngineSpec(activeProject?.engine || targetEngine),
-    [activeProject?.engine, targetEngine]
+    () => getEngineSpec(activeProject?.engine || 'threejs'),
+    [activeProject?.engine]
   );
 
   const projectFiles = useMemo(() => {
@@ -376,14 +349,13 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (showSettingsModal) setShowSettingsModal(false);
-        else if (showStylePopover) setShowStylePopover(false);
+        if (showStylePopover) setShowStylePopover(false);
         else if (isFullscreen) setIsFullscreen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFullscreen, showSettingsModal, showStylePopover]);
+  }, [isFullscreen, showStylePopover]);
 
   const pushSingleGlbToIframe = (
     expectedProjectId: string,
@@ -521,28 +493,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     ackedSlotsRef.current.clear();
   }, [restartCounter, deviceMode]);
 
-  const handleModeChange = (nextMode: StudioCreationMode) => {
-    setCreationKind(nextMode);
-    if (nextMode === 'webapp') {
-      setTargetEngine('webapp');
-    } else if (nextMode === 'game2d') {
-      setTargetEngine('canvas2d');
-    } else if (targetEngine === 'webapp' || targetEngine === 'canvas2d') {
-      setTargetEngine('threejs');
-    }
-  };
-
-  const handleEngineChange = (nextEng: GameTargetEngine) => {
-    setTargetEngine(nextEng);
-    if (nextEng === 'webapp') {
-      setCreationKind('webapp');
-    } else if (nextEng === 'canvas2d') {
-      setCreationKind('game2d');
-    } else if (creationKind === 'webapp' || creationKind === 'game2d') {
-      setCreationKind('game');
-    }
-  };
-
   const handleToggleVoiceInput = () => {
     if (isListening) {
       recognitionRef.current?.stop();
@@ -591,25 +541,21 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     const rawPrompt = (overrideSpec?.promptText ?? prompt).trim();
     if (!rawPrompt || isBuilding) return;
 
-    const chosenEngine = overrideSpec?.eng ?? targetEngine;
-    const chosenMode = overrideSpec?.mode ?? creationKind;
-    const isDirectCode = extractDirectTypedCode(rawPrompt, chosenEngine).detected;
+    const hasExplicitEngineOverride = Boolean(overrideSpec?.eng || overrideSpec?.mode);
+    const isDirectCode = extractDirectTypedCode(rawPrompt, overrideSpec?.eng || 'threejs').detected;
     const isIncremental =
       !isDirectCode &&
+      !hasExplicitEngineOverride &&
       Boolean(activeProject) &&
       !overrideSpec?.startFresh &&
-      (activeProject!.engine || 'threejs') === chosenEngine &&
-      (activeProject!.creationKind || 'game') === chosenMode &&
       isIncrementalTweakPrompt(rawPrompt, activeProject?.projectState || null);
 
     const baseProject = isIncremental ? activeProject : null;
-    const targetCam =
-      overrideSpec?.cam ??
-      (baseProject?.cameraView && baseProject.cameraView !== 'Auto'
-        ? baseProject.cameraView
-        : inferAutoGameCamera(rawPrompt));
-    const targetDiff =
-      overrideSpec?.diff ?? (buildTier === 'max' && difficulty === 'Balanced' ? 'Balanced' : difficulty);
+    const chosenEngine: GameTargetEngine | 'auto' =
+      overrideSpec?.eng ?? (baseProject ? baseProject.engine || 'auto' : 'auto');
+    const chosenMode: StudioCreationMode | 'auto' =
+      overrideSpec?.mode ?? (baseProject ? baseProject.creationKind || 'auto' : 'auto');
+    const targetDiff = overrideSpec?.diff ?? baseProject?.difficulty ?? 'Balanced';
 
     setError(null);
     setIsBuilding(true);
@@ -618,25 +564,17 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     setPrompt('');
 
     try {
-      const enrichedPrompt =
-        !isDirectCode && buildTier === 'plan' && !isIncremental
-          ? `${rawPrompt} (multi-feature structured progression & atmospheric lighting)`
-          : rawPrompt;
-
       const response = synthesizeUniversalProject(
         {
-          prompt: enrichedPrompt,
+          prompt: rawPrompt,
           engine: chosenEngine,
           creationKind: chosenMode,
           difficulty: targetDiff,
-          cameraView: targetCam,
-          speedMode,
+          cameraView: overrideSpec?.cam ?? 'Auto',
+          speedMode: 'fast',
         },
         baseProject?.projectState || null
       );
-
-      setTargetEngine(response.engine);
-      setCreationKind(response.creationKind);
 
       const now = Date.now();
       const userTurn = {
@@ -714,8 +652,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   useEffect(() => {
     if (!launchRequest || launchRequest.nonce === handledLaunchRef.current) return;
     handledLaunchRef.current = launchRequest.nonce;
-    setTargetEngine(launchRequest.engine);
-    setCreationKind(launchRequest.creationKind);
     handleBuild({
       promptText: launchRequest.prompt,
       eng: launchRequest.engine,
@@ -725,17 +661,12 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   }, [launchRequest]);
 
   const handleLaunchPreset = (preset: GamePresetSpec) => {
-    const presetEngine = preset.engine || targetEngine;
-    const presetMode = preset.creationKind || creationKind;
-    setDifficulty(preset.difficulty);
-    setTargetEngine(presetEngine);
-    setCreationKind(presetMode);
     handleBuild({
       promptText: preset.prompt,
       cam: preset.cameraView,
       diff: preset.difficulty,
-      eng: presetEngine,
-      mode: presetMode,
+      eng: preset.engine,
+      mode: preset.creationKind,
       startFresh: true,
     });
   };
@@ -854,12 +785,13 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   };
 
   const hasCodeOrProject = Boolean(activeProject);
-  const currentEngine = activeProject?.engine || targetEngine;
-  const currentMode = activeProject?.creationKind || creationKind;
+  const currentEngine = activeProject?.engine || 'threejs';
+  const currentMode = activeProject?.creationKind || 'game';
   const supportsWebPreview = Boolean(activeProject);
   const isUpdatingActive =
     Boolean(activeProject) &&
-    (!prompt.trim() || isIncrementalTweakPrompt(prompt, activeProject!.projectState));
+    Boolean(prompt.trim()) &&
+    isIncrementalTweakPrompt(prompt, activeProject!.projectState);
 
   const quickChips =
     currentMode === 'webapp'
@@ -939,7 +871,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           />
 
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-            {/* Left Composer Controls: + Add Style, Default/Plan/Max, Studio Settings Trigger */}
+            {/* Left Composer Control: Quick Style Inspiration */}
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -950,47 +882,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               >
                 <Plus className="h-4 w-4" />
               </button>
-
-              <div
-                role="group"
-                aria-label="Build detail tier"
-                className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700/80 dark:bg-slate-900"
-              >
-                {(
-                  [
-                    { id: 'default', label: 'Default' },
-                    { id: 'plan', label: 'Plan' },
-                    { id: 'max', label: 'Max' },
-                  ] as const
-                ).map((tier) => {
-                  const active = buildTier === tier.id;
-                  return (
-                    <button
-                      key={tier.id}
-                      type="button"
-                      onClick={() => setBuildTier(tier.id)}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                          : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      {tier.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowSettingsModal(true)}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
-              >
-                <Settings className="h-3 w-3" />
-                <span>
-                  {getEngineSpec(targetEngine).shortLabel} · {formatCreationLabel(creationKind)}
-                </span>
-              </button>
+              <span className="hidden sm:inline text-[11px] font-medium text-slate-400 dark:text-slate-500 pl-1">
+                Auto-detects 3D, 2D, Web App, Camera & Atmosphere
+              </span>
             </div>
 
             {/* Right Composer Actions: Voice Mic + Sparkle Submit */}
@@ -1191,15 +1085,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 <Plus className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">New Build</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setShowSettingsModal(true)}
-                aria-label="Studio settings"
-                title="Studio Settings (Engine, Mode, Tuning)"
-                className="rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <Settings className="h-3.5 w-3.5" />
-              </button>
             </>
           ) : (
             <>
@@ -1368,9 +1253,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                             type="button"
                             onClick={() => {
                               setActiveProjectId(proj.id);
-                              setTargetEngine(proj.engine || 'threejs');
-                              setCreationKind(proj.creationKind || 'game');
-                              setDifficulty(proj.difficulty);
                               setSelectedFileIndex(0);
                               setShowSavedDrawer(false);
                               setRestartCounter((c) => c + 1);
@@ -1413,16 +1295,10 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                     <Sparkles className="h-5 w-5 text-blue-600 dark:text-cyan-400" />
                   </div>
                   <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-4xl">
-                    {creationKind === 'webapp'
-                      ? 'Build web apps in seconds'
-                      : creationKind === 'game2d'
-                        ? 'Build 60fps 2D arcade games'
-                        : creationKind === 'video3d'
-                          ? 'Direct interactive 3D scenes'
-                          : 'Build your ideas in 3D'}
+                    Build any 3D game, 2D arcade, or web app
                   </h1>
                   <p className="mt-2 max-w-xl text-xs leading-relaxed text-slate-500 dark:text-slate-400 sm:text-sm">
-                    Type in any language — English, Hindi, Hinglish, Spanish, or French. Synthesize complete 3D open-world cities, games, and web apps with zero credits.
+                    Type in any language — English, Hindi, Hinglish, Spanish, or French. No settings needed: camera, lighting, world theme, and gameplay adapt automatically.
                   </p>
                 </div>
 
@@ -1435,13 +1311,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                     <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Quick-start templates
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowSettingsModal(true)}
-                      className="text-xs font-medium text-blue-600 hover:underline dark:text-cyan-400 sm:hidden"
-                    >
-                      Engine: {getEngineSpec(targetEngine).shortLabel}
-                    </button>
                   </div>
                   <div className="flex gap-2 overflow-x-auto pb-1">
                     {GAME_STUDIO_PRESETS.map((preset) => (
@@ -1486,8 +1355,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           type="button"
                           onClick={() => {
                             setActiveProjectId(proj.id);
-                            setTargetEngine(proj.engine || 'threejs');
-                            setCreationKind(proj.creationKind || 'game');
                             setStudioPane('preview');
                           }}
                           className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-left transition-colors hover:border-blue-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#101726] dark:hover:bg-[#141d30]"
@@ -1740,113 +1607,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 No source code generated yet. Build a game or web app in the Builder tab first.
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Studio Settings Modal (Engine, Mode, Tuning — inspired by AI Studio Settings sheet) */}
-      {showSettingsModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Studio settings"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
-        >
-          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-[#0D1321]">
-            <div className="flex items-center justify-between pb-3">
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Studio settings
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowSettingsModal(false)}
-                aria-label="Close studio settings"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <label
-                  htmlFor="game-engine"
-                  className="block text-xs font-medium text-slate-500 dark:text-slate-400"
-                >
-                  Select engine to build with
-                </label>
-                <select
-                  id="game-engine"
-                  value={targetEngine}
-                  onChange={(e) => handleEngineChange(e.target.value as GameTargetEngine)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                >
-                  {GAME_ENGINE_CATALOG.map((eng) => (
-                    <option key={eng.id} value={eng.id}>
-                      {eng.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="game-mode"
-                  className="block text-xs font-medium text-slate-500 dark:text-slate-400"
-                >
-                  Creation mode
-                </label>
-                <select
-                  id="game-mode"
-                  value={creationKind}
-                  onChange={(e) => handleModeChange(e.target.value as StudioCreationMode)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                >
-                  <option value="game">3D Game</option>
-                  <option value="game2d">2D Game</option>
-                  <option value="webapp">Functional Web App</option>
-                  <option value="video3d">3D Video / Cutscene</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="game-difficulty"
-                  className="block text-xs font-medium text-slate-500 dark:text-slate-400"
-                >
-                  Gameplay tuning
-                </label>
-                <select
-                  id="game-difficulty"
-                  value={difficulty}
-                  onChange={(e) => setDifficulty(e.target.value as GameDifficulty)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                >
-                  {DIFFICULTIES.map((diff) => (
-                    <option key={diff} value={diff}>
-                      {diff}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
-                <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  100% Free · Zero Credits
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  All 3D games, open-world GTA cities, 2D arcade games, and web apps are synthesized locally with zero credit usage in any language.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowSettingsModal(false)}
-                className="w-full rounded-xl bg-blue-600 py-2.5 text-xs font-semibold text-white hover:bg-blue-700"
-              >
-                Done
-              </button>
-            </div>
           </div>
         </div>
       )}

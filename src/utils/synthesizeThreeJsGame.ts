@@ -81,6 +81,66 @@ function getThemePalette(state: UniversalProjectState): ThemePalette {
       isDark: false,
     };
   }
+  if (biome === 'coastal' && state.themeMode !== 'neon_night' && state.themeMode !== 'cyber' && state.themeMode !== 'studio_dark') {
+    return {
+      skyTop: '#0369a1',
+      skyBottom: '#a5f3fc',
+      fog: '#bae6fd',
+      groundA: '#e7c68b',
+      groundB: '#d6ae6e',
+      sunColor: '#fffbeb',
+      sunIntensity: 2.55,
+      hemiSky: '#cffafe',
+      hemiGround: '#0e7490',
+      hemiIntensity: 1.25,
+      isDark: false,
+    };
+  }
+  if (biome === 'colosseum' && state.themeMode !== 'neon_night' && state.themeMode !== 'cyber' && state.themeMode !== 'studio_dark') {
+    return {
+      skyTop: '#1e40af',
+      skyBottom: '#fed7aa',
+      fog: '#f5d0a9',
+      groundA: '#c29b61',
+      groundB: '#a67f48',
+      sunColor: '#ffedd5',
+      sunIntensity: 2.45,
+      hemiSky: '#fde68a',
+      hemiGround: '#78350f',
+      hemiIntensity: 1.15,
+      isDark: false,
+    };
+  }
+  if (biome === 'forest' && state.themeMode !== 'neon_night' && state.themeMode !== 'cyber' && state.themeMode !== 'studio_dark') {
+    return {
+      skyTop: '#0284c7',
+      skyBottom: '#d9f99d',
+      fog: '#bbf7d0',
+      groundA: '#2d5a27',
+      groundB: '#3b7333',
+      sunColor: '#fef9c3',
+      sunIntensity: 2.35,
+      hemiSky: '#dcfce7',
+      hemiGround: '#14532d',
+      hemiIntensity: 1.2,
+      isDark: false,
+    };
+  }
+  if (state.subArchetype === 'open_world_gta' && state.themeMode === 'sunset') {
+    return {
+      skyTop: '#311042',
+      skyBottom: '#fb7185',
+      fog: '#e879a8',
+      groundA: '#1e293b',
+      groundB: '#334155',
+      sunColor: '#fda4af',
+      sunIntensity: 2.25,
+      hemiSky: '#fbcfe8',
+      hemiGround: '#1e1b4b',
+      hemiIntensity: 1.05,
+      isDark: false,
+    };
+  }
   switch (state.themeMode) {
     case 'neon_night':
     case 'cyber':
@@ -102,8 +162,8 @@ function getThemePalette(state: UniversalProjectState): ThemePalette {
         skyTop: '#1e3a8a',
         skyBottom: '#fb923c',
         fog: '#ea8d5b',
-        groundA: biome === 'stadium' ? '#2e6f33' : '#3f6212',
-        groundB: biome === 'stadium' ? '#36803b' : '#4d7c0f',
+        groundA: biome === 'stadium' ? '#2e6f33' : state.category === 'racing' ? '#232b38' : '#3f6212',
+        groundB: biome === 'stadium' ? '#36803b' : state.category === 'racing' ? '#2f3a4a' : '#4d7c0f',
         sunColor: '#fdba74',
         sunIntensity: 2.4,
         hemiSky: '#fde68a',
