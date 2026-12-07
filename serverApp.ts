@@ -12,6 +12,11 @@ import {
   sanitizeGithubRepoName,
 } from './src/utils/nexoraLogic.ts';
 import {
+  assembleModularFilesToHtml,
+  ensureModularProjectFiles,
+} from './src/utils/projectFileTree.ts';
+import { parseUniversalPrompt } from './src/utils/universalProjectEngine.ts';
+import {
   BLENDSWAP_DAILY_LIMIT,
   BlendSwapDailyQuotaTracker,
   filterFreeBlendSwapAssets,
@@ -883,8 +888,8 @@ app.post('/api/coding', async (req, res) => {
       `Explanation Language: ${outputLanguage}`,
       prompt.trim() ? `Instructions: ${prompt.trim()}` : '',
       code.trim() ? `Existing Code:\n\`\`\`\n${code.trim()}\n\`\`\`` : '',
-      mode === 'Complete Website' || language === 'HTML/CSS/JS'
-        ? 'If generating a webpage or interactive browser app, include a complete self-contained single-file HTML document in an ```html code block so it can be previewed live.'
+      mode === 'Complete Website' || mode === 'Game Script' || language === 'HTML/CSS/JS'
+        ? 'Deliver COMPLETE working JavaScript/application logic alongside styles and markup (never just HTML/CSS boilerplate). Organize complex builds across separated files using === FILE: <path> === sections or clean fenced blocks, and when generating a browser app include a runnable HTML preview.'
         : '',
     ]
       .filter(Boolean)
@@ -896,7 +901,7 @@ app.post('/api/coding', async (req, res) => {
         contents: fullPrompt,
         config: {
           systemInstruction:
-            'You are NEXORA AI Principal Software & Game Engineer. Write clean, bug-free, production-quality code with clear explanations and fenced Markdown code blocks.',
+            'You are NEXORA AI Principal Software & Game Engineer. Write complete, bug-free, production-quality multi-file code (never stubs, never HTML/CSS-only when JS logic is needed) with clear fenced Markdown code blocks.',
           ...(modelName === TEXT_MODEL
             ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
             : {}),
@@ -2451,6 +2456,11 @@ function extractServerGameHtml(rawText: string): string {
     );
   }
 
+  // Never leave CSS backdrop-filter over active WebGL/2D canvases (prevents headless/mobile compositor stalls)
+  if (/three|<canvas/i.test(text)) {
+    text = text.replace(/(?:-webkit-)?backdrop-filter\s*:[^;}{]+;?/gi, '');
+  }
+
   return text.trim();
 }
 
@@ -2469,6 +2479,248 @@ function extractServerGameMeta(
   };
 }
 
+const VALID_SUB_ARCHETYPES = new Set([
+  'open_world_gta',
+  'supercar',
+  'open_world_drive',
+  'fps_shooter',
+  'space_shooter',
+  'tank_war',
+  'zombie_survival',
+  'horror_survival',
+  'knight_duel',
+  'soccer',
+  'basketball',
+  'cricket',
+  'flight_sim',
+  'parkour',
+  'maze_puzzle',
+  'voxel_sandbox',
+  'sandbox_world',
+]);
+
+const VALID_BIOMES = new Set([
+  'city',
+  'coastal',
+  'forest',
+  'desert',
+  'space',
+  'stadium',
+  'colosseum',
+  'cyber_grid',
+  'snow_peak',
+]);
+
+const VALID_THEME_MODES = new Set([
+  'daylight',
+  'sunset',
+  'neon_night',
+  'cyber',
+  'studio_light',
+  'studio_dark',
+  'emerald',
+]);
+
+const VALID_WEATHERS = new Set(['clear', 'rain', 'snow', 'mist']);
+
+const VALID_CAMERAS = new Set([
+  'Third-Person',
+  'Chase Cam',
+  'First-Person',
+  'Isometric 3D',
+]);
+
+const SUB_TO_CATEGORY: Record<string, string> = {
+  open_world_gta: 'sandbox',
+  supercar: 'racing',
+  open_world_drive: 'racing',
+  fps_shooter: 'shooter',
+  space_shooter: 'shooter',
+  tank_war: 'shooter',
+  zombie_survival: 'survival',
+  horror_survival: 'survival',
+  knight_duel: 'fighting',
+  soccer: 'sports',
+  basketball: 'sports',
+  cricket: 'sports',
+  flight_sim: 'simulator',
+  parkour: 'platformer',
+  maze_puzzle: 'puzzle',
+  voxel_sandbox: 'sandbox',
+  sandbox_world: 'sandbox',
+};
+
+app.post('/api/game-director', async (req, res) => {
+  const {
+    prompt = '',
+    cameraView = 'Auto',
+    difficulty = 'Balanced',
+    previousState = null,
+  } = req.body as {
+    prompt?: string;
+    cameraView?: string;
+    difficulty?: string;
+    previousState?: Record<string, unknown> | null;
+  };
+
+  const cleanPrompt = (prompt || '').trim();
+  if (!cleanPrompt) {
+    res.status(400).json({ error: 'Prompt is required.' });
+    return;
+  }
+
+  const normalizedDiff: 'Relaxed' | 'Balanced' | 'Hardcore' =
+    difficulty === 'Relaxed' || difficulty === 'Hardcore' ? difficulty : 'Balanced';
+  const baseParsed = parseUniversalPrompt(cleanPrompt, 'threejs', 'game', normalizedDiff);
+
+  try {
+    const ai = getGeminiClient();
+    const systemPrompt = `You are the Lead 3D Game & World Director for an ultra-realistic Three.js + Sketchfab engine.
+Interpret the user's prompt in ANY language (English, Hindi, Hinglish, Spanish, French, Arabic, Japanese, etc.) and output ONLY a compact JSON blueprint choosing the ideal AAA 3D world configuration.
+
+ALLOWED ENUMS:
+- subArchetype: "open_world_gta" | "supercar" | "open_world_drive" | "fps_shooter" | "space_shooter" | "tank_war" | "zombie_survival" | "horror_survival" | "knight_duel" | "soccer" | "basketball" | "cricket" | "flight_sim" | "parkour" | "maze_puzzle" | "voxel_sandbox" | "sandbox_world"
+- worldBiome: "city" | "coastal" | "forest" | "desert" | "space" | "stadium" | "colosseum" | "cyber_grid" | "snow_peak"
+- themeMode: "daylight" | "sunset" | "neon_night" | "cyber" | "emerald"
+- weather: "clear" | "rain" | "snow" | "mist"
+- cameraView: "Third-Person" | "Chase Cam" | "First-Person" | "Isometric 3D"
+
+RULES:
+- Pick rich atmospheric hex colors ("primaryColor", "accentColor") that match the exact vibe requested (e.g. Vice City sunset pink/cyan, Mumbai monsoon slate/amber, Dark horror crimson/teal, Cricket emerald/gold).
+- Write "title" (2-5 punchy words) and "summary" (1-2 clear sentences describing the custom world, vehicles, enemies & mission).
+- Provide "customAssetQueries" with short English Sketchfab search phrases (2-4 words each) for:
+  * "vehicle" (e.g. "sports car low poly", "police car low poly", "pirate ship low poly", "fighter jet low poly", "motorcycle low poly")
+  * "enemy" (e.g. "police car low poly", "zombie low poly", "dark knight low poly", "alien spaceship low poly")
+  * "prop" (e.g. "palm tree low poly", "treasure chest low poly", "street lamp low poly")
+- If previousState is provided and this is a visual/gameplay tweak, preserve the core subArchetype unless user asks for a brand-new genre.`;
+
+    const userContent = previousState
+      ? `Previous 3D World State: ${JSON.stringify({
+          title: previousState.title,
+          subArchetype: previousState.subArchetype,
+          worldBiome: previousState.worldBiome,
+          themeMode: previousState.themeMode,
+          weather: previousState.weather,
+        })}\nUser Request (${cameraView}, ${normalizedDiff}): ${cleanPrompt}`
+      : `New 3D Request (${cameraView}, ${normalizedDiff}): ${cleanPrompt}`;
+
+    const candidates = [TEXT_MODEL, 'gemini-3.1-flash-lite'];
+    let rawJsonText = '';
+
+    for (const model of candidates) {
+      try {
+        const resp = await ai.models.generateContent({
+          model,
+          contents: userContent,
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: 'application/json',
+            abortSignal: AbortSignal.timeout(14000),
+            maxOutputTokens: 1024,
+            ...(model === TEXT_MODEL
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              : {}),
+          },
+        });
+        if (resp.text && resp.text.trim().length > 10) {
+          rawJsonText = resp.text.trim();
+          break;
+        }
+      } catch (err) {
+        const { status } = extractErrorInfo(err);
+        if (status === 401 || status === 403) throw err;
+      }
+    }
+
+    let parsedJson: Record<string, unknown> = {};
+    if (rawJsonText) {
+      const cleaned = rawJsonText
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      parsedJson = JSON.parse(cleaned) as Record<string, unknown>;
+    }
+
+    const subArchetype =
+      typeof parsedJson.subArchetype === 'string' && VALID_SUB_ARCHETYPES.has(parsedJson.subArchetype)
+        ? parsedJson.subArchetype
+        : baseParsed.subArchetype;
+
+    const worldBiome =
+      typeof parsedJson.worldBiome === 'string' && VALID_BIOMES.has(parsedJson.worldBiome)
+        ? parsedJson.worldBiome
+        : baseParsed.worldBiome;
+
+    const themeMode =
+      typeof parsedJson.themeMode === 'string' && VALID_THEME_MODES.has(parsedJson.themeMode)
+        ? parsedJson.themeMode
+        : baseParsed.themeMode;
+
+    const weather =
+      typeof parsedJson.weather === 'string' && VALID_WEATHERS.has(parsedJson.weather)
+        ? parsedJson.weather
+        : baseParsed.weather;
+
+    const chosenCamera =
+      cameraView !== 'Auto' && VALID_CAMERAS.has(cameraView)
+        ? cameraView
+        : typeof parsedJson.cameraView === 'string' && VALID_CAMERAS.has(parsedJson.cameraView)
+          ? parsedJson.cameraView
+          : baseParsed.cameraView;
+
+    const hexRx = /^#[0-9a-fA-F]{6}$/;
+    const primaryColor =
+      typeof parsedJson.primaryColor === 'string' && hexRx.test(parsedJson.primaryColor)
+        ? parsedJson.primaryColor
+        : baseParsed.primaryColor;
+    const accentColor =
+      typeof parsedJson.accentColor === 'string' && hexRx.test(parsedJson.accentColor)
+        ? parsedJson.accentColor
+        : baseParsed.accentColor;
+
+    const rawQueries =
+      parsedJson.customAssetQueries && typeof parsedJson.customAssetQueries === 'object'
+        ? (parsedJson.customAssetQueries as Record<string, unknown>)
+        : {};
+
+    res.json({
+      title:
+        typeof parsedJson.title === 'string' && parsedJson.title.trim().length > 1
+          ? parsedJson.title.trim().slice(0, 60)
+          : baseParsed.title,
+      aiDirectedSummary:
+        typeof parsedJson.summary === 'string' && parsedJson.summary.trim().length > 6
+          ? parsedJson.summary.trim().slice(0, 260)
+          : undefined,
+      category: (subArchetype && SUB_TO_CATEGORY[subArchetype]) || baseParsed.category,
+      subArchetype,
+      worldBiome,
+      themeMode,
+      weather,
+      cameraView: chosenCamera,
+      primaryColor,
+      accentColor,
+      playerSpeed:
+        typeof parsedJson.playerSpeed === 'number' && Number.isFinite(parsedJson.playerSpeed)
+          ? Math.min(38, Math.max(14, Math.round(parsedJson.playerSpeed)))
+          : baseParsed.playerSpeed,
+      enemyCount:
+        typeof parsedJson.enemyCount === 'number' && Number.isFinite(parsedJson.enemyCount)
+          ? Math.min(14, Math.max(3, Math.round(parsedJson.enemyCount)))
+          : baseParsed.enemyCount,
+      customAssetQueries: {
+        vehicle: typeof rawQueries.vehicle === 'string' ? rawQueries.vehicle.slice(0, 60) : undefined,
+        enemy: typeof rawQueries.enemy === 'string' ? rawQueries.enemy.slice(0, 60) : undefined,
+        prop: typeof rawQueries.prop === 'string' ? rawQueries.prop.slice(0, 60) : undefined,
+      },
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
 app.post('/api/game', async (req, res) => {
   const {
     prompt = '',
@@ -2477,9 +2729,9 @@ app.post('/api/game', async (req, res) => {
     difficulty = 'Balanced',
     previousHtml = '',
     previousFiles = [],
-    engine = 'threejs',
-    creationKind = 'game',
-    speedMode = 'fast',
+    engine: rawEngine = 'auto',
+    creationKind: rawCreationKind = 'auto',
+    speedMode = 'quality',
     stream = false,
   } = req.body as {
     prompt?: string;
@@ -2488,25 +2740,32 @@ app.post('/api/game', async (req, res) => {
     difficulty?: string;
     previousHtml?: string;
     previousFiles?: StudioScriptFile[];
-    engine?: GameTargetEngine;
-    creationKind?: StudioCreationMode;
+    engine?: GameTargetEngine | 'auto';
+    creationKind?: StudioCreationMode | 'auto';
     speedMode?: 'fast' | 'quality';
     stream?: boolean;
   };
 
-  const targetEngine: GameTargetEngine =
-    engine === 'unity' || engine === 'roblox' || engine === 'blender' ? engine : 'threejs';
-  const targetMode: StudioCreationMode = creationKind === 'video3d' ? 'video3d' : 'game';
-
   const cleanPrompt = (prompt || '').trim();
   if (!cleanPrompt) {
-    res.status(400).json({ error: 'Please describe the 3D game or 3D video scene you want to build.' });
+    res.status(400).json({ error: 'Please describe the 3D game, 2D game, or website you want to build.' });
     return;
   }
 
+  const normalizedDiff: 'Relaxed' | 'Balanced' | 'Hardcore' =
+    difficulty === 'Relaxed' || difficulty === 'Hardcore' ? difficulty : 'Balanced';
+  const parsedIntent = parseUniversalPrompt(
+    cleanPrompt,
+    rawEngine,
+    rawCreationKind,
+    normalizedDiff
+  );
+
+  const targetEngine: GameTargetEngine = parsedIntent.engine;
+  const targetMode: StudioCreationMode = parsedIntent.kind;
   const cameraView =
     !rawCameraView || rawCameraView === 'Auto'
-      ? inferAutoGameCamera(cleanPrompt)
+      ? parsedIntent.cameraView || inferAutoGameCamera(cleanPrompt)
       : rawCameraView;
 
   let sseStarted = false;
@@ -2516,24 +2775,31 @@ app.post('/api/game', async (req, res) => {
 
   try {
     const ai = getGeminiClient();
-    const isFastMode = speedMode !== 'quality';
+    const isFastMode = speedMode === 'fast';
     const hasCustomAtmosphere = Boolean(atmosphere && atmosphere !== 'Auto');
     const fallbackTitle =
+      parsedIntent.title ||
       cleanPrompt.replace(/\s+/g, ' ').trim().slice(0, 46) ||
-      (targetMode === 'video3d' ? '3D Cinematic Scene' : '3D Arena Game');
+      (targetMode === 'webapp'
+        ? 'Interactive Web Studio'
+        : targetMode === 'game2d'
+          ? '2D Arcade Game'
+          : targetMode === 'video3d'
+            ? '3D Cinematic Scene'
+            : '3D Arena Game');
 
     const modelCandidates = [TEXT_MODEL, 'gemini-3.1-flash-lite'];
-    const thinkingLevel = isFastMode ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM;
-    const timeoutMs = isFastMode ? 48000 : 85000;
-    const maxOutputTokens = isFastMode ? 12288 : 16384;
+    const thinkingLevel = ThinkingLevel.LOW;
+    const timeoutMs = isFastMode ? 28000 : 38000;
+    const maxOutputTokens = 16384;
     const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
 
     /* ---------- NON-WEB ENGINES: UNITY C# | ROBLOX LUAU | BLENDER PYTHON ---------- */
-    if (targetEngine !== 'threejs') {
+    if (targetEngine === 'unity' || targetEngine === 'roblox' || targetEngine === 'blender') {
       const engineSpec = getEngineSpec(targetEngine);
       const isRefinement = Array.isArray(previousFiles) && previousFiles.length > 0;
 
-      const engineInstructions: Record<Exclude<GameTargetEngine, 'threejs'>, string> = {
+      const engineInstructions: Record<'unity' | 'roblox' | 'blender', string> = {
         unity:
           targetMode === 'video3d'
             ? `Target Engine: UNITY ENGINE (C# · URP / HDRP Compatible).
@@ -2573,15 +2839,13 @@ Deliver complete executable Blender Python scripts separated STRICTLY by === FIL
 - scripts/build_game_world.py (clears scene, procedurally sculpts hero model, modular track/arena environment, PBR Principled BSDF materials, COL_* AABB collision proxies, empty spawn markers, lighting rig, and automatic .glb GLTF export helper ready for Unity/Three.js/Godot)
 - scripts/game_logic_controller.py (clean Python frame-delta gameplay/animation loop & physics rig controller for UPBGE / interactive Blender viewport playback)
 - README_BLENDER.md (optional Blender 4.x reference notes)`,
-        canvas2d: `Target Engine: HTML5 2D CANVAS. Deliver complete single-file index.html under === FILE: index.html === with delta-time loop, touch joystick, and Web Audio SFX.`,
-        webapp: `Target Engine: FULL WEB APP. Deliver complete single-file index.html under === FILE: index.html === with responsive UI and localStorage state.`,
       };
 
       const multiSystemInstruction = `You are a Principal 3D Engine Architect specializing in ${engineSpec.label}.
 STRICT OUTPUT CONTRACT:
 1. Start immediately with these exact 3 HTML-style metadata comment tags at the top of output:
 <!-- TITLE: Short Project Name -->
-<!-- SUMMARY: 1 concise sentence describing the 3D gameplay, characters, lighting mood, or camera motion (NEVER tell the user to paste code or publish to GitHub to view it) -->
+<!-- SUMMARY: 1 concise sentence describing the 3D gameplay, characters, lighting mood, or camera motion -->
 <!-- SETUP: 1 concise sentence summarizing scene architecture -->
 2. Then output each file strictly using this exact delimiter on its own line:
 === FILE: relative/path/to/file.ext ===
@@ -2598,7 +2862,7 @@ ${previousFiles
   .map((f) => `=== FILE: ${f.path} ===\n${f.content}`)
   .join('\n\n')
   .slice(0, 40000)}`
-        : `Generate a complete, ultra-realistic ${engineSpec.label} ${targetMode === 'video3d' ? '3D animation / video production' : 'playable 3D game'} project (${isFastMode ? 'concise & production-clean' : 'deep cinematic showcase'}):
+        : `Generate a complete, ultra-realistic ${engineSpec.label} ${targetMode === 'video3d' ? '3D animation / video production' : 'playable 3D game'} project:
 CONCEPT: "${cleanPrompt}"
 CAMERA: ${cameraView} | TUNING: ${difficulty} | LIGHTING: Auto-matched to world mood
 Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ... --> and emit complete files using === FILE: path === markers.`;
@@ -2696,6 +2960,7 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
           title: parsedProject.title,
           summary: parsedProject.summary,
           setupGuide: parsedProject.setupGuide,
+          projectState: parsedIntent,
           html: '',
           files: parsedProject.files,
         });
@@ -2744,17 +3009,128 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
         title: parsedProject.title,
         summary: parsedProject.summary,
         setupGuide: parsedProject.setupGuide,
+        projectState: parsedIntent,
         html: '',
         files: parsedProject.files,
       });
       return;
     }
 
-    /* ---------- WEB ENGINE: THREE.JS SINGLE-FILE PLAYABLE GAME OR 3D ANIMATED VIDEO ---------- */
-    const systemInstruction = `You are a Principal Three.js Graphics & 3D ${targetMode === 'video3d' ? 'Cinema Director' : 'Game Architect'} building ultra-realistic, physically-based single-file HTML5 ${targetMode === 'video3d' ? '3D animated video / cutscenes' : 'playable 3D games'}.
+    const isRefinement = Boolean(previousHtml && previousHtml.trim().length > 200);
+    const atmosphereInstruction = hasCustomAtmosphere
+      ? `Match lighting and sky to ${atmosphere}.`
+      : `Match background, palette, lighting, and atmosphere strictly to "${cleanPrompt}" (${parsedIntent.worldBiome} / ${parsedIntent.themeMode}).`;
+
+    let systemInstruction = '';
+    let userPrompt = '';
+
+    if (targetEngine === 'webapp') {
+      const isFullStackReq = Boolean(parsedIntent.isFullStack || parsedIntent.subArchetype === 'fullstack_app');
+      /* ---------- BESPOKE MULTI-FILE WEBSITE / FULL-STACK EXPRESS+SQLITE WEB APP ---------- */
+      systemInstruction = isFullStackReq
+        ? `You are a Principal Full-Stack Web Architect building complete, runnable Express + SQLite + HTML5/CSS/JS web applications.
+STRICT OUTPUT CONTRACT:
+1. Start with these exact 2 HTML metadata comments:
+<!-- TITLE: Short Full-Stack App Name -->
+<!-- SUMMARY: 1 concise sentence describing the full-stack Express API, SQLite schema, and client UI -->
+2. Emit complete separated files STRICTLY using these exact headers (ZERO markdown code fences around file bodies and ZERO TODO placeholders):
+=== FILE: index.html ===
+(semantic HTML5 linking styles/main.css and <script src="src/app.js"></script>, featuring a crisp 3-zone top bar, KPI summary cards, interactive <canvas width="840" height="170"> analytics chart, create/edit drawer form, search/status filters, and live record list)
+=== FILE: styles/main.css ===
+(refined 60-30-10 color hierarchy, responsive Grid/Flexbox, Plus Jakarta Sans + JetBrains Mono tabular-nums typography, clean mobile layout at 390px)
+=== FILE: src/app.js ===
+(COMPLETE client JavaScript performing real fetch('/api/...') GET/POST/PUT/DELETE calls to Express endpoints, rendering records, updating Canvas chart, handling errors gracefully)
+=== FILE: server/app.js ===
+(COMPLETE Express v4 CommonJS server with cors(), express.json(), static serving, GET /api/health, GET /api/stats, GET/POST/PUT/PATCH/DELETE /api/<resource>, error middleware, listening on process.env.PORT || 3000)
+=== FILE: server/db.js ===
+(COMPLETE better-sqlite3 initializer enabling WAL mode and executing db/schema.sql if tables do not exist yet)
+=== FILE: db/schema.sql ===
+(CREATE TABLE IF NOT EXISTS <table_name> (...); followed by explicit flat INSERT INTO <table_name> (...) VALUES (...), (...); with 4-6 realistic seed rows!)
+=== FILE: package.json ===
+(valid JSON with "start": "node server/app.js" and dependencies "better-sqlite3", "cors", "express")
+=== FILE: README.md ===
+(concise local setup: npm install && npm start)
+3. CRITICAL COMPATIBILITY: Keep client fetch('/api/...') paths simple and consistent with db/schema.sql table names so both live browser preview and local Node Express+SQLite run with ZERO errors.`
+        : `You are a Principal Frontend Design Engineer (Vercel / Linear / Stripe-caliber editorial craft).
+Build a COMPLETE, STUNNING, 100% FUNCTIONAL interactive website or web application separated cleanly into organized folders and files.
+STRICT OUTPUT CONTRACT:
+1. Start with these exact 2 HTML metadata comments:
+<!-- TITLE: Short App/Site Name -->
+<!-- SUMMARY: 1 concise sentence describing what was built -->
+2. Then emit separated files STRICTLY using these headers (ZERO markdown fences around file bodies):
+=== FILE: index.html ===
+(semantic HTML5 linking styles/main.css and <script src="src/app.js"></script> cleanly, with a crisp 3-zone top navigation bar)
+=== FILE: styles/main.css ===
+(complete 60-30-10 domain palette, responsive CSS Grid/Flexbox, typography with tabular-nums, crisp surface elevation)
+=== FILE: src/app.js ===
+(COMPLETE, rich working JavaScript logic powering every button, category tabs, cart/drawer state, search filter, calculations, Canvas charts/art, Web Audio synth, and validated form submissions — NEVER leave HTML/CSS without real JavaScript!)
+Optional helper modules under src/*.js if helpful, linked via <script> or type="module".
+3. VISUAL & DESIGN DISCIPLINE (ZERO GENERIC PLACEHOLDERS):
+   - NEVER output a generic metric box boilerplate or broken external image URLs! Generate all hero artwork, icons, and product illustrations directly as crisp inline SVGs, CSS gradients, or Canvas artwork (never draw spinners inside cards).
+   - Zero unclickable dead buttons, zero System Logs, zero TODO comments.
+4. REAL INTERACTIVITY:
+   - Guard all DOM queries and wrap localStorage/sessionStorage reads/writes in try/catch (preview runs in a sandboxed iframe where storage may throw SecurityError) so there are ZERO runtime console errors.`;
+
+      const existingWebFiles =
+        Array.isArray(previousFiles) && previousFiles.length > 0
+          ? previousFiles.map((f) => `=== FILE: ${f.path} ===\n${f.content}`).join('\n\n')
+          : previousHtml;
+
+      userPrompt = isRefinement
+        ? `Update this multi-file HTML5 ${isFullStackReq ? 'full-stack Express + SQLite' : 'website/web'} app per USER REQUEST: "${cleanPrompt}". Return ALL updated files separated strictly by === FILE: path === markers.
+
+EXISTING PROJECT:
+${existingWebFiles.slice(0, 42000)}`
+        : isFullStackReq
+          ? `Build a complete, bespoke full-stack Express API + SQLite database web application for:
+USER REQUEST: "${cleanPrompt}"
+DETECTED DOMAIN: ${parsedIntent.title}
+ATMOSPHERE: ${atmosphereInstruction}
+Remember: Emit === FILE: index.html ===, === FILE: styles/main.css ===, === FILE: src/app.js ===, === FILE: server/app.js ===, === FILE: server/db.js ===, === FILE: db/schema.sql ===, === FILE: package.json ===, and === FILE: README.md ===.`
+          : `Design and build a complete, bespoke, deeply interactive multi-file website / web application for:
+USER REQUEST: "${cleanPrompt}"
+DETECTED INTENT: ${parsedIntent.subArchetype} (${parsedIntent.title})
+ATMOSPHERE: ${atmosphereInstruction}
+Remember: Emit === FILE: index.html ===, === FILE: styles/main.css ===, and complete interactive JavaScript in === FILE: src/app.js === (plus optional src/*.js modules). Never omit working JS logic.`;
+    } else if (targetEngine === 'canvas2d') {
+      /* ---------- BESPOKE MULTI-FILE HTML5 2D ARCADE GAME ---------- */
+      systemInstruction = `You are a Principal HTML5 2D Game Developer building lush, responsive 60 FPS multi-file Canvas 2D arcade games.
+STRICT OUTPUT CONTRACT:
+1. Start with:
+<!-- TITLE: Short Game Name -->
+<!-- SUMMARY: 1 concise sentence describing the 2D gameplay -->
+2. Then emit separated files STRICTLY using these headers (ZERO markdown fences):
+=== FILE: index.html ===
+(links styles/arcade.css, includes <canvas id="game-canvas">, HUD, overlays, mobile touch pad, and <script src="src/game.js"></script>)
+=== FILE: styles/arcade.css ===
+(complete styling — NEVER use CSS backdrop-filter anywhere!)
+=== FILE: src/game.js ===
+(COMPLETE 60 FPS Canvas 2D engine, multi-layer parallax scenic backdrop, detailed multi-part sprites, particle bursts, AABB/circle collisions, Web Audio SFX, keyboard + touch joystick/buttons)
+Optional src/levels.js or src/audio.js loaded before src/game.js.
+3. WORLD & VISUAL ART DIRECTION (ZERO PLAIN SQUARES):
+   - Render a multi-layer parallax scenic backdrop on the <canvas> matched specifically to "${cleanPrompt}" (sky gradient, stars/clouds/sun/nebula, distant skyline/mountains/trees, crisp ground/road).
+   - Draw multi-part detailed sprites with gradients, shadows, highlights, articulated motion, particle bursts, and screen shake — NEVER plain single-color rectangles!`;
+
+      const existing2dFiles =
+        Array.isArray(previousFiles) && previousFiles.length > 0
+          ? previousFiles.map((f) => `=== FILE: ${f.path} ===\n${f.content}`).join('\n\n')
+          : previousHtml;
+
+      userPrompt = isRefinement
+        ? `Update this multi-file HTML5 Canvas 2D game per USER REQUEST: "${cleanPrompt}". Return ALL updated files separated strictly by === FILE: path === markers.
+
+EXISTING PROJECT:
+${existing2dFiles.slice(0, 42000)}`
+        : `Build a complete, high-craft 60 FPS multi-file HTML5 Canvas 2D game for:
+CONCEPT: "${cleanPrompt}"
+THEME: ${atmosphereInstruction}
+Remember: Emit === FILE: index.html ===, === FILE: styles/arcade.css ===, and complete JS gameplay loop in === FILE: src/game.js ===.`;
+    } else {
+      /* ---------- WEB ENGINE: THREE.JS ULTRA-REALISTIC 3D GAME OR 3D ANIMATED VIDEO ---------- */
+      systemInstruction = `You are a Principal Three.js Graphics & 3D ${targetMode === 'video3d' ? 'Cinema Director' : 'Game Architect'} crafting bespoke, ultra-realistic, physically-based single-file HTML5 ${targetMode === 'video3d' ? '3D animated movies' : 'playable 3D games'}.
 STRICT OUTPUT CONTRACT:
 1. Output ONLY a single complete runnable HTML5 document starting with <!DOCTYPE html> and ending with </html>. Zero prose or markdown fences.
-2. Include <title>Short Project Name</title> and <!-- SUMMARY: 1 concise sentence describing ${targetMode === 'video3d' ? '3D animation scene/camera' : 'gameplay/changes'} --> inside <head>.
+2. Include <title>Short Project Name</title> and <!-- SUMMARY: 1 concise sentence describing ${targetMode === 'video3d' ? '3D animation scene/camera' : 'gameplay, characters, and world'} --> inside <head>.
 3. Load Three.js strictly via this importmap in <head> (zero external image/audio/gltf URLs):
 <script type="importmap">
 {
@@ -2772,63 +3148,171 @@ Import ONLY valid r170 modules:
 NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).appendChild — ALWAYS mount the renderer canvas directly via:
   document.body.appendChild(renderer.domElement);
 
-4. ULTRA-REALISTIC PBR & SCULPTURAL 3D ART DIRECTION — ZERO BLOCKY GAMES:
-   - COORDINATE AXIS CONTRACT: Always build +Y up, -Z forward, +X right! Set mesh.position.set(x,y,z) BEFORE calling parent.add(mesh) — NEVER pass a Vector3 into .add(). Never mutate variables declared with const.
-   - ZERO BLOCKY SHAPES (BANNED: BoxGeometry anywhere in heroes, vehicles, obstacles, trees, or rocks — use ExtrudeGeometry/CylinderGeometry/CapsuleGeometry/LatheGeometry/SphereGeometry!):
-     * Build multi-part root THREE.Group assemblies at y=0 with all sub-meshes added directly to the root group so parts NEVER float.
-     * Sculpted vehicles, characters, rocks (IcosahedronGeometry/DodecahedronGeometry), trees, curved streetlamps, glowing beacons, and architectural props.
-   - PHYSICALLY BASED MATERIALS, LIGHTS & REFLECTIONS (PREVENT WHITE GROUND WASHOUT):
+4. ULTRA-REALISTIC SCULPTED ART DIRECTION — ZERO BLOCKY "DUCK" FIGURES:
+   - COORDINATE AXIS CONTRACT: +Y up, -Z forward, +X right! Set mesh.position.set(x,y,z) BEFORE parent.add(mesh) — NEVER pass a Vector3 into .add().
+   - ZERO BLOCKY DUCKS/CUBES:
+     * NEVER build humans from a wide cube chest with detached floating arms! Build an athletic hierarchical THREE.Group skeleton at y=0: tapered CylinderGeometry torso (wider shoulders, narrower waist), spherical deltoid shoulder joints cleanly connecting upper arms + forearms + hands, sculpted neck/head/hair/visor, and tapered CylinderGeometry thighs/calves + rounded footwear! Animate smooth sine-wave walk/run/idle breathing/aiming/attacking cycles!
+     * For vehicles/ships/dragons/tanks/creatures: assemble 6-14 sculpted multi-part THREE.Group components (ExtrudeGeometry/LatheGeometry/CylinderGeometry/SphereGeometry/TorusGeometry wheels) with varied roughness/metalness, headlights, taillights, and rotating wheels/rotors!
+     * ALWAYS place a soft radial gradient contact shadow disc at y = 0.025 directly underneath every hero, vehicle, and enemy so nothing EVER looks like it floats in mid-air!
+   - PHYSICALLY BASED MATERIALS, SEAMLESS fBm TEXTURES & TERRAIN:
      const pmrem = new THREE.PMREMGenerator(renderer);
      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-     scene.environmentIntensity = 0.6;
-     ALWAYS add HemisphereLight(skyHex, groundHex, 0.75) AND DirectionalLight(sunHex, 1.45) positioned at (18, 28, 12)!
-     CRITICAL: On ground/roads NEVER use clearcoat/MeshPhysicalMaterial — ALWAYS use MeshStandardMaterial({ map: groundTex, roughness: 0.86, metalness: 0.04, envMapIntensity: 0.25 })! Keep toneMappingExposure = 0.92.
-   - RICH CanvasTexture TERRAIN with colorSpace = THREE.SRGBColorSpace, RepeatWrapping, anisotropy: 4.
+     scene.environmentIntensity = 0.55;
+     ALWAYS add HemisphereLight(skyHex, groundHex, 0.82) AND DirectionalLight(sunHex, 1.6) with castShadow = !isSoftwareGl!
+     CRITICAL: On ground/roads NEVER use clearcoat/MeshPhysicalMaterial and NEVER paint blocky grid squares or loud cyan/yellow neon checks! Generate seamless tileable 2D value-noise fBm procedural 512x512 CanvasTextures (grass blades, sedimentary rock, aggregate asphalt, vertical bark, dark tinted glass facades) with SRGBColorSpace, RepeatWrapping, anisotropy: 4, MeshStandardMaterial({ map: groundTex, roughness: 0.88, metalness: 0.03, envMapIntensity: 0.14 }). Keep toneMappingExposure = 0.92.
 
-5. AUTO-MATCHED SKY DOME, CAMERA FRAMING & RENDERER (${isFastMode ? '~270-340' : '~340-430'} lines, zero "// TODO", never truncate):
-   - AUTO-MATCHED SKY DOME (NEVER BLACK SKY, FAR = 1000): Create PerspectiveCamera(60, innerWidth / innerHeight, 0.2, 1000). Match Sky Dome SphereGeometry(420, 32, 20) (BackSide, depthWrite:false, gradient CanvasTexture) + scene.background + Fog(horizonHex, 70, 260) strictly to mood.
-   - RENDERER: Check software WebGL safely (const isSoftwareGl = (() => { try { const c=document.createElement('canvas'); const g=c.getContext('webgl2')||c.getContext('webgl'); if(!g) return true; const e=g.getExtension('WEBGL_debug_renderer_info'); const r=String(g.getParameter(e?e.UNMASKED_RENDERER_WEBGL:g.RENDERER)); g.getExtension('WEBGL_lose_context')?.loseContext(); return /SwiftShader|llvmpipe|softpipe|Software/i.test(r); } catch { return false; } })();). Configure WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' }), outputColorSpace = THREE.SRGBColorSpace, toneMapping = THREE.ACESFilmicToneMapping, toneMappingExposure = 0.92, shadowMap.enabled = !isSoftwareGl (PCFSoftShadowMap), setPixelRatio(isSoftwareGl ? 1 : Math.min(devicePixelRatio, 2)), renderer.setSize(window.innerWidth, window.innerHeight), and document.body.appendChild(renderer.domElement). Keep HUD/controls at z-index: 20.
+5. VOLUMETRIC CLOUD SKY DOME, DISTANT MOUNTAINS & RENDERER:
+   - AUTO-MATCHED SKY DOME & DISTANT HORIZON (NEVER BLACK SKY unless space/night, FAR = 520): Create PerspectiveCamera(58, innerWidth / innerHeight, 0.2, 520). Render an equirectangular 1024x512 procedural Sky Dome SphereGeometry(440, 32, 20) (BackSide, depthWrite:false, atmospheric gradient + multi-layered soft painted cumulus clouds) + 48+ segment distant mountain silhouette ring around the arena perimeter + scene.background + FogExp2(horizonHex, 0.0045) strictly matched to "${cleanPrompt}".
+   - RENDERER: Check software WebGL safely (isSoftwareGl). Configure WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' }), outputColorSpace = THREE.SRGBColorSpace, toneMapping = THREE.ACESFilmicToneMapping, toneMappingExposure = 0.92, shadowMap.enabled = !isSoftwareGl, setPixelRatio(isSoftwareGl ? 1 : Math.min(devicePixelRatio, 2)), renderer.setSize(window.innerWidth, window.innerHeight), document.body.appendChild(renderer.domElement). Keep HUD/controls at z-index: 20.
+   - NEVER use CSS backdrop-filter or backdrop-blur anywhere!
 
 6. ${
-      targetMode === 'video3d'
-        ? `CINEMATIC 3D ANIMATION & TIMELINE CONTROLS:
+        targetMode === 'video3d'
+          ? `CINEMATIC 3D ANIMATION & TIMELINE CONTROLS:
    - Auto-play immediately with continuous dynamic animated actors/vehicles, weather/particle effects, and smooth multi-angle camera choreography (${cameraView} + spline tracking/orbit cuts).
    - Provide a sleek dark bottom playback bar (z-index: 20) with Play/Pause, Restart, Camera Cut toggle, Time progress readout, and timeline scrubber (<input type="range">), plus lazy Web Audio ambient synth/SFX on user click.`
-        : `IMMEDIATE LIVE PLAYABILITY, SLEEK HUD, CONTROLS & PHYSICS:
-   - Spawn player on a clear wide path facing -Z forward with initial cruise velocity (if racing/runner), >= 45 units clearance ahead, and a 2.5s collision grace period. Never show a blocking Start screen.
-   - SLEEK DARK HUD CSS (no CSS backdrop-filter over canvas): Include top-left Score/Speed badge, top-right Mute button, bottom-left translucent circular virtual thumbstick (pointerdown/pointermove/pointerup + setPointerCapture), and bottom-right styled Action/Boost button alongside WASD/Arrows/Space/R. Show Game Over overlay with Restart button ONLY on defeat.
+          : `GAMEPLAY-FIRST PLAYABILITY, NON-OVERLAPPING TOUCH HUD & PHYSICS:
+   - Make gameplay deeply faithful to "${cleanPrompt}" (e.g., if GTA/open-world: spawn player in a detailed city plaza right beside drivable sculpted sports cars, enter/exit car with F/CAR button, chase/evade cop cars, collect cash, minimap radar; if racing: multi-lane track with rival cars, nitro boost, drifting, speed HUD; if shooter/survival: aiming crosshair, projectile tracers, articulated enemies with knockback; if fantasy/dragon/parkour/sports: custom arena, mechanics, and animations matching the exact prompt!).
+   - SLEEK DARK COMPACT HUD CSS (NO backdrop-filter, NO duplicate buttons!): Top-left Score/Stat/Health HUD, top-right Mute/Pause/Restart, bottom-left circular virtual thumbstick (pointerdown/pointermove/pointerup), bottom-right cleanly spaced Action buttons (NEVER place two JUMP buttons; on @media (max-width: 560px) scale HUD compactly and anchor .prompt-toast at top: 68px; left: 10px so it NEVER overlaps AIM/JUMP/CAR/FIRE buttons; desktop bottom: 196px!).
    - Lazy AudioContext SFX inside first gesture + THREE.Box3 AABB collisions + clamped delta-time loop (Math.min(clock.getDelta(), 0.05)) + resize & webglcontextlost handlers.`
-    }`;
+      }`;
 
-    const isRefinement = Boolean(previousHtml && previousHtml.trim().length > 200);
-    const atmosphereInstruction = hasCustomAtmosphere
-      ? `Match lighting and sky to ${atmosphere}.`
-      : 'Automatically choose a gradient Sky Dome, scene.background, Fog (70..260), key light, hemisphere fill, and practical lamps/emissives to fit the scene mood naturally.';
-    const userPrompt = isRefinement
-      ? `Modify the existing ultra-realistic Three.js 3D HTML ${targetMode === 'video3d' ? 'animation' : 'game'} below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}). ${atmosphereInstruction}
-Ensure <script type="module">, document.body.appendChild(renderer.domElement), renderer.setSize(innerWidth, innerHeight), new THREE.PMREMGenerator(renderer), HemisphereLight + DirectionalLight, sculpted root THREE.Group meshes (zero BoxGeometry anywhere), dark MeshStandardMaterial(envMapIntensity:0.25, roughness:0.86) ground, auto-matched gradient Sky Dome, camera far=1000, sleek dark HUD controls, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
+      userPrompt = isRefinement
+        ? `Modify the existing ultra-realistic Three.js 3D HTML ${targetMode === 'video3d' ? 'animation' : 'game'} below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}). ${atmosphereInstruction}
+Ensure <script type="module">, document.body.appendChild(renderer.domElement), sculpted multi-part THREE.Group rigs (NO blocky duck humans), grounded radial contact shadows, seamless fBm CanvasTexture ground (envMapIntensity: 0.14), volumetric cloud Sky Dome + mountain horizon, zero duplicate touch buttons, non-overlapping mobile HUD toast, zero backdrop-filter, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
 
 EXISTING HTML:
 ${previousHtml.slice(0, 42000)}`
-      : `Build a ${isFastMode ? 'richly sculpted (~270-340 lines)' : 'cinematic showcase (~340-420 lines)'}, ultra-realistic immediately running single-file Three.js ${targetMode === 'video3d' ? '3D cinematic animated video/cutscene' : 'playable 3D game'}:
+        : `Build a richly sculpted (~320-440 lines), ultra-realistic single-file Three.js ${targetMode === 'video3d' ? '3D cinematic animated video' : 'playable 3D game'} specifically crafted for:
 CONCEPT: "${cleanPrompt}"
-CAMERA: ${cameraView} | LIGHTING: Auto-match to scene world | TUNING: ${difficulty}
+CAMERA: ${cameraView} | ${atmosphereInstruction} | TUNING: ${difficulty}
 
-Mandatory checklist (zero BoxGeometry, zero floating parts, zero washed-out white ground):
+Mandatory checklist:
 - <script type="module"> at end of <body>, renderer.setSize(innerWidth, innerHeight), document.body.appendChild(renderer.domElement)
-- Sculpted multi-part hero/actors in root THREE.Group at y=0 with PBR clearcoat/metallic/roughness materials & emissive lights
-- Non-box sculpted scenery + streetlamps/props + HemisphereLight + DirectionalLight
-- Textured CanvasTexture ground/environment with MeshStandardMaterial({ roughness:0.86, envMapIntensity:0.25 }) + RoomEnvironment + ACESFilmicToneMapping (exposure 0.92)
-- Auto-matched gradient Sky Dome (r=420, camera far=1000) + scene.background + Fog(70..260)
-- Complete dark HUD controls + Math.min(clock.getDelta(), 0.05) loop + Web Audio SFX
+- Sculpted multi-part hero/actors/vehicles in root THREE.Group at y=0 (zero blocky ducks, connected shoulders, animated limbs/wheels, grounded soft contact shadow discs)
+- Rich thematic environment matching "${cleanPrompt}" (stepped buildings/sculpted trees/mountain horizon/roads/arenas, practical lights, collectibles, interactive mechanics)
+- Seamless fBm CanvasTexture ground with MeshStandardMaterial({ roughness:0.88, envMapIntensity:0.14 }) + RoomEnvironment + ACESFilmicToneMapping (exposure 0.92)
+- Volumetric cloud Sky Dome (r=440, camera far=520) + distant mountain ridge + scene.background + FogExp2
+- Complete non-overlapping dark HUD + compact mobile touch controls (no duplicate JUMP buttons, top-anchored toast on mobile, no backdrop-filter) + Math.min(clock.getDelta(), 0.05) loop + Web Audio SFX
 Start immediately with <!DOCTYPE html>.`;
+    }
 
-    const isValidGameHtml = (html: string) =>
-      html.toLowerCase().includes('<html') &&
-      html.toLowerCase().includes('</html>') &&
-      /three/i.test(html) &&
-      /requestAnimationFrame\s*\(/i.test(html) &&
-      !/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(html);
+    const stripEsModuleForCheck = (code: string) =>
+      code
+        .replace(/^\s*import\s+(?:type\s+)?(?:[\w*\s{},$]+\s+from\s+)?['"][^'"]+['"];?\s*$/gm, '')
+        .replace(/^\s*export\s+(?:default\s+)?(?=(?:async\s+)?function\b|const\b|let\b|var\b|class\b)/gm, '')
+        .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, '');
+
+    const parseAndValidateWebProject = (rawText: string): {
+      title: string;
+      summary: string;
+      setupGuide?: string;
+      html: string;
+      files: StudioScriptFile[];
+    } | null => {
+      if (!rawText || rawText.trim().length < 120) return null;
+
+      if (/^===\s*FILE:/m.test(rawText)) {
+        const parsedMulti = extractMultiFileProject(
+          rawText,
+          targetEngine,
+          targetMode,
+          fallbackTitle
+        );
+        const sanitizedFiles = parsedMulti.files.map((f) => {
+          if ((targetEngine === 'threejs' || targetEngine === 'canvas2d') && f.path.endsWith('.css')) {
+            return {
+              ...f,
+              content: f.content.replace(/(?:-webkit-)?backdrop-filter\s*:[^;}{]+;?/gi, ''),
+            };
+          }
+          return f;
+        });
+
+        const jsFiles = sanitizedFiles.filter((f) => f.path.endsWith('.js'));
+        const totalJsLen = jsFiles.reduce((acc, f) => acc + f.content.trim().length, 0);
+        if (totalJsLen < 120) return null;
+
+        for (const jf of jsFiles) {
+          try {
+            new Function(stripEsModuleForCheck(jf.content));
+          } catch {
+            return null;
+          }
+        }
+
+        const assembled = assembleModularFilesToHtml(sanitizedFiles);
+        const repairedHtml = extractServerGameHtml(assembled);
+        if (!repairedHtml || repairedHtml.length < 400) return null;
+        if (targetEngine === 'threejs') {
+          if (!/three/i.test(repairedHtml) || !/requestAnimationFrame\s*\(/i.test(repairedHtml)) return null;
+          if (/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(repairedHtml)) return null;
+        } else if (targetEngine === 'canvas2d') {
+          if (!/<canvas/i.test(repairedHtml) || !/getContext\s*\(\s*['"]2d['"]\s*\)/i.test(repairedHtml) || !/requestAnimationFrame\s*\(/i.test(repairedHtml)) {
+            return null;
+          }
+        }
+
+        const modular = ensureModularProjectFiles(
+          repairedHtml,
+          sanitizedFiles,
+          targetEngine,
+          targetMode,
+          parsedMulti.title
+        );
+        return {
+          title: parsedMulti.title,
+          summary: parsedMulti.summary,
+          setupGuide: parsedMulti.setupGuide || undefined,
+          html: modular.html,
+          files: modular.files,
+        };
+      }
+
+      const candidateHtml = extractServerGameHtml(rawText);
+      const low = candidateHtml.toLowerCase();
+      if (!low.includes('<html') || !low.includes('</html>')) return null;
+
+      if (targetEngine === 'threejs') {
+        if (!/three/i.test(candidateHtml) || !/requestAnimationFrame\s*\(/i.test(candidateHtml)) return null;
+        if (/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(candidateHtml)) return null;
+      } else if (targetEngine === 'canvas2d') {
+        if (!/<canvas/i.test(candidateHtml) || !/getContext\s*\(\s*['"]2d['"]\s*\)/i.test(candidateHtml) || !/requestAnimationFrame\s*\(/i.test(candidateHtml)) {
+          return null;
+        }
+      } else {
+        let totalInlineJs = 0;
+        const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = scriptRe.exec(candidateHtml)) !== null) {
+          const attrs = m[1] || '';
+          const code = (m[2] || '').trim();
+          if (!code || /\bsrc\s*=/i.test(attrs) || /type\s*=\s*['"]importmap['"]/i.test(attrs)) continue;
+          totalInlineJs += code.length;
+          try {
+            new Function(stripEsModuleForCheck(code));
+          } catch {
+            return null;
+          }
+        }
+        if (candidateHtml.length < 600 || totalInlineJs < 120) return null;
+      }
+
+      const meta = extractServerGameMeta(candidateHtml, fallbackTitle);
+      const modular = ensureModularProjectFiles(
+        candidateHtml,
+        undefined,
+        targetEngine,
+        targetMode,
+        meta.title
+      );
+      return {
+        title: meta.title,
+        summary: meta.summary,
+        html: modular.html,
+        files: modular.files,
+      };
+    };
 
     if (stream) {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -2837,7 +3321,7 @@ Start immediately with <!DOCTYPE html>.`;
       res.flushHeaders?.();
       sseStarted = true;
 
-      let extractedHtml = '';
+      let parsedWebOutput: ReturnType<typeof parseAndValidateWebProject> = null;
       let lastErr: unknown = null;
 
       for (const candidateModel of modelCandidates) {
@@ -2866,9 +3350,9 @@ Start immediately with <!DOCTYPE html>.`;
             }
           }
 
-          const candidateHtml = extractServerGameHtml(rawBuffer);
-          if (isValidGameHtml(candidateHtml)) {
-            extractedHtml = candidateHtml;
+          const candidate = parseAndValidateWebProject(rawBuffer);
+          if (candidate) {
+            parsedWebOutput = candidate;
             break;
           }
           if (!sentAny) continue;
@@ -2881,7 +3365,7 @@ Start immediately with <!DOCTYPE html>.`;
         }
       }
 
-      if (!extractedHtml && openRouterKey) {
+      if (!parsedWebOutput && openRouterKey) {
         let rawBuffer = '';
         try {
           await streamOpenAICompatibleChat({
@@ -2896,9 +3380,9 @@ Start immediately with <!DOCTYPE html>.`;
               sendSse({ text });
             },
           });
-          const candidateHtml = extractServerGameHtml(rawBuffer);
-          if (isValidGameHtml(candidateHtml)) {
-            extractedHtml = candidateHtml;
+          const candidate = parseAndValidateWebProject(rawBuffer);
+          if (candidate) {
+            parsedWebOutput = candidate;
             lastErr = null;
           }
         } catch (orErr) {
@@ -2906,31 +3390,32 @@ Start immediately with <!DOCTYPE html>.`;
         }
       }
 
-      if (!extractedHtml) {
+      if (!parsedWebOutput) {
         if (lastErr) throw lastErr;
         sendSse({
-          error: '3D Studio returned incomplete HTML. Try a clearer prompt or switch to Pro detail.',
+          error: 'Studio returned incomplete multi-file output. Please try again.',
           status: 502,
         });
         res.end();
         return;
       }
 
-      const meta = extractServerGameMeta(extractedHtml, fallbackTitle);
       sendSse({
         done: true,
-        engine: 'threejs',
+        engine: targetEngine,
         creationKind: targetMode,
-        title: meta.title,
-        summary: meta.summary,
-        html: extractedHtml,
-        files: [{ path: 'index.html', language: 'html', content: extractedHtml }],
+        title: parsedWebOutput.title,
+        summary: parsedWebOutput.summary,
+        setupGuide: parsedWebOutput.setupGuide,
+        projectState: parsedIntent,
+        html: parsedWebOutput.html,
+        files: parsedWebOutput.files,
       });
       res.end();
       return;
     }
 
-    let extractedHtml = '';
+    let parsedWebOutput: ReturnType<typeof parseAndValidateWebProject> = null;
     let lastErr: unknown = null;
 
     for (const candidateModel of modelCandidates) {
@@ -2947,9 +3432,9 @@ Start immediately with <!DOCTYPE html>.`;
               : {}),
           },
         });
-        const candidateHtml = extractServerGameHtml(resp.text || '');
-        if (isValidGameHtml(candidateHtml)) {
-          extractedHtml = candidateHtml;
+        const candidate = parseAndValidateWebProject(resp.text || '');
+        if (candidate) {
+          parsedWebOutput = candidate;
           break;
         }
       } catch (err) {
@@ -2961,7 +3446,7 @@ Start immediately with <!DOCTYPE html>.`;
       }
     }
 
-    if (!extractedHtml && openRouterKey) {
+    if (!parsedWebOutput && openRouterKey) {
       let rawBuffer = '';
       try {
         await streamOpenAICompatibleChat({
@@ -2975,9 +3460,9 @@ Start immediately with <!DOCTYPE html>.`;
             rawBuffer += text;
           },
         });
-        const candidateHtml = extractServerGameHtml(rawBuffer);
-        if (isValidGameHtml(candidateHtml)) {
-          extractedHtml = candidateHtml;
+        const candidate = parseAndValidateWebProject(rawBuffer);
+        if (candidate) {
+          parsedWebOutput = candidate;
           lastErr = null;
         }
       } catch (orErr) {
@@ -2985,23 +3470,23 @@ Start immediately with <!DOCTYPE html>.`;
       }
     }
 
-    if (!extractedHtml) {
+    if (!parsedWebOutput) {
       if (lastErr) throw lastErr;
       res.status(502).json({
-        error: '3D Studio could not produce valid playable HTML output. Please refine your prompt and try again.',
+        error: 'Studio could not produce valid complete output. Please refine your prompt and try again.',
       });
       return;
     }
 
-    const meta = extractServerGameMeta(extractedHtml, fallbackTitle);
-
     res.json({
-      engine: 'threejs',
+      engine: targetEngine,
       creationKind: targetMode,
-      title: meta.title,
-      summary: meta.summary,
-      html: extractedHtml,
-      files: [{ path: 'index.html', language: 'html', content: extractedHtml }],
+      title: parsedWebOutput.title,
+      summary: parsedWebOutput.summary,
+      setupGuide: parsedWebOutput.setupGuide,
+      projectState: parsedIntent,
+      html: parsedWebOutput.html,
+      files: parsedWebOutput.files,
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -3329,8 +3814,17 @@ app.post('/api/github/publish', async (req, res) => {
 
     const safeRepo = sanitizeGithubRepoName(repoName || title);
     const targetEngine: GameTargetEngine =
-      engine === 'unity' || engine === 'roblox' || engine === 'blender' ? engine : 'threejs';
-    const targetMode: StudioCreationMode = creationKind === 'video3d' ? 'video3d' : 'game';
+      engine === 'unity' ||
+      engine === 'roblox' ||
+      engine === 'blender' ||
+      engine === 'canvas2d' ||
+      engine === 'webapp'
+        ? engine
+        : 'threejs';
+    const targetMode: StudioCreationMode =
+      creationKind === 'video3d' || creationKind === 'webapp' || creationKind === 'game2d'
+        ? creationKind
+        : 'game';
 
     // 1. Verify GitHub token owner
     const me = await ghApiFetch(activeToken, '/user');
@@ -3389,7 +3883,12 @@ app.post('/api/github/publish', async (req, res) => {
       }
     }
 
-    if (targetEngine === 'threejs' && html && html.trim().length > 80) {
+    if (
+      !filesMap.has('index.html') &&
+      (targetEngine === 'threejs' || targetEngine === 'canvas2d' || targetEngine === 'webapp') &&
+      html &&
+      html.trim().length > 80
+    ) {
       filesMap.set('index.html', html);
     } else if (!filesMap.has('index.html')) {
       const showcaseHtml = buildShowcaseIndexHtml({

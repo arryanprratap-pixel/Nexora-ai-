@@ -1,4 +1,5 @@
-import type { UniversalProjectState } from '../types/nexora';
+import { assembleModularFilesToHtml } from './projectFileTree';
+import type { StudioScriptFile, UniversalProjectState } from '../types/nexora';
 
 interface Canvas2dPalette {
   bgTop: string;
@@ -1042,33 +1043,40 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeTitle}</title>
   <!-- SUMMARY: Zero-credit interactive ${sub} web app with tailored backdrop and persistent state -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; }
+    :root { --accent: ${state.primaryColor}; --accent2: ${state.accentColor}; }
     body {
-      margin: 0; min-height: 100vh; font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      margin: 0; min-height: 100vh; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
       background: ${theme.bodyBg}; color: ${text}; padding: 14px; display: flex; flex-direction: column; align-items: center;
-      overflow-x: hidden; ${theme.patternCss}
+      overflow-x: hidden; font-variant-numeric: tabular-nums; ${theme.patternCss}
     }
     .shell {
-      width: 100%; max-width: 920px; background: ${card}; border: 1px solid ${border};
+      width: 100%; max-width: 960px; background: ${card}; border: 1px solid ${border};
       border-radius: 18px; padding: 18px; box-shadow: 0 20px 45px rgba(0,0,0,0.18);
       overflow-x: hidden;
     }
     .hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
-    h1 { margin: 0; font-size: clamp(1.1rem, 4vw, 1.38rem); font-weight: 800; }
+    h1 { margin: 0; font-size: clamp(1.1rem, 4vw, 1.42rem); font-weight: 800; letter-spacing: -0.02em; }
     .sub { font-size: 0.82rem; color: ${muted}; }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
     .btn {
       border: 1px solid ${border}; background: ${theme.btnBg}; color: ${text};
       padding: 8px 14px; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer;
-      white-space: nowrap; transition: transform 0.12s ease, opacity 0.12s ease;
+      white-space: nowrap; transition: transform 0.12s ease, opacity 0.12s ease, border-color 0.15s ease;
     }
+    .btn:hover { border-color: ${state.primaryColor}; }
     .btn:active { transform: scale(0.97); }
     .btn.primary { background: ${state.primaryColor}; color: #fff; border-color: transparent; }
     input, select, textarea {
       background: ${bg}; color: ${text}; border: 1px solid ${border};
       border-radius: 10px; padding: 9px 12px; font-size: 14px; font-family: inherit;
-      min-width: 0; max-width: 100%;
+      min-width: 0; max-width: 100%; transition: border-color 0.15s ease;
     }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: ${state.primaryColor}; }
   </style>
   <script>
     (function(){
@@ -1503,67 +1511,187 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
   }
 
   if (sub === 'portfolio_site') {
-    const isFood = /\b(restaurant|cafe|coffee|bakery|food|pizza|kitchen|menu)\b/i.test(state.rawPrompt || '');
-    const isShop = /\b(e-?commerce|store|shop|product|fashion|shoe|watch)\b/i.test(state.rawPrompt || '');
+    const isFood = /\b(restaurant|cafe|coffee|bakery|food|pizza|kitchen|menu|bistro|dining)\b/i.test(state.rawPrompt || '');
+    const isShop = /\b(e-?commerce|store|shop|product|fashion|shoe|watch|sneaker|boutique|gear)\b/i.test(state.rawPrompt || '');
+    const domainTag = isFood ? 'Artisan Kitchen & Roastery' : isShop ? 'Curated Flagship Store' : 'Digital Product Studio';
     const itemsJson = JSON.stringify(
       isFood
         ? [
-            { name: 'Signature Ember Bowl', tag: 'Popular', price: '$16', desc: 'Charred seasonal vegetables, herb glaze & artisan flatbread.' },
-            { name: 'Truffle Stone-Fired Pie', tag: 'Chef Special', price: '$21', desc: 'Crisp sourdough crust with aged mozzarella & wild mushrooms.' },
-            { name: 'Spiced Citrus Cold Brew', tag: 'Drinks', price: '$7', desc: 'Slow-steeped single origin espresso over cardamom ice.' },
+            { id: 1, name: 'Wood-Fired Ember Bowl', tag: 'Mains', price: 18, desc: 'Charred heirloom vegetables, saffron herb glaze, toasted sourdough.' },
+            { id: 2, name: 'Black Truffle Margherita', tag: 'Mains', price: 23, desc: '72-hour fermented crust, buffalo mozzarella, wild forest mushrooms.' },
+            { id: 3, name: 'Cardamom Citrus Cold Brew', tag: 'Drinks', price: 7, desc: 'Single-origin Ethiopian roast steeped 18 hours over blood orange ice.' },
+            { id: 4, name: 'Burnt Basque Tart', tag: 'Dessert', price: 11, desc: 'Caramelized vanilla bean custard with sea-salt honeycomb.' },
           ]
         : isShop
           ? [
-              { name: 'Aero Pro Headphones', tag: 'Audio', price: '$149', desc: 'Active studio acoustics with 40-hour wireless battery.' },
-              { name: 'Titanium Chrono Watch', tag: 'Wearables', price: '$229', desc: 'Sapphire crystal face with brushed matte case.' },
-              { name: 'Minimal Travel Pack', tag: 'Gear', price: '$95', desc: 'Weatherproof ballistic nylon with padded laptop sleeve.' },
+              { id: 1, name: 'Aero Studio Acoustics', tag: 'Audio', price: 189, desc: 'Planar magnetic wireless headphones with 42-hour battery & spatial DAC.' },
+              { id: 2, name: 'Chrono Titanium 40mm', tag: 'Wearables', price: 249, desc: 'Grade-5 brushed titanium case with sapphire crystal and luminous dial.' },
+              { id: 3, name: 'Ballistic Transit Pack', tag: 'Carry', price: 125, desc: 'Weatherproof 22L cordura pack with suspended 16-inch sleeve.' },
+              { id: 4, name: 'Anodized Desk Dock', tag: 'Workspace', price: 79, desc: 'CNC aluminum magnetic charging stand with woven USB-C.' },
             ]
           : [
-              { name: 'Interactive 3D Commerce', tag: 'WebGL', price: '2026', desc: 'Real-time product showcase built with custom shaders.' },
-              { name: 'Design System Architecture', tag: 'UI/UX', price: '2026', desc: 'Accessible component tokens & high-contrast typography.' },
-              { name: 'Motion & Micro-Interactions', tag: 'Frontend', price: '2026', desc: '60fps responsive layouts tailored for mobile & desktop.' },
+              { id: 1, name: 'Spatial Commerce Platform', tag: 'WebGL', price: 2026, desc: 'Real-time 3D product configurator delivering 60fps conversion lifts.' },
+              { id: 2, name: 'Modular Design Architecture', tag: 'Systems', price: 2026, desc: 'Multi-brand accessible token system with automated contrast checks.' },
+              { id: 3, name: 'Editorial Motion Engine', tag: 'Frontend', price: 2026, desc: 'Fluid page transitions and tactile micro-interactions at 60fps.' },
+              { id: 4, name: 'Edge Telemetry Console', tag: 'Product', price: 2026, desc: 'Sub-second streaming analytics dashboard for distributed teams.' },
             ]
     );
     return `${baseHead}
 <body>
-  <div class="shell" style="max-width:860px;padding:0;overflow:hidden;">
-    <div style="padding:36px 24px;background:linear-gradient(135deg, ${state.primaryColor}30, ${state.accentColor}22);border-bottom:1px solid ${border};">
-      <div class="sub" style="font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:${state.accentColor};">${isFood ? 'Artisan Dining & Menu' : isShop ? 'Curated Online Store' : 'Digital Portfolio & Studio'}</div>
-      <h1 style="font-size:clamp(1.6rem,4.5vw,2.4rem);margin:6px 0 10px;">${safeTitle}</h1>
-      <p class="sub" style="max-width:560px;margin:0 0 16px;font-size:0.95rem;">${isFood ? 'Fresh seasonal plates crafted daily with bold flavors.' : isShop ? 'Browse featured products and add items directly to your bag.' : 'Selected interactive projects, engineering case studies, and direct inquiries.'}</p>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;">
-        <a href="#catalog" class="btn primary" style="text-decoration:none;">${isFood ? 'Explore Menu' : isShop ? 'Shop Collection' : 'View Work'}</a>
-        <span id="bag-pill" class="btn">${isShop || isFood ? 'Cart (0)' : 'Available for Projects'}</span>
+  <div class="shell" style="max-width:1040px;padding:0;overflow:hidden;">
+    <header style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px;border-bottom:1px solid ${border};background:${bg};flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="${state.primaryColor}"/>
+          <path d="M9 21L16 9L23 21H9Z" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/>
+          <circle cx="16" cy="17" r="2.2" fill="${state.accentColor}"/>
+        </svg>
+        <span style="font-weight:800;font-size:0.95rem;letter-spacing:-0.01em;">${safeTitle}</span>
       </div>
-    </div>
-    <div id="catalog" style="padding:20px 24px;">
-      <div id="site-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:22px;"></div>
-      <form id="contact-form" style="padding:16px;border-radius:14px;background:${bg};border:1px solid ${border};display:grid;gap:10px;">
-        <strong>${isFood ? 'Reserve a Table' : isShop ? 'Order Updates & Support' : 'Send an Inquiry'}</strong>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">
-          <input id="cf-name" type="text" placeholder="Your name" required />
-          <input id="cf-email" type="email" placeholder="you@example.com" required />
+      <nav style="display:flex;gap:16px;font-size:13px;font-weight:600;color:${muted};">
+        <a href="#catalog" style="color:inherit;text-decoration:none;">${isFood ? 'Menu' : isShop ? 'Collection' : 'Selected Work'}</a>
+        <a href="#inquiry" style="color:inherit;text-decoration:none;">${isFood ? 'Reserve' : isShop ? 'Support' : 'Contact'}</a>
+      </nav>
+      <button type="button" id="bag-toggle" class="btn primary">${isShop || isFood ? 'Order Bag (0)' : 'Saved Briefs (0)'}</button>
+    </header>
+
+    <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px;align-items:center;padding:34px 24px;background:radial-gradient(circle at 85% 20%, ${state.primaryColor}28 0%, transparent 55%), linear-gradient(135deg, ${state.primaryColor}14, ${state.accentColor}10);border-bottom:1px solid ${border};">
+      <div>
+        <div class="sub" style="font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:${state.accentColor};">${domainTag}</div>
+        <h1 style="font-size:clamp(1.7rem,4.5vw,2.65rem);line-height:1.12;margin:8px 0 12px;">${safeTitle}</h1>
+        <p class="sub" style="font-size:0.95rem;line-height:1.6;margin:0 0 18px;max-width:500px;">${isFood ? 'Seasonal fire-kissed dishes, small-batch espresso, and warm evening hospitality crafted fresh every day.' : isShop ? 'Precision-engineered hardware and everyday essentials built with honest materials and tactile detail.' : 'Independent digital craft, spatial interfaces, and full-stack product systems built for measurable speed.'}</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a href="#catalog" class="btn primary" style="text-decoration:none;">${isFood ? 'Browse Menu' : isShop ? 'Shop Featured' : 'Explore Case Studies'}</a>
+          <a href="#inquiry" class="btn" style="text-decoration:none;">${isFood ? 'Book a Table' : 'Start a Request'}</a>
         </div>
-        <button type="submit" class="btn primary" style="justify-self:start;">Submit Request</button>
-        <div id="cf-msg" class="sub"></div>
+      </div>
+      <div style="padding:14px;border-radius:16px;background:${bg};border:1px solid ${border};">
+        <svg viewBox="0 0 420 230" width="100%" style="display:block;border-radius:12px;" role="img" aria-label="Featured showcase artwork">
+          <defs>
+            <linearGradient id="heroG" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="${state.primaryColor}" stop-opacity="0.9"/>
+              <stop offset="100%" stop-color="${state.accentColor}" stop-opacity="0.75"/>
+            </linearGradient>
+          </defs>
+          <rect width="420" height="230" fill="#0b1120"/>
+          <circle cx="320" cy="65" r="78" fill="url(#heroG)" opacity="0.28"/>
+          <circle cx="115" cy="175" r="56" fill="${state.accentColor}" opacity="0.18"/>
+          <rect x="44" y="42" width="196" height="146" rx="14" fill="#131c31" stroke="${state.primaryColor}" stroke-opacity="0.5"/>
+          <rect x="64" y="64" width="110" height="12" rx="6" fill="#e2e8f0" opacity="0.88"/>
+          <rect x="64" y="86" width="152" height="8" rx="4" fill="#64748b"/>
+          <rect x="64" y="104" width="128" height="8" rx="4" fill="#64748b"/>
+          <rect x="64" y="136" width="84" height="30" rx="8" fill="url(#heroG)"/>
+          <circle cx="310" cy="126" r="52" fill="#131c31" stroke="${state.accentColor}" stroke-width="2.5"/>
+          <path d="M286 128L302 142L336 106" stroke="${state.accentColor}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        </svg>
+      </div>
+    </section>
+
+    <main id="catalog" style="padding:24px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
+        <div id="cat-tabs" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+        <input id="site-search" type="search" placeholder="Search ${isFood ? 'dishes' : isShop ? 'products' : 'projects'}..." style="min-width:190px;padding:7px 12px;font-size:13px;" />
+      </div>
+      <div id="site-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-bottom:24px;"></div>
+
+      <div id="bag-panel" style="display:none;margin-bottom:24px;padding:16px;border-radius:14px;background:${bg};border:1px solid ${state.primaryColor};">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <strong>${isShop || isFood ? 'Your Active Order' : 'Saved Briefs'}</strong>
+          <button type="button" id="bag-clear" class="btn">Clear All</button>
+        </div>
+        <div id="bag-items" style="display:grid;gap:8px;"></div>
+        <div id="bag-total" class="mono" style="margin-top:12px;font-weight:700;text-align:right;color:${state.accentColor};"></div>
+      </div>
+
+      <form id="inquiry" style="padding:18px;border-radius:14px;background:${bg};border:1px solid ${border};display:grid;gap:12px;">
+        <div>
+          <strong style="font-size:1rem;">${isFood ? 'Reserve a Table' : isShop ? 'Order Updates & Concierge' : 'Start a Project Conversation'}</strong>
+          <div class="sub">Instant confirmation saved locally in your session.</div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
+          <input id="cf-name" type="text" placeholder="Full name" required />
+          <input id="cf-email" type="email" placeholder="you@example.com" required />
+          <input id="cf-note" type="text" placeholder="${isFood ? 'Party size & preferred time (e.g. 4 guests, 7:30 PM)' : 'Brief note or request'}" />
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <button type="submit" class="btn primary">Submit Request</button>
+          <span id="cf-msg" class="sub" style="font-weight:600;color:${state.accentColor};"></span>
+        </div>
       </form>
-    </div>
+    </main>
   </div>
   <script>
     const catalog = ${itemsJson};
-    let cart = 0;
-    const grid = document.getElementById('site-grid');
-    grid.innerHTML = catalog.map((it, i) => '<div style="padding:16px;border-radius:14px;background:${bg};border:1px solid ${border};display:flex;flex-direction:column;justify-content:space-between;gap:10px;"><div><div class="sub" style="color:${state.accentColor};font-weight:700;">' + it.tag + ' · ' + it.price + '</div><h3 style="margin:6px 0;">' + it.name + '</h3><div class="sub">' + it.desc + '</div></div><button type="button" class="btn add-item" data-i="' + i + '">${isShop || isFood ? 'Add to Order' : 'Inspect Case Study'}</button></div>').join('');
-    grid.querySelectorAll('.add-item').forEach(b => b.addEventListener('click', () => {
-      cart++;
-      document.getElementById('bag-pill').textContent = ${isShop || isFood ? `'Cart (' + cart + ')'` : `'Saved (' + cart + ')'`};
-      b.textContent = 'Selected!';
-    }));
-    document.getElementById('contact-form').addEventListener('submit', (e) => {
+    const isCommerce = ${isShop || isFood ? 'true' : 'false'};
+    const tags = ['All', ...Array.from(new Set(catalog.map(x => x.tag)))];
+    let activeTag = 'All';
+    let bag = JSON.parse(__nxStore.get('nx_site_bag', '[]'));
+
+    const tabsEl = document.getElementById('cat-tabs');
+    const gridEl = document.getElementById('site-grid');
+    const searchEl = document.getElementById('site-search');
+    const bagPanel = document.getElementById('bag-panel');
+
+    function syncBagUI() {
+      const totalQty = bag.reduce((s, b) => s + b.qty, 0);
+      const totalCost = bag.reduce((s, b) => s + b.qty * b.price, 0);
+      document.getElementById('bag-toggle').textContent = (isCommerce ? 'Order Bag (' : 'Saved Briefs (') + totalQty + ')';
+      const itemsEl = document.getElementById('bag-items');
+      itemsEl.innerHTML = bag.length === 0
+        ? '<div class="sub">Nothing added yet. Pick any item above.</div>'
+        : bag.map(b => '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;border:1px solid ${border};"><span><strong>' + b.name + '</strong> <span class="sub">× ' + b.qty + '</span></span><div style="display:flex;gap:6px;align-items:center;"><button type="button" class="btn qbtn" data-id="' + b.id + '" data-d="-1">-</button><button type="button" class="btn qbtn" data-id="' + b.id + '" data-d="1">+</button></div></div>').join('');
+      document.getElementById('bag-total').textContent = isCommerce && bag.length > 0 ? 'Subtotal: $' + totalCost.toFixed(2) : '';
+      itemsEl.querySelectorAll('.qbtn').forEach(btn => btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.id), d = Number(btn.dataset.d);
+        bag = bag.map(x => x.id === id ? { ...x, qty: x.qty + d } : x).filter(x => x.qty > 0);
+        __nxStore.set('nx_site_bag', JSON.stringify(bag)); syncBagUI();
+      }));
+    }
+
+    function renderCatalog() {
+      tabsEl.innerHTML = tags.map(t => '<button type="button" class="btn ' + (t === activeTag ? 'primary' : '') + ' tbtn" data-t="' + t + '">' + t + '</button>').join('');
+      tabsEl.querySelectorAll('.tbtn').forEach(b => b.addEventListener('click', () => { activeTag = b.dataset.t; renderCatalog(); }));
+      const q = (searchEl.value || '').toLowerCase();
+      const shown = catalog.filter(it => (activeTag === 'All' || it.tag === activeTag) && (!q || it.name.toLowerCase().includes(q) || it.desc.toLowerCase().includes(q)));
+      gridEl.innerHTML = shown.map((it) =>
+        '<article style="padding:16px;border-radius:14px;background:${bg};border:1px solid ${border};display:flex;flex-direction:column;justify-content:space-between;gap:12px;">' +
+          '<div>' +
+            '<div style="height:74px;border-radius:10px;margin-bottom:12px;background:linear-gradient(135deg, ${state.primaryColor}28, ${state.accentColor}22);display:flex;align-items:center;justify-content:space-between;padding:0 14px;border:1px solid ${border};">' +
+              '<span class="sub" style="color:${state.accentColor};font-weight:700;text-transform:uppercase;">' + it.tag + '</span>' +
+              '<span class="mono" style="font-weight:800;font-size:1.05rem;">' + (isCommerce ? '$' + it.price : it.price) + '</span>' +
+            '</div>' +
+            '<h3 style="margin:0 0 6px;font-size:1rem;">' + it.name + '</h3>' +
+            '<p class="sub" style="margin:0;line-height:1.5;">' + it.desc + '</p>' +
+          '</div>' +
+          '<button type="button" class="btn add-item" data-id="' + it.id + '">' + (isCommerce ? 'Add to Order' : 'Save to Brief') + '</button>' +
+        '</article>'
+      ).join('');
+      gridEl.querySelectorAll('.add-item').forEach(b => b.addEventListener('click', () => {
+        const id = Number(b.dataset.id);
+        const item = catalog.find(x => x.id === id);
+        if (!item) return;
+        const ex = bag.find(x => x.id === id);
+        if (ex) ex.qty += 1; else bag.push({ id: item.id, name: item.name, price: item.price, qty: 1 });
+        __nxStore.set('nx_site_bag', JSON.stringify(bag)); syncBagUI();
+        b.textContent = 'Added!';
+        setTimeout(() => { b.textContent = isCommerce ? 'Add to Order' : 'Save to Brief'; }, 800);
+      }));
+    }
+
+    document.getElementById('bag-toggle').addEventListener('click', () => {
+      bagPanel.style.display = bagPanel.style.display === 'none' ? 'block' : 'none';
+    });
+    document.getElementById('bag-clear').addEventListener('click', () => {
+      bag = []; __nxStore.set('nx_site_bag', '[]'); syncBagUI();
+    });
+    searchEl.addEventListener('input', renderCatalog);
+    document.getElementById('inquiry').addEventListener('submit', (e) => {
       e.preventDefault();
-      document.getElementById('cf-msg').textContent = 'Thanks ' + document.getElementById('cf-name').value + '! Confirmation recorded.';
+      const name = document.getElementById('cf-name').value.trim();
+      document.getElementById('cf-msg').textContent = 'Confirmed for ' + name + ' — reference #' + String(Date.now()).slice(-5);
       e.target.reset();
     });
+    renderCatalog(); syncBagUI();
   </script>
 </body>
 </html>`;
@@ -2254,3 +2382,1004 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
 </body>
 </html>`;
 }
+
+interface FullStackDomainSpec {
+  tableName: string;
+  endpoint: string;
+  entityLabel: string;
+  pluralLabel: string;
+  primaryFieldLabel: string;
+  categoryFieldLabel: string;
+  valueFieldLabel: string;
+  valuePrefix: string;
+  statuses: string[];
+  categories: string[];
+  seedRows: Array<{
+    title: string;
+    category: string;
+    owner: string;
+    amount: number;
+    status: string;
+    notes: string;
+  }>;
+}
+
+function resolveFullStackDomain(prompt: string): FullStackDomainSpec {
+  const lower = (prompt || '').toLowerCase();
+  if (/\b(book(?:ing)?|reserv(?:e|ation)|hotel|table|appointment|salon|clinic|doctor)\b/.test(lower)) {
+    return {
+      tableName: 'bookings',
+      endpoint: 'bookings',
+      entityLabel: 'Booking',
+      pluralLabel: 'Bookings',
+      primaryFieldLabel: 'Guest & Service',
+      categoryFieldLabel: 'Package',
+      valueFieldLabel: 'Deposit ($)',
+      valuePrefix: '$',
+      statuses: ['Confirmed', 'Pending', 'Completed'],
+      categories: ['VIP Suite', 'Chef Table', 'Consultation', 'Standard'],
+      seedRows: [
+        { title: 'Aria Patel · Evening Tasting', category: 'Chef Table', owner: 'Table 04', amount: 185, status: 'Confirmed', notes: 'Corner booth near terrace' },
+        { id: undefined as never, title: 'Marcus Vance · Strategy Review', category: 'Consultation', owner: 'Room 2B', amount: 140, status: 'Pending', notes: 'Needs projector setup' },
+        { title: 'Elena Rostova · Weekend Stay', category: 'VIP Suite', owner: 'Suite 401', amount: 520, status: 'Confirmed', notes: 'Early check-in requested' },
+        { title: 'Liam Chen · Acoustic Lounge', category: 'Standard', owner: 'Table 11', amount: 95, status: 'Completed', notes: 'Settled at counter' },
+      ].map(({ title, category, owner, amount, status, notes }) => ({ title, category, owner, amount, status, notes })),
+    };
+  }
+  if (/\b(crm|lead|client|customer|sales|pipeline|deal)\b/.test(lower)) {
+    return {
+      tableName: 'leads',
+      endpoint: 'leads',
+      entityLabel: 'Deal',
+      pluralLabel: 'CRM Pipeline',
+      primaryFieldLabel: 'Account & Contact',
+      categoryFieldLabel: 'Stage',
+      valueFieldLabel: 'Deal Value ($)',
+      valuePrefix: '$',
+      statuses: ['Qualified', 'Proposal', 'Closed'],
+      categories: ['Enterprise', 'Growth', 'Starter', 'Partner'],
+      seedRows: [
+        { title: 'Northstar Logistics · Cloud Migration', category: 'Enterprise', owner: 'S. Kapoor', amount: 24500, status: 'Proposal', notes: 'Security sign-off next Tuesday' },
+        { title: 'KiteWorks Studio · Annual License', category: 'Growth', owner: 'R. Alvarez', amount: 8400, status: 'Qualified', notes: '120 active seats' },
+        { title: 'Solstice Health · API Integration', category: 'Enterprise', owner: 'M. Lin', amount: 31200, status: 'Closed', notes: 'Onboarding kickoff scheduled' },
+        { title: 'Brightleaf Retail · POS Sync', category: 'Starter', owner: 'J. Okafor', amount: 4200, status: 'Qualified', notes: 'Trial database provisioned' },
+      ],
+    };
+  }
+  if (/\b(inventory|warehouse|stock|product|store|ecommerce|e-commerce|shop|order|catalog)\b/.test(lower)) {
+    return {
+      tableName: 'products',
+      endpoint: 'products',
+      entityLabel: 'Item',
+      pluralLabel: 'Inventory & Orders',
+      primaryFieldLabel: 'Product SKU / Title',
+      categoryFieldLabel: 'Category',
+      valueFieldLabel: 'Unit Price ($)',
+      valuePrefix: '$',
+      statuses: ['In Stock', 'Low Stock', 'Dispatched'],
+      categories: ['Hardware', 'Audio', 'Accessories', 'Apparel'],
+      seedRows: [
+        { title: 'Aero Studio Monitor Pair', category: 'Audio', owner: 'SKU-4012', amount: 349, status: 'In Stock', notes: '48 units in Bay A2' },
+        { title: 'Titanium Chrono Smart Edition', category: 'Hardware', owner: 'SKU-8821', amount: 279, status: 'Low Stock', notes: '6 units left — reorder queued' },
+        { title: 'Ballistic Transit Backpack', category: 'Accessories', owner: 'SKU-2190', amount: 118, status: 'In Stock', notes: 'Charcoal matte batch' },
+        { title: 'Mechanical Tactile Keyset', category: 'Hardware', owner: 'SKU-5504', amount: 155, status: 'Dispatched', notes: 'Batch #19 shipped to hub' },
+      ],
+    };
+  }
+  if (/\b(ticket|issue|bug|support|helpdesk|incident)\b/.test(lower)) {
+    return {
+      tableName: 'tickets',
+      endpoint: 'tickets',
+      entityLabel: 'Ticket',
+      pluralLabel: 'Support Queue',
+      primaryFieldLabel: 'Incident Subject',
+      categoryFieldLabel: 'Priority',
+      valueFieldLabel: 'SLA Score',
+      valuePrefix: '',
+      statuses: ['Open', 'In Progress', 'Resolved'],
+      categories: ['Critical', 'High', 'Normal', 'Billing'],
+      seedRows: [
+        { title: 'OAuth callback latency spike on EU edge', category: 'Critical', owner: 'DevOps', amount: 98, status: 'In Progress', notes: 'Investigating connection pool' },
+        { title: 'CSV export UTF-8 BOM formatting', category: 'Normal', owner: 'Frontend', amount: 92, status: 'Open', notes: 'Affects Excel Windows import' },
+        { title: 'Invoice PDF webhook retry timeout', category: 'High', owner: 'Billing', amount: 96, status: 'Resolved', notes: 'Patched idempotency key check' },
+        { title: 'Mobile viewport filter drawer overlap', category: 'Normal', owner: 'Design', amount: 94, status: 'Open', notes: 'Fix verified at 390px' },
+      ],
+    };
+  }
+  return {
+    tableName: 'records',
+    endpoint: 'records',
+    entityLabel: 'Record',
+    pluralLabel: 'Database Workspace',
+    primaryFieldLabel: 'Entry Title',
+    categoryFieldLabel: 'Category',
+    valueFieldLabel: 'Metric Value',
+    valuePrefix: '',
+    statuses: ['Active', 'Review', 'Completed'],
+    categories: ['Operations', 'Engineering', 'Finance', 'Design'],
+    seedRows: [
+      { title: 'Core API Telemetry Pipeline', category: 'Engineering', owner: 'N. Sharma', amount: 420, status: 'Active', notes: 'SQLite WAL mode enabled' },
+      { title: 'Q4 Revenue Reconciliation', category: 'Finance', owner: 'A. Mercer', amount: 890, status: 'Completed', notes: 'Verified against ledger' },
+      { title: 'Design Token Audit v2.4', category: 'Design', owner: 'L. Wu', amount: 310, status: 'Review', notes: 'Contrast ratios checked' },
+      { title: 'Automated Backup Schedule', category: 'Operations', owner: 'D. Brooks', amount: 640, status: 'Active', notes: 'Daily 02:00 UTC snapshot' },
+    ],
+  };
+}
+
+export function synthesizeCompleteFullStackProject(state: UniversalProjectState): {
+  html: string;
+  files: StudioScriptFile[];
+} {
+  const safeTitle = state.title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const domain = resolveFullStackDomain(state.rawPrompt || state.title);
+  const theme = getWebAppVisualTheme(state);
+  const slug = (state.title || 'nexora-fullstack')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'nexora-fullstack';
+
+  const escSql = (v: string) => v.replace(/'/g, "''");
+  const seedInserts = domain.seedRows
+    .map(
+      (r) =>
+        `  ('${escSql(r.title)}', '${escSql(r.category)}', '${escSql(r.owner)}', ${r.amount}, '${escSql(r.status)}', '${escSql(r.notes)}')`
+    )
+    .join(',\n');
+
+  const schemaSql = `-- SQLite Schema & Initial Seed Data for ${safeTitle}
+CREATE TABLE IF NOT EXISTS ${domain.tableName} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '${domain.categories[0]}',
+  owner TEXT NOT NULL DEFAULT 'Team',
+  amount REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT '${domain.statuses[0]}',
+  notes TEXT DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (date('now'))
+);
+
+INSERT INTO ${domain.tableName} (title, category, owner, amount, status, notes)
+SELECT * FROM (VALUES
+${seedInserts}
+)
+WHERE NOT EXISTS (SELECT 1 FROM ${domain.tableName});
+`;
+
+  // Also provide direct flat INSERT INTO right below for clean standalone/preview SQL initialization
+  const cleanSchemaSql = `-- SQLite Schema & Seed Data for ${safeTitle}
+CREATE TABLE IF NOT EXISTS ${domain.tableName} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '${domain.categories[0]}',
+  owner TEXT NOT NULL DEFAULT 'Team',
+  amount REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT '${domain.statuses[0]}',
+  notes TEXT DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (date('now'))
+);
+
+INSERT INTO ${domain.tableName} (title, category, owner, amount, status, notes) VALUES
+${seedInserts};
+`;
+
+  const serverDbJs = `const fs = require('fs');
+const path = require('path');
+const Database = require('better-sqlite3');
+
+const dbFilePath = process.env.SQLITE_PATH || path.join(__dirname, '..', 'db', 'app.sqlite');
+const schemaPath = path.join(__dirname, '..', 'db', 'schema.sql');
+
+const db = new Database(dbFilePath);
+db.pragma('journal_mode = WAL');
+
+function initDatabase() {
+  const existing = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = ?")
+    .get('${domain.tableName}');
+
+  if (!existing && fs.existsSync(schemaPath)) {
+    const schemaSql = fs.readFileSync(schemaPath, 'utf8');
+    db.exec(schemaSql);
+    return;
+  }
+
+  db.exec(\`CREATE TABLE IF NOT EXISTS ${domain.tableName} (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '${domain.categories[0]}',
+    owner TEXT NOT NULL DEFAULT 'Team',
+    amount REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT '${domain.statuses[0]}',
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (date('now'))
+  );\`);
+}
+
+initDatabase();
+
+module.exports = { db, initDatabase };
+`;
+
+  const serverAppJs = `const path = require('path');
+const express = require('express');
+const cors = require('cors');
+const { db } = require('./db');
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const TABLE = '${domain.tableName}';
+
+app.use(cors());
+app.use(express.json({ limit: '1mb' }));
+app.use(express.static(path.join(__dirname, '..')));
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, engine: 'sqlite', table: TABLE });
+});
+
+app.get('/api/stats', (_req, res, next) => {
+  try {
+    const rows = db.prepare(\`SELECT status, amount FROM \${TABLE}\`).all();
+    const byStatus = {};
+    let aggregateValue = 0;
+    for (const row of rows) {
+      const key = row.status || 'Active';
+      byStatus[key] = (byStatus[key] || 0) + 1;
+      aggregateValue += Number(row.amount || 0);
+    }
+    res.json({
+      totalCount: rows.length,
+      aggregateValue: Math.round(aggregateValue * 100) / 100,
+      byStatus,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/${domain.endpoint}', (req, res, next) => {
+  try {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const status = String(req.query.status || '').trim();
+    const category = String(req.query.category || '').trim();
+
+    const clauses = [];
+    const params = [];
+    if (status && status.toLowerCase() !== 'all') {
+      clauses.push('LOWER(status) = ?');
+      params.push(status.toLowerCase());
+    }
+    if (category && category.toLowerCase() !== 'all') {
+      clauses.push('LOWER(category) = ?');
+      params.push(category.toLowerCase());
+    }
+    if (q) {
+      clauses.push('(LOWER(title) LIKE ? OR LOWER(owner) LIKE ? OR LOWER(notes) LIKE ?)');
+      const like = \`%\${q}%\`;
+      params.push(like, like, like);
+    }
+
+    const whereSql = clauses.length > 0 ? \`WHERE \${clauses.join(' AND ')}\` : '';
+    const items = db
+      .prepare(\`SELECT * FROM \${TABLE} \${whereSql} ORDER BY id DESC\`)
+      .all(...params);
+    res.json({ items, total: items.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/${domain.endpoint}/:id', (req, res, next) => {
+  try {
+    const row = db.prepare(\`SELECT * FROM \${TABLE} WHERE id = ?\`).get(Number(req.params.id));
+    if (!row) return res.status(404).json({ error: '${domain.entityLabel} not found' });
+    res.json(row);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/${domain.endpoint}', (req, res, next) => {
+  try {
+    const {
+      title = '',
+      category = '${domain.categories[0]}',
+      owner = 'Team',
+      amount = 0,
+      status = '${domain.statuses[0]}',
+      notes = '',
+    } = req.body || {};
+
+    if (!String(title).trim()) {
+      return res.status(400).json({ error: 'Title is required' });
+    }
+
+    const info = db
+      .prepare(
+        \`INSERT INTO \${TABLE} (title, category, owner, amount, status, notes) VALUES (?, ?, ?, ?, ?, ?)\`
+      )
+      .run(
+        String(title).trim(),
+        String(category).trim(),
+        String(owner).trim() || 'Team',
+        Number(amount) || 0,
+        String(status).trim(),
+        String(notes).trim()
+      );
+
+    const created = db.prepare(\`SELECT * FROM \${TABLE} WHERE id = ?\`).get(info.lastInsertRowid);
+    res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/${domain.endpoint}/:id', (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const existing = db.prepare(\`SELECT * FROM \${TABLE} WHERE id = ?\`).get(id);
+    if (!existing) return res.status(404).json({ error: '${domain.entityLabel} not found' });
+
+    const nextRow = {
+      title: req.body?.title !== undefined ? String(req.body.title).trim() : existing.title,
+      category: req.body?.category !== undefined ? String(req.body.category).trim() : existing.category,
+      owner: req.body?.owner !== undefined ? String(req.body.owner).trim() : existing.owner,
+      amount: req.body?.amount !== undefined ? Number(req.body.amount) || 0 : existing.amount,
+      status: req.body?.status !== undefined ? String(req.body.status).trim() : existing.status,
+      notes: req.body?.notes !== undefined ? String(req.body.notes).trim() : existing.notes,
+    };
+
+    db.prepare(
+      \`UPDATE \${TABLE} SET title = ?, category = ?, owner = ?, amount = ?, status = ?, notes = ? WHERE id = ?\`
+    ).run(nextRow.title, nextRow.category, nextRow.owner, nextRow.amount, nextRow.status, nextRow.notes, id);
+
+    const updated = db.prepare(\`SELECT * FROM \${TABLE} WHERE id = ?\`).get(id);
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/${domain.endpoint}/:id', (req, res, next) => {
+  req.method = 'PUT';
+  app.handle(req, res, next);
+});
+
+app.delete('/api/${domain.endpoint}/:id', (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const info = db.prepare(\`DELETE FROM \${TABLE} WHERE id = ?\`).run(id);
+    if (info.changes === 0) {
+      return res.status(404).json({ error: '${domain.entityLabel} not found' });
+    }
+    res.json({ ok: true, id });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.use((err, _req, res, _next) => {
+  console.error(err);
+  res.status(500).json({ error: err.message || 'Internal Express API error' });
+});
+
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(\`${safeTitle} API listening on http://localhost:\${PORT}\`);
+  });
+}
+
+module.exports = app;
+`;
+
+  const indexHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle}</title>
+  <!-- SUMMARY: Full-stack Express API and SQLite CRUD workspace with live analytics -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles/main.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="${state.primaryColor}"/>
+          <path d="M9 11H23M9 16H19M9 21H15" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+          <circle cx="22" cy="21" r="2.6" fill="${state.accentColor}"/>
+        </svg>
+        <div>
+          <h1>${safeTitle}</h1>
+          <div class="subtitle">${domain.pluralLabel} · Express REST API &amp; SQLite</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="api-endpoint-tag" class="mono endpoint-chip">/api/${domain.endpoint}</span>
+        <button type="button" id="open-create-btn" class="btn primary">+ New ${domain.entityLabel}</button>
+      </div>
+    </header>
+
+    <section class="kpi-grid" aria-label="Database summary metrics">
+      <article class="kpi-card">
+        <div class="kpi-label">Total ${domain.pluralLabel}</div>
+        <div id="kpi-total" class="kpi-value mono">0</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">Aggregate ${domain.valueFieldLabel}</div>
+        <div id="kpi-sum" class="kpi-value mono">0</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">${domain.statuses[0]}</div>
+        <div id="kpi-primary-status" class="kpi-value mono" style="color:${state.accentColor};">0</div>
+      </article>
+    </section>
+
+    <section class="analytics-card">
+      <div class="section-head">
+        <h2>Distribution Overview</h2>
+        <span class="subtitle">Live SQLite Breakdown</span>
+      </div>
+      <canvas id="db-chart" width="840" height="170"></canvas>
+    </section>
+
+    <section id="create-drawer" class="form-card" hidden>
+      <div class="section-head">
+        <h2 id="form-heading">Create ${domain.entityLabel}</h2>
+        <button type="button" id="cancel-form-btn" class="btn">Close</button>
+      </div>
+      <form id="record-form" class="record-form">
+        <input id="rec-id" type="hidden" />
+        <label>
+          <span>${domain.primaryFieldLabel}</span>
+          <input id="rec-title" type="text" placeholder="Enter ${domain.entityLabel.toLowerCase()} name..." required />
+        </label>
+        <label>
+          <span>${domain.categoryFieldLabel}</span>
+          <select id="rec-category">
+            ${domain.categories.map((c) => `<option value="${c}">${c}</option>`).join('')}
+          </select>
+        </label>
+        <label>
+          <span>Owner / Ref</span>
+          <input id="rec-owner" type="text" placeholder="Assignee or reference code" value="Team" />
+        </label>
+        <label>
+          <span>${domain.valueFieldLabel}</span>
+          <input id="rec-amount" type="number" step="0.01" min="0" value="120" />
+        </label>
+        <label>
+          <span>Status</span>
+          <select id="rec-status">
+            ${domain.statuses.map((s) => `<option value="${s}">${s}</option>`).join('')}
+          </select>
+        </label>
+        <label class="full-span">
+          <span>Notes</span>
+          <input id="rec-notes" type="text" placeholder="Optional details persisted to SQLite..." />
+        </label>
+        <div class="form-footer full-span">
+          <button type="submit" class="btn primary" id="save-record-btn">Save to Database</button>
+          <span id="form-feedback" class="subtitle"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="table-card">
+      <div class="toolbar">
+        <div id="status-tabs" class="tab-group">
+          <button type="button" class="btn tab-btn active" data-status="all">All</button>
+          ${domain.statuses.map((s) => `<button type="button" class="btn tab-btn" data-status="${s}">${s}</button>`).join('')}
+        </div>
+        <input id="search-input" type="search" placeholder="Search ${domain.pluralLabel.toLowerCase()}..." />
+      </div>
+
+      <div id="records-list" class="records-list"></div>
+    </section>
+  </div>
+
+  <script src="src/app.js"></script>
+</body>
+</html>
+`;
+
+  const stylesCss = `* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  background: ${theme.bodyBg};
+  color: ${theme.text};
+  padding: 16px;
+  font-variant-numeric: tabular-nums;
+  ${theme.patternCss}
+}
+.mono {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.app-shell {
+  width: 100%;
+  max-width: 1020px;
+  margin: 0 auto;
+  display: grid;
+  gap: 16px;
+}
+.topbar, .kpi-card, .analytics-card, .form-card, .table-card {
+  background: ${theme.cardBg};
+  border: 1px solid ${theme.border};
+  border-radius: 16px;
+  padding: 16px 18px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.14);
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+h1 {
+  margin: 0;
+  font-size: clamp(1.1rem, 3.2vw, 1.4rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+h2 {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+}
+.subtitle {
+  font-size: 0.8rem;
+  color: ${theme.muted};
+}
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.endpoint-chip {
+  font-size: 0.75rem;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: ${theme.inputBg};
+  border: 1px solid ${theme.border};
+  color: ${state.accentColor};
+}
+.btn {
+  border: 1px solid ${theme.border};
+  background: ${theme.btnBg};
+  color: ${theme.text};
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+.btn:hover { border-color: ${state.primaryColor}; }
+.btn:active { transform: scale(0.97); }
+.btn.primary {
+  background: ${state.primaryColor};
+  border-color: transparent;
+  color: #ffffff;
+}
+.btn.active {
+  background: ${state.primaryColor};
+  border-color: transparent;
+  color: #ffffff;
+}
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+.kpi-label {
+  font-size: 0.78rem;
+  color: ${theme.muted};
+  font-weight: 600;
+}
+.kpi-value {
+  margin-top: 6px;
+  font-size: 1.75rem;
+  font-weight: 800;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+#db-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 10px;
+  background: ${theme.inputBg};
+  border: 1px solid ${theme.border};
+}
+.record-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+.record-form label {
+  display: grid;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: ${theme.muted};
+}
+.full-span { grid-column: 1 / -1; }
+.form-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+input, select {
+  background: ${theme.inputBg};
+  color: ${theme.text};
+  border: 1px solid ${theme.border};
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 13.5px;
+  font-family: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+input:focus, select:focus {
+  outline: none;
+  border-color: ${state.primaryColor};
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.tab-group {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.records-list {
+  display: grid;
+  gap: 10px;
+}
+.record-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: ${theme.inputBg};
+  border: 1px solid ${theme.border};
+}
+.record-main {
+  min-width: 220px;
+  flex: 1;
+}
+.record-title {
+  font-weight: 700;
+  font-size: 0.94rem;
+}
+.record-meta {
+  margin-top: 4px;
+  font-size: 0.78rem;
+  color: ${theme.muted};
+}
+.record-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid ${theme.border};
+  background: ${theme.cardBg};
+  color: ${state.accentColor};
+}
+@media (max-width: 560px) {
+  body { padding: 10px; }
+  .topbar, .kpi-card, .analytics-card, .form-card, .table-card { padding: 12px 14px; }
+}
+`;
+
+  const clientAppJs = `const API_BASE = '/api/${domain.endpoint}';
+const VALUE_PREFIX = ${JSON.stringify(domain.valuePrefix)};
+const STATUSES = ${JSON.stringify(domain.statuses)};
+
+let currentStatus = 'all';
+let recordsCache = [];
+
+const listEl = document.getElementById('records-list');
+const searchEl = document.getElementById('search-input');
+const drawerEl = document.getElementById('create-drawer');
+const formEl = document.getElementById('record-form');
+const feedbackEl = document.getElementById('form-feedback');
+
+function drawChart(byStatus) {
+  const canvas = document.getElementById('db-chart');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const entries = STATUSES.map((label) => [label, Number((byStatus && byStatus[label]) || 0)]);
+  const maxVal = Math.max(1, ...entries.map((e) => e[1]));
+  const padX = 48;
+  const padY = 26;
+  const plotW = w - padX * 2;
+  const plotH = h - padY * 2;
+  const colW = plotW / entries.length;
+
+  entries.forEach(([label, count], idx) => {
+    const barW = Math.min(92, colW * 0.48);
+    const barH = Math.max(6, (count / maxVal) * (plotH - 18));
+    const x = padX + idx * colW + (colW - barW) / 2;
+    const y = h - padY - barH;
+
+    ctx.fillStyle = idx % 2 === 0 ? ${JSON.stringify(state.primaryColor)} : ${JSON.stringify(state.accentColor)};
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(x, y, barW, barH, [6, 6, 0, 0]);
+    } else {
+      ctx.rect(x, y, barW, barH);
+    }
+    ctx.fill();
+
+    ctx.fillStyle = ${JSON.stringify(theme.text)};
+    ctx.font = '700 13px Plus Jakarta Sans, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(count), x + barW / 2, y - 6);
+
+    ctx.fillStyle = ${JSON.stringify(theme.muted)};
+    ctx.font = '600 12px Plus Jakarta Sans, sans-serif';
+    ctx.fillText(label, x + barW / 2, h - 8);
+  });
+}
+
+async function refreshData() {
+  const q = encodeURIComponent((searchEl?.value || '').trim());
+  const st = encodeURIComponent(currentStatus);
+  const [listRes, statsRes] = await Promise.all([
+    fetch(API_BASE + '?q=' + q + '&status=' + st),
+    fetch('/api/stats'),
+  ]);
+  const listJson = await listRes.json();
+  const statsJson = await statsRes.json();
+
+  recordsCache = Array.isArray(listJson) ? listJson : (Array.isArray(listJson.items) ? listJson.items : []);
+  document.getElementById('kpi-total').textContent = String(statsJson.totalCount ?? recordsCache.length);
+  document.getElementById('kpi-sum').textContent =
+    VALUE_PREFIX + Number(statsJson.aggregateValue ?? 0).toLocaleString();
+  document.getElementById('kpi-primary-status').textContent = String(
+    (statsJson.byStatus && statsJson.byStatus[STATUSES[0]]) || 0
+  );
+  drawChart(statsJson.byStatus || {});
+  renderList();
+}
+
+function renderList() {
+  if (!listEl) return;
+  if (recordsCache.length === 0) {
+    listEl.innerHTML = '<div class="subtitle" style="padding:20px;text-align:center;">No records matched your filter. Add a new ${domain.entityLabel.toLowerCase()} above.</div>';
+    return;
+  }
+
+  listEl.innerHTML = '';
+  recordsCache.forEach((row) => {
+    const itemEl = document.createElement('article');
+    itemEl.className = 'record-row';
+
+    const main = document.createElement('div');
+    main.className = 'record-main';
+    const title = document.createElement('div');
+    title.className = 'record-title';
+    title.textContent = row.title;
+    const meta = document.createElement('div');
+    meta.className = 'record-meta';
+    meta.textContent =
+      (row.category || '') +
+      ' · ' +
+      (row.owner || 'Team') +
+      ' · ' +
+      VALUE_PREFIX +
+      Number(row.amount || 0).toLocaleString() +
+      (row.notes ? ' · ' + row.notes : '');
+    main.appendChild(title);
+    main.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'record-actions';
+
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.textContent = row.status || STATUSES[0];
+
+    const cycleBtn = document.createElement('button');
+    cycleBtn.type = 'button';
+    cycleBtn.className = 'btn';
+    cycleBtn.textContent = 'Advance';
+    cycleBtn.addEventListener('click', async () => {
+      const idx = STATUSES.indexOf(row.status);
+      const nextStatus = STATUSES[(idx + 1) % STATUSES.length];
+      await fetch(API_BASE + '/' + row.id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await refreshData();
+    });
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn';
+    editBtn.textContent = 'Edit';
+    editBtn.addEventListener('click', () => {
+      document.getElementById('form-heading').textContent = 'Edit ${domain.entityLabel} #' + row.id;
+      document.getElementById('rec-id').value = String(row.id);
+      document.getElementById('rec-title').value = row.title || '';
+      document.getElementById('rec-category').value = row.category || '${domain.categories[0]}';
+      document.getElementById('rec-owner').value = row.owner || 'Team';
+      document.getElementById('rec-amount').value = String(row.amount ?? 0);
+      document.getElementById('rec-status').value = row.status || STATUSES[0];
+      document.getElementById('rec-notes').value = row.notes || '';
+      drawerEl.hidden = false;
+      document.getElementById('rec-title').focus();
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', async () => {
+      await fetch(API_BASE + '/' + row.id, { method: 'DELETE' });
+      await refreshData();
+    });
+
+    actions.appendChild(badge);
+    actions.appendChild(cycleBtn);
+    actions.appendChild(editBtn);
+    actions.appendChild(delBtn);
+    itemEl.appendChild(main);
+    itemEl.appendChild(actions);
+    listEl.appendChild(itemEl);
+  });
+}
+
+document.getElementById('open-create-btn')?.addEventListener('click', () => {
+  formEl?.reset();
+  document.getElementById('rec-id').value = '';
+  document.getElementById('form-heading').textContent = 'Create ${domain.entityLabel}';
+  if (feedbackEl) feedbackEl.textContent = '';
+  drawerEl.hidden = !drawerEl.hidden;
+});
+
+document.getElementById('cancel-form-btn')?.addEventListener('click', () => {
+  drawerEl.hidden = true;
+});
+
+document.querySelectorAll('.tab-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentStatus = btn.dataset.status || 'all';
+    void refreshData();
+  });
+});
+
+searchEl?.addEventListener('input', () => {
+  void refreshData();
+});
+
+formEl?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = document.getElementById('rec-id').value.trim();
+  const payload = {
+    title: document.getElementById('rec-title').value.trim(),
+    category: document.getElementById('rec-category').value,
+    owner: document.getElementById('rec-owner').value.trim() || 'Team',
+    amount: Number(document.getElementById('rec-amount').value) || 0,
+    status: document.getElementById('rec-status').value,
+    notes: document.getElementById('rec-notes').value.trim(),
+  };
+  if (!payload.title) return;
+
+  const url = id ? API_BASE + '/' + id : API_BASE;
+  const method = id ? 'PUT' : 'POST';
+  const res = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (res.ok) {
+    formEl.reset();
+    document.getElementById('rec-id').value = '';
+    drawerEl.hidden = true;
+    await refreshData();
+  } else if (feedbackEl) {
+    feedbackEl.textContent = 'Unable to save record.';
+  }
+});
+
+void refreshData();
+`;
+
+  const pkgJson = JSON.stringify(
+    {
+      name: slug,
+      version: '1.0.0',
+      private: true,
+      description: `${safeTitle} — Full-Stack Express REST API & SQLite Web Application`,
+      scripts: {
+        start: 'node server/app.js',
+      },
+      dependencies: {
+        'better-sqlite3': '^11.0.0',
+        cors: '^2.8.5',
+        express: '^4.21.0',
+      },
+    },
+    null,
+    2
+  );
+
+  const readmeMd = `# ${safeTitle}
+
+Full-stack Express + SQLite web application generated by NEXORA AI Studio.
+
+## Project Structure
+- \`index.html\`, \`styles/main.css\`, \`src/app.js\` — Responsive client UI using \`fetch('/api/${domain.endpoint}')\`
+- \`server/app.js\` — Express REST server (\`GET\`, \`POST\`, \`PUT\`, \`DELETE /api/${domain.endpoint}\`, \`/api/stats\`, \`/api/health\`)
+- \`server/db.js\` — \`better-sqlite3\` initialization & WAL setup
+- \`db/schema.sql\` — SQLite DDL & domain seed rows
+
+## Run Locally
+\`\`\`bash
+npm install
+npm start
+\`\`\`
+Open \`http://localhost:3000\`.
+`;
+
+  // Use cleanSchemaSql (explicit VALUES) in db/schema.sql while server/db.js initializes once when table doesn't exist
+  void schemaSql;
+  const files: StudioScriptFile[] = [
+    { path: 'index.html', language: 'html', content: indexHtml.trim() },
+    { path: 'styles/main.css', language: 'css', content: stylesCss.trim() },
+    { path: 'src/app.js', language: 'javascript', content: clientAppJs.trim() },
+    { path: 'server/app.js', language: 'javascript', content: serverAppJs.trim() },
+    { path: 'server/db.js', language: 'javascript', content: serverDbJs.trim() },
+    { path: 'db/schema.sql', language: 'sql', content: cleanSchemaSql.trim() },
+    { path: 'package.json', language: 'json', content: pkgJson },
+    { path: 'README.md', language: 'markdown', content: readmeMd.trim() },
+  ];
+
+  const html = assembleModularFilesToHtml(files);
+  return { html, files };
+}
+

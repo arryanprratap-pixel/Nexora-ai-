@@ -434,26 +434,59 @@ export function buildEngineWebPreviewHtml(params: {
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // Procedural multi-stop sky dome
+    // Procedural multi-stop sky dome with sunlit cloud banks & distant mountain horizon
     const skyCanvas = document.createElement('canvas');
-    skyCanvas.width = 16;
+    skyCanvas.width = 512;
     skyCanvas.height = 256;
     const sCtx = skyCanvas.getContext('2d');
     if (sCtx) {
-      const grad = sCtx.createLinearGradient(0, 0, 0, 256);
+      const grad = sCtx.createLinearGradient(0, 0, 0, 175);
       grad.addColorStop(0, CFG.skyTop);
-      grad.addColorStop(0.58, CFG.skyHorizon);
+      grad.addColorStop(0.65, CFG.skyHorizon);
       grad.addColorStop(1, CFG.fogColor);
       sCtx.fillStyle = grad;
-      sCtx.fillRect(0, 0, 16, 256);
+      sCtx.fillRect(0, 0, 512, 256);
+      if (CFG.biome !== 'space') {
+        for (let i = 0; i < 20; i++) {
+          const cx = ((i * 83) % 512);
+          const cy = 44 + ((i * 37) % 82);
+          const rx = 28 + (i % 4) * 14;
+          const cg = sCtx.createRadialGradient(cx, cy - 3, 2, cx, cy, rx);
+          cg.addColorStop(0, 'rgba(255,255,255,0.42)');
+          cg.addColorStop(1, 'rgba(255,255,255,0)');
+          sCtx.fillStyle = cg;
+          sCtx.beginPath();
+          sCtx.ellipse(cx, cy, rx, rx * 0.4, 0, 0, Math.PI * 2);
+          sCtx.fill();
+        }
+      }
     }
     const skyTex = new THREE.CanvasTexture(skyCanvas);
     skyTex.colorSpace = THREE.SRGBColorSpace;
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(180, 24, 16),
-      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false })
+      new THREE.SphereGeometry(260, 24, 16),
+      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false, fog: false })
     );
     scene.add(skyDome);
+
+    if (CFG.biome !== 'space') {
+      const rGeo = new THREE.BufferGeometry();
+      const verts = [], idx = [];
+      for (let i = 0; i <= 48; i++) {
+        const a = (i / 48) * Math.PI * 2;
+        const r = 132 + Math.sin(a * 6) * 8;
+        const h = 10 + Math.abs(Math.sin(a * 5) * 11 + Math.cos(a * 9) * 5);
+        verts.push(Math.cos(a) * r, -2, Math.sin(a) * r, Math.cos(a) * r * 0.96, h, Math.sin(a) * r * 0.96);
+      }
+      for (let i = 0; i < 48; i++) {
+        const b0 = i * 2, t0 = b0 + 1, b1 = b0 + 2, t1 = b0 + 3;
+        idx.push(b0, t0, b1, t0, t1, b1);
+      }
+      rGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      rGeo.setIndex(idx);
+      rGeo.computeVertexNormals();
+      scene.add(new THREE.Mesh(rGeo, new THREE.MeshStandardMaterial({ color: CFG.fogColor, roughness: 0.95, side: THREE.DoubleSide })));
+    }
 
     // Three-point warm/cool studio & outdoor lighting
     const hemiLight = new THREE.HemisphereLight(CFG.skyHorizon, CFG.groundColor, 1.15);
@@ -477,7 +510,7 @@ export function buildEngineWebPreviewHtml(params: {
     rimLight.position.set(-18, 12, -24);
     scene.add(rimLight);
 
-    // Procedural ground surface CanvasTexture
+    // Procedural organic ground CanvasTexture (clean asphalt/grid for city/parkour, natural speckles for outdoor)
     const tileCanvas = document.createElement('canvas');
     tileCanvas.width = 512;
     tileCanvas.height = 512;
@@ -485,22 +518,23 @@ export function buildEngineWebPreviewHtml(params: {
     if (gCtx) {
       gCtx.fillStyle = CFG.groundColor;
       gCtx.fillRect(0, 0, 512, 512);
-      gCtx.strokeStyle = 'rgba(255,255,255,0.08)';
-      gCtx.lineWidth = 3;
-      for (let i = 0; i <= 512; i += 64) {
-        gCtx.beginPath();
-        gCtx.moveTo(i, 0);
-        gCtx.lineTo(i, 512);
-        gCtx.stroke();
-        gCtx.beginPath();
-        gCtx.moveTo(0, i);
-        gCtx.lineTo(512, i);
-        gCtx.stroke();
-      }
       if (CFG.biome === 'city' || CFG.biome === 'parkour') {
+        gCtx.strokeStyle = 'rgba(255,255,255,0.08)';
+        gCtx.lineWidth = 3;
+        for (let i = 0; i <= 512; i += 64) {
+          gCtx.beginPath(); gCtx.moveTo(i, 0); gCtx.lineTo(i, 512); gCtx.stroke();
+          gCtx.beginPath(); gCtx.moveTo(0, i); gCtx.lineTo(512, i); gCtx.stroke();
+        }
         gCtx.fillStyle = CFG.accentColor;
         gCtx.globalAlpha = 0.22;
         gCtx.fillRect(250, 0, 12, 512);
+      } else {
+        for (let i = 0; i < 1600; i++) {
+          const sx = (i * 73) % 512;
+          const sy = (i * 139) % 512;
+          gCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.065)';
+          gCtx.fillRect(sx, sy, 2, 4);
+        }
       }
     }
     const groundTex = new THREE.CanvasTexture(tileCanvas);
@@ -512,8 +546,9 @@ export function buildEngineWebPreviewHtml(params: {
 
     const groundMat = new THREE.MeshStandardMaterial({
       map: groundTex,
-      roughness: CFG.biome === 'ocean' ? 0.32 : 0.82,
-      metalness: CFG.biome === 'city' ? 0.15 : 0.05,
+      roughness: CFG.biome === 'ocean' ? 0.32 : 0.9,
+      metalness: CFG.biome === 'city' ? 0.12 : 0.03,
+      envMapIntensity: 0.22,
     });
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(240, 240, 24, 24), groundMat);
     ground.rotation.x = -Math.PI / 2;

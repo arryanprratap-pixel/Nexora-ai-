@@ -69,6 +69,12 @@ import {
   filterUnifiedHistory,
 } from './creationHistory';
 import {
+  assembleModularFilesToHtml,
+  buildProjectZipBlob,
+  groupFilesByFolder,
+  splitHtmlIntoModularFiles,
+} from './projectFileTree';
+import {
   evaluateSafeMathExpression,
   generateNexoraChatReply,
 } from './nexoraChatbot';
@@ -532,12 +538,16 @@ test('parseDialogueLines assigns alternating speakers and preserves explicit spe
   assert.equal(unlabeled[1].speaker, 'Guest');
 });
 
-test('GAME_STUDIO_PRESETS contains distinct ultra-realistic 3D starter concepts with auto lighting', () => {
+test('GAME_STUDIO_PRESETS contains distinct ultra-realistic 3D and full-stack starter concepts with auto lighting', () => {
   assert.ok(GAME_STUDIO_PRESETS.length >= 4);
   for (const preset of GAME_STUDIO_PRESETS) {
     assert.ok(preset.title.length > 0);
     assert.ok(preset.prompt.length > 30);
-    assert.match(preset.prompt, /ultra-realistic|sculpted|reflective/i);
+    if (/express|sqlite|full-stack/i.test(preset.prompt)) {
+      assert.match(preset.prompt, /express|sqlite|rest/i);
+    } else {
+      assert.match(preset.prompt, /ultra-realistic|sculpted|reflective/i);
+    }
     assert.equal(preset.atmosphere, undefined);
   }
 });
@@ -1894,6 +1904,211 @@ test('Zero-settings auto-detection switches cleanly across 3D, 2D, and Web Apps 
   assert.notEqual(coastalSky, samuraiSky);
 });
 
+test('3D generator prevents duck boxes, buried plaza shadows, duplicate JUMP buttons, overlapping toasts, and frozen static character swaps', () => {
+  const gtaProj = synthesizeUniversalProject({
+    prompt: 'GTA 6 open world vice city',
+    engine: 'threejs',
+    creationKind: 'game',
+  });
+  const html = gtaProj.html;
 
+  // Articulated deltoid shoulders + radial contact shadow + flush center plaza
+  assert.ok(html.includes('deltoid'));
+  assert.ok(html.includes('contactShadowTex'));
+  assert.ok(html.includes('centerPlaza.position.set(0, 0.015, 0)'));
 
+  // Toast positioned cleanly above thumbstick & aim button (desktop bottom: 196px, mobile top: 68px)
+  assert.ok(html.includes('bottom: 196px'));
+  assert.ok(html.includes('@media (max-width: 560px)'));
+  assert.ok(html.includes('top: 68px'));
 
+  // Sketchfab static non-animated mannequin guard for humanoid character slots
+  assert.ok(html.includes('if (!isVeh && !hasClips)'));
+
+  // Survival/parkour runner with JUMP primary action never renders two JUMP buttons in HTML
+  const runnerProj = synthesizeUniversalProject({
+    prompt: 'Parkour obstacle survival runner 3D',
+    engine: 'threejs',
+    creationKind: 'game',
+  });
+  const jumpButtons = runnerProj.html.match(/>JUMP<\/button>/g) || [];
+  assert.equal(jumpButtons.length, 1, `Expected single JUMP button, found ${jumpButtons.length}`);
+});
+
+test('Multi-file folder architecture separates HTML, CSS, JS modules cleanly and re-assembles for Preview + ZIP export', async () => {
+  // 1. Extension language mapping
+  assert.equal(inferEngineLanguageFromPath('styles/main.css', 'threejs'), 'css');
+  assert.equal(inferEngineLanguageFromPath('src/characterRig.js', 'threejs'), 'javascript');
+  assert.equal(inferEngineLanguageFromPath('src/app.ts', 'webapp'), 'typescript');
+
+  // 2. Three.js 3D project emits modular folders & ES modules
+  const gta = synthesizeUniversalProject({
+    prompt: 'GTA 6 open world vice city',
+    engine: 'threejs',
+    creationKind: 'game',
+  });
+  const gtaPaths = gta.files.map((f) => f.path);
+  for (const expected of [
+    'index.html',
+    'styles/main.css',
+    'src/config.js',
+    'src/pbrTextures.js',
+    'src/characterRig.js',
+    'src/audio.js',
+    'src/vfx.js',
+    'src/main.js',
+    'package.json',
+  ]) {
+    assert.ok(gtaPaths.includes(expected), `Missing modular 3D file: ${expected}`);
+  }
+
+  // Every Three.js .js module parses cleanly when ES module syntax is stripped
+  const stripModule = (code: string) =>
+    code
+      .replace(/^\s*import\s+(?:type\s+)?[\w*\s{},$]+\s+from\s+['"][^'"]+['"];?\s*$/gm, '')
+      .replace(/^\s*export\s+(?:default\s+)?(?=(?:async\s+)?function\b|const\b|let\b|var\b|class\b)/gm, '')
+      .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, '');
+  for (const f of gta.files.filter((x) => x.path.endsWith('.js'))) {
+    assert.doesNotThrow(() => new Function(stripModule(f.content)), `Syntax error in ${f.path}`);
+  }
+
+  // Folder grouping creates '/', 'styles', and 'src' groups
+  const groups = groupFilesByFolder(gta.files);
+  const groupNames = groups.map((g) => g.folder);
+  assert.ok(groupNames.includes('/'));
+  assert.ok(groupNames.includes('styles'));
+  assert.ok(groupNames.includes('src'));
+
+  // 3. Editing CSS or JS re-assembles cleanly into runnable HTML
+  const editedFiles = gta.files.map((f) =>
+    f.path === 'styles/main.css'
+      ? { ...f, content: `${f.content}\n/* live-edit-marker */` }
+      : f
+  );
+  const reassembled = assembleModularFilesToHtml(editedFiles);
+  assert.ok(reassembled.includes('/* live-edit-marker */'));
+  assert.ok(reassembled.includes('makePbrTextureSet'));
+
+  // 4. WebApp and Canvas 2D also produce separated folders & working JS logic
+  const webProj = synthesizeUniversalProject({
+    prompt: 'SaaS analytics dashboard website',
+    engine: 'webapp',
+    creationKind: 'webapp',
+  });
+  const webPaths = webProj.files.map((f) => f.path);
+  assert.ok(webPaths.includes('index.html'));
+  assert.ok(webPaths.includes('styles/main.css'));
+  assert.ok(webPaths.some((p) => p.startsWith('src/') && p.endsWith('.js')));
+
+  const game2d = synthesizeUniversalProject({
+    prompt: '2D neon arcade space shooter',
+    engine: 'canvas2d',
+    creationKind: 'game2d',
+  });
+  const paths2d = game2d.files.map((f) => f.path);
+  assert.ok(paths2d.includes('index.html'));
+  assert.ok(paths2d.includes('styles/arcade.css'));
+  assert.ok(paths2d.includes('src/game.js'));
+
+  // 5. ZIP archive builder outputs valid PKZIP binary header (PK\x03\x04)
+  const zipBlob = buildProjectZipBlob(gta.files);
+  assert.ok(zipBlob.size > 10000);
+  const headerBytes = new Uint8Array(await zipBlob.slice(0, 4).arrayBuffer());
+  assert.deepEqual(Array.from(headerBytes), [0x50, 0x4b, 0x03, 0x04]);
+});
+
+test('3D world upgrade emits seamless fBm textures, volumetric cloud sky, distant mountains, stepped towers, and mobile HUD', () => {
+  const forest = synthesizeUniversalProject({
+    prompt: 'Survival forest cabin escape with zombie enemies 3D',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  const worldFile = forest.files.find((f) => f.path === 'src/world.js');
+  const texFile = forest.files.find((f) => f.path === 'src/pbrTextures.js');
+  const cssFile = forest.files.find((f) => f.path === 'styles/main.css');
+  assert.ok(worldFile, 'Expected src/world.js module');
+  assert.ok(texFile, 'Expected src/pbrTextures.js module');
+  assert.ok(cssFile, 'Expected styles/main.css');
+
+  assert.ok(worldFile.content.includes('groundHeightAt'));
+  assert.ok(worldFile.content.includes('buildSteppedTower'));
+  assert.ok(worldFile.content.includes('buildSculptedTree'));
+  assert.ok(worldFile.content.includes('createWorldEnvironment'));
+  assert.ok(texFile.content.includes('makeTileableNoise'));
+  assert.ok(cssFile.content.includes('@media (max-width: 560px)'));
+  assert.ok(!cssFile.content.includes('backdrop-filter'));
+
+  // No duplicate JUMP buttons on survival runner
+  const jumpMatches = forest.html.match(/>JUMP<\/button>/g) || [];
+  assert.ok(jumpMatches.length <= 1, `Expected at most 1 JUMP button, found ${jumpMatches.length}`);
+});
+
+test('Full-stack Express + SQLite generator emits complete server/db/frontend architecture and injects preview API bridge', () => {
+  const fsRes = synthesizeUniversalProject({
+    prompt: 'Build a full-stack Express REST API and SQLite booking and inventory web app',
+    engine: 'webapp',
+    creationKind: 'webapp',
+    difficulty: 'Balanced',
+  });
+  assert.equal(fsRes.engine, 'webapp');
+  assert.equal(fsRes.projectState.isFullStack, true);
+  assert.equal(fsRes.projectState.subArchetype, 'fullstack_app');
+
+  const paths = fsRes.files.map((f) => f.path);
+  for (const expected of [
+    'index.html',
+    'styles/main.css',
+    'src/app.js',
+    'server/app.js',
+    'server/db.js',
+    'db/schema.sql',
+    'package.json',
+    'README.md',
+  ]) {
+    assert.ok(paths.includes(expected), `Missing full-stack file: ${expected}`);
+  }
+
+  const pkgFile = fsRes.files.find((f) => f.path === 'package.json');
+  assert.ok(pkgFile && pkgFile.content.includes('better-sqlite3') && pkgFile.content.includes('node server/app.js'));
+  const schemaFile = fsRes.files.find((f) => f.path === 'db/schema.sql');
+  assert.ok(schemaFile && /CREATE TABLE IF NOT EXISTS/i.test(schemaFile.content));
+  const serverFile = fsRes.files.find((f) => f.path === 'server/app.js');
+  assert.ok(serverFile && serverFile.content.includes('/api/health') && serverFile.content.includes('express'));
+
+  // Preview HTML bundles the live /api/ SQLite bridge, while splitHtmlIntoModularFiles strips the preview shim cleanly
+  assert.ok(fsRes.html.includes('id="nx-api-bridge"'));
+  assert.ok(fsRes.html.includes('sqlite-preview'));
+  const splitBack = splitHtmlIntoModularFiles(fsRes.html, {
+    engine: 'webapp',
+    creationKind: 'webapp',
+    title: fsRes.title,
+  });
+  const splitHtml = splitBack.find((f) => f.path === 'index.html')?.content || '';
+  assert.ok(!splitHtml.includes('id="nx-api-bridge"'));
+
+  // Also test public/index.html resolution in assembleModularFilesToHtml
+  const publicAssembled = assembleModularFilesToHtml([
+    { path: 'public/index.html', language: 'html', content: '<!DOCTYPE html><html><head><link rel="stylesheet" href="styles/app.css"></head><body><h1>Public</h1><script src="app.js"></script></body></html>' },
+    { path: 'public/styles/app.css', language: 'css', content: 'body{color:#fff;}' },
+    { path: 'public/app.js', language: 'javascript', content: 'console.log("ok");' },
+    { path: 'db/schema.sql', language: 'sql', content: 'CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, title TEXT);' },
+  ]);
+  assert.ok(publicAssembled.includes('body{color:#fff;}'));
+  assert.ok(publicAssembled.includes('console.log("ok");'));
+  assert.ok(publicAssembled.includes('id="nx-api-bridge"'));
+});
+
+test('Photorealistic showcase website renders 3-zone navbar, inline SVG artwork, and domain palette', () => {
+  const site = synthesizeUniversalProject({
+    prompt: 'Create a fine dining restaurant website with tasting menu, chef showcase, and reservation drawer',
+    engine: 'webapp',
+    creationKind: 'webapp',
+    difficulty: 'Balanced',
+  });
+  assert.equal(site.engine, 'webapp');
+  assert.ok(site.html.includes('Plus Jakarta Sans'));
+  assert.ok(site.html.includes('tabular-nums'));
+  assert.ok(site.html.includes('<svg'));
+  assert.ok(!/https?:\/\/images\.unsplash\.com/i.test(site.html));
+});

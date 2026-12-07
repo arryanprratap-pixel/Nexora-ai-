@@ -553,6 +553,7 @@ export type UniversalSubArchetype =
   | 'portfolio_site'
   | 'typing_test'
   | 'color_studio'
+  | 'fullstack_app'
   | 'custom_app';
 
 export type UniversalWorldBiome =
@@ -598,6 +599,14 @@ export interface UniversalProjectState {
   upgrades: string[];
   features: string[];
   promptHistory: string[];
+  customAssetQueries?: {
+    hero?: string;
+    vehicle?: string;
+    enemy?: string;
+    prop?: string;
+  };
+  isFullStack?: boolean;
+  aiDirectedSummary?: string;
 }
 
 export interface StudioScriptFile {

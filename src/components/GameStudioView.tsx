@@ -1,12 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
   Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
   Code2,
   Copy,
   Download,
   Eye,
   FileCode2,
+  Folder,
   FolderOpen,
   Gamepad2,
   Globe,
@@ -23,26 +28,37 @@ import {
   Send,
   Smartphone,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
 import { buildEngineWebPreviewHtml } from '../utils/enginePreviewBuilder';
 import { extractDirectTypedCode } from '../utils/directCodeRunner';
 import {
+  assembleModularFilesToHtml,
+  buildProjectZipBlob,
+  ensureModularProjectFiles,
+  groupFilesByFolder,
+} from '../utils/projectFileTree';
+import {
   GAME_STUDIO_PRESETS,
   getEngineSpec,
   injectPreviewSafetyWrapper,
+  repairGeneratedThreeJsHtml,
   validatePlayableGameHtml,
   validateStudioProjectOutput,
 } from '../utils/nexoraLogic';
 import {
   isIncrementalTweakPrompt,
+  parseUniversalPrompt,
   synthesizeUniversalProject,
 } from '../utils/universalProjectEngine';
 import { deriveAssetQueriesForState } from '../utils/assetLibraryLogic';
 import {
   autoResolveFreeSketchfabAssets,
+  directThreeJsGame,
   fetchCachedAssetGlbBuffer,
+  streamThreeJsGame,
 } from '../utils/apiClient';
 import { PublishGithubModal } from './PublishGithubModal';
 import type {
@@ -84,11 +100,18 @@ const QUICK_REFINEMENTS_VIDEO = [
   'Add emerald glowing boost trail FX',
 ];
 
+const QUICK_REFINEMENTS_FULLSTACK = [
+  'Add CSV export button and dark theme polish',
+  'Switch to clean studio light theme',
+  'Add sorting by amount and priority status',
+  'Add emerald accent theme colors',
+];
+
 const COMPOSER_STYLE_BOOSTERS = [
   { label: 'GTA Open-World City', append: 'open world GTA style city with drivable cars & police chase' },
-  { label: 'Neon Rain Night', append: 'neon rain night atmosphere with reflections' },
+  { label: 'Full-Stack Express + SQLite', append: 'full-stack Express REST API and SQLite database web app' },
+  { label: 'Photorealistic Storefront', append: 'modern online store website with cart and category filters' },
   { label: 'Sunny Coastal World', append: 'sunny coastal daylight environment' },
-  { label: 'Hindi / Hinglish Prompt', append: 'Desi open world action game' },
 ];
 
 export interface StudioLaunchRequest {
@@ -180,22 +203,31 @@ function loadSavedGames(): GeneratedGameProject[] {
       .map((item) => {
         const engine = normalizeEngine(item.engine);
         const creationKind = normalizeMode(item.creationKind, engine);
+        const title =
+          typeof item.title === 'string' && item.title.trim()
+            ? item.title
+            : 'Interactive Project Build';
+        const modular = ensureModularProjectFiles(
+          item.html || '',
+          Array.isArray(item.files) ? item.files : [],
+          engine,
+          creationKind,
+          title
+        );
         return {
           ...item,
           engine,
           creationKind,
-          title:
-            typeof item.title === 'string' && item.title.trim()
-              ? item.title
-              : 'Interactive Project Build',
-          files: Array.isArray(item.files) ? item.files : [],
+          title,
+          html: modular.html || item.html || '',
+          files: modular.files,
           turns: Array.isArray(item.turns)
             ? item.turns.filter((t) => t && typeof t.id === 'string' && typeof t.text === 'string')
             : [],
           quality:
             item.quality && typeof item.quality.lineCount === 'number'
               ? item.quality
-              : validateStudioProjectOutput(engine, item.html || '', item.files || []),
+              : validateStudioProjectOutput(engine, modular.html || item.html || '', modular.files),
         };
       });
   } catch {
@@ -240,6 +272,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const [restartCounter, setRestartCounter] = useState(0);
 
   const [isBuilding, setIsBuilding] = useState(false);
+  const [buildElapsedMs, setBuildElapsedMs] = useState(0);
+  const [buildStreamLines, setBuildStreamLines] = useState(0);
+  const [buildPendingPrompt, setBuildPendingPrompt] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -253,6 +288,8 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const handledLaunchRef = useRef<number>(0);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const buildAbortRef = useRef<AbortController | null>(null);
+  const buildTimerRef = useRef<number | null>(null);
   const autoAssetsRef = useRef<{
     projectId: string;
     items: Array<{ slot: string; name: string; buffer: ArrayBuffer }>;
@@ -284,8 +321,27 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     [activeProject?.engine]
   );
 
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+
   const projectFiles = useMemo(() => {
     if (!activeProject) return [];
+    const eng = activeProject.engine || 'threejs';
+    const mode = activeProject.creationKind || 'game';
+    if (activeProject.files && activeProject.files.length > 1) {
+      return activeProject.files;
+    }
+    if (
+      (eng === 'threejs' || eng === 'canvas2d' || eng === 'webapp') &&
+      (activeProject.html || activeProject.files?.length)
+    ) {
+      return ensureModularProjectFiles(
+        activeProject.html || '',
+        activeProject.files || [],
+        eng,
+        mode,
+        activeProject.title
+      ).files;
+    }
     if (activeProject.files && activeProject.files.length > 0) {
       return activeProject.files;
     }
@@ -294,6 +350,8 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     }
     return [];
   }, [activeProject]);
+
+  const folderGroups = useMemo(() => groupFilesByFolder(projectFiles), [projectFiles]);
 
   const activeFile = projectFiles[selectedFileIndex] || projectFiles[0] || null;
 
@@ -341,10 +399,10 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   }, [projects]);
 
   useEffect(() => {
-    if (studioPane === 'builder' && activeProject?.turns.length) {
+    if (studioPane === 'builder' && (activeProject?.turns.length || isBuilding)) {
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [activeProject?.turns.length, studioPane]);
+  }, [activeProject?.turns.length, isBuilding, studioPane]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -406,15 +464,24 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     return () => {
       window.removeEventListener('message', onMessage);
       recognitionRef.current?.stop();
+      buildAbortRef.current?.abort();
+      if (buildTimerRef.current !== null) {
+        window.clearInterval(buildTimerRef.current);
+        buildTimerRef.current = null;
+      }
     };
   }, []);
 
   const triggerAutoSketchfabForProject = async (proj: GeneratedGameProject) => {
     const eng = proj.engine || 'threejs';
-    if ((eng !== 'threejs' && eng !== 'blender') || !proj.projectState) {
+    if (
+      (eng !== 'threejs' && eng !== 'blender') ||
+      !proj.projectState ||
+      !proj.html.includes('NEXORA_LOAD_GLB')
+    ) {
       autoAssetsRef.current = { projectId: proj.id, items: [] };
       ackedSlotsRef.current.clear();
-      setAutoAssetInfo({ projectId: proj.id, status: 'idle', labels: [] });
+      setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
       return;
     }
 
@@ -530,7 +597,24 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     }
   };
 
-  const handleBuild = (overrideSpec?: {
+  const handleCancelBuild = () => {
+    buildAbortRef.current?.abort();
+  };
+
+  const getBuildStageLabel = (elapsedMs: number, lines: number) => {
+    if (lines <= 2 && elapsedMs < 2500) {
+      return 'Analyzing prompt & planning architecture...';
+    }
+    if (lines < 80) {
+      return 'Generating structure, visuals & environment...';
+    }
+    if (lines < 220) {
+      return 'Wiring gameplay physics, controls & audio...';
+    }
+    return 'Finalizing & verifying live preview...';
+  };
+
+  const handleBuild = async (overrideSpec?: {
     promptText?: string;
     cam?: GameCameraView;
     diff?: GameDifficulty;
@@ -557,25 +641,220 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       overrideSpec?.mode ?? (baseProject ? baseProject.creationKind || 'auto' : 'auto');
     const targetDiff = overrideSpec?.diff ?? baseProject?.difficulty ?? 'Balanced';
 
+    if (buildTimerRef.current !== null) {
+      window.clearInterval(buildTimerRef.current);
+      buildTimerRef.current = null;
+    }
+
+    const startMs = Date.now();
+    const controller = new AbortController();
+    buildAbortRef.current = controller;
+
     setError(null);
     setIsBuilding(true);
+    setBuildElapsedMs(0);
+    setBuildStreamLines(0);
+    setBuildPendingPrompt(rawPrompt);
     setShowSavedDrawer(false);
     setShowStylePopover(false);
-    setPrompt('');
+    if (!overrideSpec?.promptText) {
+      setPrompt('');
+    }
+
+    buildTimerRef.current = window.setInterval(() => {
+      setBuildElapsedMs(Date.now() - startMs);
+    }, 100);
 
     try {
-      const response = synthesizeUniversalProject(
-        {
-          prompt: rawPrompt,
-          engine: chosenEngine,
-          creationKind: chosenMode,
-          difficulty: targetDiff,
-          cameraView: overrideSpec?.cam ?? 'Auto',
-          speedMode: 'fast',
-        },
+      let resolvedEngine: GameTargetEngine;
+      let resolvedKind: StudioCreationMode;
+      let resolvedTitle: string;
+      let resolvedSummary: string;
+      let resolvedSetupGuide: string | undefined;
+      let resolvedHtml: string;
+      let resolvedFiles: import('../types/nexora').StudioScriptFile[];
+      let resolvedState: import('../types/nexora').UniversalProjectState;
+      let resolvedQuality: import('../types/nexora').GameQualitySummary;
+
+      const predictedIntent = parseUniversalPrompt(
+        rawPrompt,
+        chosenEngine,
+        chosenMode,
+        targetDiff,
         baseProject?.projectState || null
       );
 
+      if (isDirectCode) {
+        const localRes = synthesizeUniversalProject(
+          {
+            prompt: rawPrompt,
+            engine: chosenEngine,
+            creationKind: chosenMode,
+            difficulty: targetDiff,
+            cameraView: overrideSpec?.cam ?? 'Auto',
+            speedMode: 'quality',
+          },
+          baseProject?.projectState || null
+        );
+        resolvedEngine = localRes.engine;
+        resolvedKind = localRes.creationKind;
+        resolvedTitle = localRes.title;
+        resolvedSummary = localRes.summary;
+        resolvedSetupGuide = localRes.setupGuide;
+        resolvedHtml = localRes.html;
+        resolvedFiles = localRes.files;
+        resolvedState = localRes.projectState;
+        resolvedQuality = localRes.quality;
+      } else if (predictedIntent.engine === 'threejs') {
+        let directorOverride: Partial<import('../types/nexora').UniversalProjectState> | null = null;
+        try {
+          directorOverride = await directThreeJsGame(
+            {
+              prompt: rawPrompt,
+              cameraView: overrideSpec?.cam ?? 'Auto',
+              difficulty: targetDiff,
+              previousState: baseProject?.projectState || null,
+            },
+            controller.signal
+          );
+        } catch (dirErr) {
+          if (
+            controller.signal.aborted ||
+            (dirErr instanceof Error && dirErr.name === 'AbortError')
+          ) {
+            if (!overrideSpec?.promptText) {
+              setPrompt(rawPrompt);
+            }
+            return;
+          }
+          directorOverride = null;
+        }
+
+        const aaaRes = synthesizeUniversalProject(
+          {
+            prompt: rawPrompt,
+            engine: chosenEngine,
+            creationKind: chosenMode,
+            difficulty: targetDiff,
+            cameraView: overrideSpec?.cam ?? 'Auto',
+            speedMode: 'quality',
+          },
+          baseProject?.projectState || null,
+          directorOverride
+        );
+        resolvedEngine = aaaRes.engine;
+        resolvedKind = aaaRes.creationKind;
+        resolvedTitle = aaaRes.title;
+        resolvedSummary = aaaRes.summary;
+        resolvedSetupGuide = aaaRes.setupGuide;
+        resolvedHtml = aaaRes.html;
+        resolvedFiles = aaaRes.files;
+        resolvedState = aaaRes.projectState;
+        resolvedQuality = aaaRes.quality;
+      } else {
+        try {
+          const aiRes = await streamThreeJsGame(
+            {
+              prompt: rawPrompt,
+              engine: chosenEngine,
+              creationKind: chosenMode,
+              cameraView: overrideSpec?.cam ?? 'Auto',
+              atmosphere: 'Auto',
+              difficulty: targetDiff,
+              speedMode: 'quality',
+              previousHtml: baseProject?.html,
+              previousFiles: baseProject?.files,
+            },
+            (partialCode) => {
+              const lineCount = partialCode ? partialCode.split('\n').length : 0;
+              setBuildStreamLines(lineCount);
+            },
+            controller.signal
+          );
+
+          resolvedEngine = aiRes.engine || 'threejs';
+          resolvedKind = aiRes.creationKind || 'game';
+          let candidateHtml = aiRes.html || '';
+          if (resolvedEngine === 'threejs' && candidateHtml) {
+            candidateHtml = repairGeneratedThreeJsHtml(candidateHtml);
+          }
+
+          if (
+            (resolvedEngine === 'threejs' ||
+              resolvedEngine === 'canvas2d' ||
+              resolvedEngine === 'webapp') &&
+            !validatePlayableGameHtml(candidateHtml).validHtml
+          ) {
+            throw new Error('AI returned incomplete web HTML.');
+          }
+
+          resolvedTitle = aiRes.title || 'AI Studio Build';
+          resolvedSummary = aiRes.summary || 'Generated complete interactive multi-file build.';
+          resolvedSetupGuide = aiRes.setupGuide;
+          const modularAi = ensureModularProjectFiles(
+            candidateHtml,
+            aiRes.files && aiRes.files.length > 0 ? aiRes.files : undefined,
+            resolvedEngine,
+            resolvedKind,
+            resolvedTitle
+          );
+          resolvedHtml =
+            resolvedEngine === 'threejs' && modularAi.html
+              ? repairGeneratedThreeJsHtml(modularAi.html)
+              : modularAi.html || candidateHtml;
+          resolvedFiles =
+            modularAi.files.length > 0
+              ? modularAi.files
+              : [{ path: 'index.html', language: 'html', content: resolvedHtml }];
+          resolvedState =
+            aiRes.projectState ||
+            parseUniversalPrompt(
+              rawPrompt,
+              resolvedEngine,
+              resolvedKind,
+              targetDiff,
+              baseProject?.projectState || null
+            );
+          resolvedQuality = validateStudioProjectOutput(
+            resolvedEngine,
+            resolvedHtml,
+            resolvedFiles
+          );
+        } catch (aiErr) {
+          if (
+            controller.signal.aborted ||
+            (aiErr instanceof Error && aiErr.name === 'AbortError')
+          ) {
+            if (!overrideSpec?.promptText) {
+              setPrompt(rawPrompt);
+            }
+            return;
+          }
+
+          const fallbackRes = synthesizeUniversalProject(
+            {
+              prompt: rawPrompt,
+              engine: chosenEngine,
+              creationKind: chosenMode,
+              difficulty: targetDiff,
+              cameraView: overrideSpec?.cam ?? 'Auto',
+              speedMode: 'quality',
+            },
+            baseProject?.projectState || null
+          );
+          resolvedEngine = fallbackRes.engine;
+          resolvedKind = fallbackRes.creationKind;
+          resolvedTitle = fallbackRes.title;
+          resolvedSummary = fallbackRes.summary;
+          resolvedSetupGuide = fallbackRes.setupGuide;
+          resolvedHtml = fallbackRes.html;
+          resolvedFiles = fallbackRes.files;
+          resolvedState = fallbackRes.projectState;
+          resolvedQuality = fallbackRes.quality;
+        }
+      }
+
+      const elapsedSec = ((Date.now() - startMs) / 1000).toFixed(1);
       const now = Date.now();
       const userTurn = {
         id: `gt_u_${now}`,
@@ -586,25 +865,25 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       const assistantTurn = {
         id: `gt_a_${now + 1}`,
         role: 'assistant' as const,
-        text: response.summary,
+        text: `Built in ${elapsedSec}s — ${resolvedSummary}`,
         createdAt: now + 1,
       };
 
       if (baseProject) {
         const updated: GeneratedGameProject = {
           ...baseProject,
-          engine: response.engine,
-          creationKind: response.creationKind,
-          title: response.title || baseProject.title,
-          summary: response.summary,
-          setupGuide: response.setupGuide,
-          cameraView: response.projectState.cameraView,
+          engine: resolvedEngine,
+          creationKind: resolvedKind,
+          title: resolvedTitle || baseProject.title,
+          summary: resolvedSummary,
+          setupGuide: resolvedSetupGuide,
+          cameraView: resolvedState.cameraView,
           atmosphere: 'Auto',
           difficulty: targetDiff,
-          html: response.html,
-          files: response.files,
-          projectState: response.projectState,
-          quality: response.quality,
+          html: resolvedHtml,
+          files: resolvedFiles,
+          projectState: resolvedState,
+          quality: resolvedQuality,
           turns: [...baseProject.turns, userTurn, assistantTurn],
           updatedAt: now,
         };
@@ -614,19 +893,19 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       } else {
         const created: GeneratedGameProject = {
           id: `game_${now}_${Math.random().toString(36).slice(2, 7)}`,
-          engine: response.engine,
-          creationKind: response.creationKind,
-          title: response.title,
-          summary: response.summary,
-          setupGuide: response.setupGuide,
+          engine: resolvedEngine,
+          creationKind: resolvedKind,
+          title: resolvedTitle,
+          summary: resolvedSummary,
+          setupGuide: resolvedSetupGuide,
           prompt: rawPrompt,
-          cameraView: response.projectState.cameraView,
+          cameraView: resolvedState.cameraView,
           atmosphere: 'Auto',
           difficulty: targetDiff,
-          html: response.html,
-          files: response.files,
-          projectState: response.projectState,
-          quality: response.quality,
+          html: resolvedHtml,
+          files: resolvedFiles,
+          projectState: resolvedState,
+          quality: resolvedQuality,
           turns: [userTurn, assistantTurn],
           createdAt: now,
           updatedAt: now,
@@ -640,11 +919,21 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       setRestartCounter((c) => c + 1);
       setStudioPane('preview');
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to compile build. Please try again.'
-      );
+      if (!controller.signal.aborted) {
+        setError(
+          err instanceof Error ? err.message : 'Unable to compile build. Please try again.'
+        );
+      }
     } finally {
+      if (buildTimerRef.current !== null) {
+        window.clearInterval(buildTimerRef.current);
+        buildTimerRef.current = null;
+      }
+      if (buildAbortRef.current === controller) {
+        buildAbortRef.current = null;
+      }
       setIsBuilding(false);
+      setBuildPendingPrompt('');
     }
   };
 
@@ -719,29 +1008,47 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     setProjects((prev) =>
       prev.map((proj) => {
         if (proj.id !== activeProject.id) return proj;
+        const projEng = proj.engine || 'threejs';
+        const projMode = proj.creationKind || 'game';
         const currentFiles =
           proj.files && proj.files.length > 0
             ? proj.files
-            : [{ path: 'index.html', language: 'html', content: proj.html }];
+            : ensureModularProjectFiles(proj.html || '', [], projEng, projMode, proj.title).files;
         const idx = selectedFileIndex < currentFiles.length ? selectedFileIndex : 0;
         const nextFiles = currentFiles.map((f, i) =>
           i === idx ? { ...f, content: newContent } : f
         );
-        const editedFile = nextFiles[idx];
-        const nextHtml =
-          editedFile &&
-          (editedFile.language === 'html' || editedFile.path.endsWith('.html'))
-            ? newContent
-            : proj.html;
+        const isWebEngine =
+          projEng === 'threejs' || projEng === 'canvas2d' || projEng === 'webapp';
+        const reassembled = isWebEngine ? assembleModularFilesToHtml(nextFiles) : '';
+        const nextHtml = reassembled || proj.html;
         return {
           ...proj,
           html: nextHtml,
           files: nextFiles,
-          quality: validateStudioProjectOutput(proj.engine || 'threejs', nextHtml, nextFiles),
+          quality: validateStudioProjectOutput(projEng, nextHtml, nextFiles),
           updatedAt: Date.now(),
         };
       })
     );
+  };
+
+  const handleDownloadZipProject = () => {
+    if (!activeProject || projectFiles.length === 0) return;
+    const safeSlug =
+      activeProject.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '') || 'nexora-build';
+    const zipBlob = buildProjectZipBlob(projectFiles);
+    const url = URL.createObjectURL(zipBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${safeSlug}-project.zip`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleDownloadProject = () => {
@@ -794,13 +1101,15 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     isIncrementalTweakPrompt(prompt, activeProject!.projectState);
 
   const quickChips =
-    currentMode === 'webapp'
-      ? QUICK_REFINEMENTS_APP
-      : currentMode === 'video3d'
-        ? QUICK_REFINEMENTS_VIDEO
-        : currentMode === 'game2d'
-          ? QUICK_REFINEMENTS_2D
-          : QUICK_REFINEMENTS_GAME;
+    activeProject?.projectState?.isFullStack
+      ? QUICK_REFINEMENTS_FULLSTACK
+      : currentMode === 'webapp'
+        ? QUICK_REFINEMENTS_APP
+        : currentMode === 'video3d'
+          ? QUICK_REFINEMENTS_VIDEO
+          : currentMode === 'game2d'
+            ? QUICK_REFINEMENTS_2D
+            : QUICK_REFINEMENTS_GAME;
 
   const renderComposerCard = (variant: 'hero' | 'docked') => (
     <form
@@ -914,29 +1223,80 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
               </button>
 
-              <button
-                type="submit"
-                disabled={!prompt.trim() || isBuilding}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-95 disabled:opacity-45 whitespace-nowrap shrink-0"
-              >
-                {isBuilding ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Building...</span>
-                  </>
-                ) : (
-                  <>
-                    <Send className="h-3.5 w-3.5" />
-                    <span>{isUpdatingActive ? 'Update Build' : 'Build'}</span>
-                  </>
-                )}
-              </button>
+              {isBuilding ? (
+                <button
+                  type="button"
+                  onClick={handleCancelBuild}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-red-600 px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-95 whitespace-nowrap shrink-0 tabular-nums"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  <span>Stop · {(buildElapsedMs / 1000).toFixed(1)}s</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!prompt.trim()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-95 disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{isUpdatingActive ? 'Update Build' : 'Build'}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
       </div>
     </form>
   );
+
+  const renderWorkingBanner = () =>
+    isBuilding ? (
+      <div
+        data-testid="ai-working-banner"
+        className="w-full rounded-2xl border border-blue-500/35 bg-gradient-to-r from-blue-600/10 via-indigo-600/10 to-cyan-500/10 p-4 shadow-sm dark:border-cyan-500/35"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs">
+              <Loader2 className="h-4 w-4 animate-spin" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                  AI Studio Working
+                </span>
+                <span
+                  data-testid="ai-working-timer"
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-500/30 bg-white/85 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-700 tabular-nums dark:bg-slate-900/90 dark:text-cyan-300"
+                >
+                  <Clock className="h-3 w-3" />
+                  Working · {(buildElapsedMs / 1000).toFixed(1)}s
+                </span>
+                {buildStreamLines > 0 && (
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {buildStreamLines} lines written
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-300">
+                {getBuildStageLabel(buildElapsedMs, buildStreamLines)}
+                {buildPendingPrompt
+                  ? ` — "${buildPendingPrompt.slice(0, 52)}${buildPendingPrompt.length > 52 ? '...' : ''}"`
+                  : ''}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleCancelBuild}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-500/20 dark:text-red-300 whitespace-nowrap"
+          >
+            <Square className="h-3 w-3 fill-current" />
+            <span>Stop</span>
+          </button>
+        </div>
+      </div>
+    ) : null;
 
   return (
     <div
@@ -1302,6 +1662,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                   </p>
                 </div>
 
+                {/* Live AI Working Timer Card */}
+                {renderWorkingBanner()}
+
                 {/* Iridescent Ringed Hero Composer */}
                 {renderComposerCard('hero')}
 
@@ -1485,6 +1848,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                       </div>
                     </div>
                   )}
+                  {renderWorkingBanner()}
                   <div ref={chatEndRef} />
                 </div>
               </div>
@@ -1544,31 +1908,36 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
       {studioPane === 'code' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0B101B]">
+          {/* Code Toolbar Header */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0D1321] px-4 py-2">
-            <div className="flex items-center gap-1.5 overflow-x-auto">
-              {projectFiles.map((file, idx) => {
-                const selected = idx === selectedFileIndex;
-                return (
-                  <button
-                    key={file.path}
-                    type="button"
-                    onClick={() => setSelectedFileIndex(idx)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-mono transition-colors whitespace-nowrap ${
-                      selected
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                    }`}
-                  >
-                    <FileCode2 className="h-3.5 w-3.5" />
-                    <span>{file.path}</span>
-                  </button>
-                );
-              })}
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-800/80 px-2 py-0.5 text-[11px] font-mono text-cyan-300">
+                <FolderOpen className="h-3.5 w-3.5" />
+                <span>{projectFiles.length} files</span>
+              </span>
+              {activeFile && (
+                <span className="truncate font-mono text-xs font-semibold text-slate-200">
+                  {activeFile.path}
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="hidden sm:inline text-[11px] font-mono text-slate-400 tabular-nums">
                 {(activeFile?.content || activeProject?.html || '').split('\n').length} lines · Live Editable
               </span>
+              {projectFiles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleDownloadZipProject}
+                  aria-label="Download project ZIP"
+                  title="Download complete multi-folder ZIP project"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20 whitespace-nowrap"
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  <span>Download .zip</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleCopyCode}
@@ -1586,27 +1955,125 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5" />
-                    <span>Copy Code</span>
+                    <span>Copy File</span>
                   </>
                 )}
               </button>
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-hidden p-3 sm:p-4">
-            {activeFile || activeProject?.html ? (
-              <textarea
-                aria-label="Editable source code"
-                spellCheck={false}
-                value={activeFile?.content ?? activeProject?.html ?? ''}
-                onChange={(e) => handleEditActiveCode(e.target.value)}
-                className="h-full w-full resize-none rounded-xl border border-slate-800 bg-[#080C14] p-4 font-mono text-xs leading-relaxed text-slate-100 focus:border-cyan-500 focus:outline-none"
-              />
-            ) : (
-              <div className="flex h-full items-center justify-center text-center text-xs text-slate-400">
-                No source code generated yet. Build a game or web app in the Builder tab first.
+          {/* Mobile File Strip */}
+          <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-slate-800/80 bg-[#0A0F1A] px-3 py-1.5 md:hidden">
+            {projectFiles.map((file, idx) => {
+              const selected = idx === selectedFileIndex;
+              return (
+                <button
+                  key={file.path}
+                  type="button"
+                  onClick={() => setSelectedFileIndex(idx)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-mono transition-colors whitespace-nowrap ${
+                    selected
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  <FileCode2 className="h-3.5 w-3.5" />
+                  <span>{file.path}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Desktop Folder Explorer + Source Code Editor */}
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <aside
+              aria-label="Project folder explorer"
+              className="hidden md:flex w-64 shrink-0 flex-col border-r border-slate-800 bg-[#090D17] overflow-y-auto p-2.5 space-y-1.5"
+            >
+              <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Project Explorer
               </div>
-            )}
+              {folderGroups.map((group) => {
+                const isRoot = group.folder === '/';
+                const isCollapsed = Boolean(collapsedFolders[group.folder]);
+                return (
+                  <div key={group.folder} className="space-y-0.5">
+                    {!isRoot && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedFolders((prev) => ({
+                            ...prev,
+                            [group.folder]: !prev[group.folder],
+                          }))
+                        }
+                        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs font-mono font-semibold text-slate-300 hover:bg-slate-800/60"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                        )}
+                        <Folder className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                        <span className="truncate">{group.folder}/</span>
+                      </button>
+                    )}
+                    {!isCollapsed && (
+                      <div className={isRoot ? 'space-y-0.5' : 'ml-3 space-y-0.5 border-l border-slate-800 pl-2'}>
+                        {group.items.map(({ file, index, fileName }) => {
+                          const selected = index === selectedFileIndex;
+                          const extLabel = (fileName.split('.').pop() || file.language || 'txt')
+                            .toUpperCase()
+                            .slice(0, 4);
+                          return (
+                            <button
+                              key={file.path}
+                              type="button"
+                              onClick={() => setSelectedFileIndex(index)}
+                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-mono transition-colors ${
+                                selected
+                                  ? 'bg-blue-600/90 text-white'
+                                  : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+                                <span className="truncate">{fileName}</span>
+                              </span>
+                              <span
+                                className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${
+                                  selected
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {extLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </aside>
+
+            <div className="min-h-0 flex-1 overflow-hidden p-3 sm:p-4">
+              {activeFile || activeProject?.html ? (
+                <textarea
+                  aria-label="Editable source code"
+                  spellCheck={false}
+                  value={activeFile?.content ?? activeProject?.html ?? ''}
+                  onChange={(e) => handleEditActiveCode(e.target.value)}
+                  className="h-full w-full resize-none rounded-xl border border-slate-800 bg-[#080C14] p-4 font-mono text-xs leading-relaxed text-slate-100 focus:border-cyan-500 focus:outline-none"
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center text-center text-xs text-slate-400">
+                  No source code generated yet. Build a game or web app in the Builder tab first.
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

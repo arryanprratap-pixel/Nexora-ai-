@@ -475,7 +475,11 @@ export function deriveAssetQueriesForState(state: UniversalProjectState): AssetS
   const hints = extractPromptAssetHints(state.rawPrompt || '');
   const slots: AssetSlotQuery[] = [];
   const pushSlot = (slot: AssetSlotKey, defaults: string[]) => {
-    const queries = dedupeQueries([...(hints[slot] || []), ...defaults], 3);
+    const custom = state.customAssetQueries?.[slot]?.trim();
+    const queries = dedupeQueries(
+      [...(custom ? [custom] : []), ...(hints[slot] || []), ...defaults],
+      3
+    );
     if (queries.length > 0) slots.push({ slot, queries });
   };
 

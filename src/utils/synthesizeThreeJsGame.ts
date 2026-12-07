@@ -1,8 +1,11 @@
-import type { UniversalProjectState } from '../types/nexora';
+import type { StudioScriptFile, UniversalProjectState } from '../types/nexora';
+import { assembleModularFilesToHtml, ensureModularProjectFiles } from './projectFileTree';
 import {
-  buildArticulatedRigEngineJs,
-  buildPbrTextureLibraryJs,
-  buildVfxAndAudioEngineJs,
+  buildAudioModuleJs,
+  buildCharacterRigModuleJs,
+  buildPbrTextureModuleJs,
+  buildVfxModuleJs,
+  buildWorldEnvironmentModuleJs,
 } from './threeJsAaaModules';
 
 interface ThemePalette {
@@ -232,7 +235,9 @@ function getThemePalette(state: UniversalProjectState): ThemePalette {
   }
 }
 
-export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): string {
+export function synthesizeCompleteThreeJsProject(
+  state: UniversalProjectState
+): { html: string; files: StudioScriptFile[] } {
   const palette = getThemePalette(state);
   const safeTitle = state.title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const subArchetype = state.subArchetype || 'supercar';
@@ -384,15 +389,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           ? '0'
           : '1x';
 
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>${safeTitle}</title>
-  <!-- SUMMARY: Ultra-realistic zero-credit ${safeTitle} (${summaryFeatures}) -->
-  <style>
-    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  const cssContent = `* { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
       background: ${palette.skyTop};
@@ -489,10 +486,11 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     }
     .vslot.active { border-color: #fde047; background: rgba(51, 65, 85, 0.98); }
     .prompt-toast {
-      position: fixed; bottom: 112px; left: 50%; transform: translateX(-50%); z-index: 23;
+      position: fixed; bottom: 196px; left: 50%; transform: translateX(-50%); z-index: 23;
+      max-width: calc(100vw - 32px); white-space: normal; text-align: center;
       padding: 6px 14px; border-radius: 99px; font-size: 12px; font-weight: 700;
-      background: rgba(9, 13, 24, 0.88); border: 1px solid rgba(255, 255, 255, 0.22);
-      color: #fde047; opacity: 0; pointer-events: none; transition: opacity 0.18s ease; white-space: nowrap;
+      background: rgba(9, 13, 24, 0.9); border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #fde047; opacity: 0; pointer-events: none; transition: opacity 0.18s ease;
     }
     .crosshair {
       position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
@@ -547,9 +545,10 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     }
     .primary-cta:hover { transform: translateY(-2px); filter: brightness(1.08); }
     .controls-hint {
-      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
-      font-size: 12px; color: rgba(226, 232, 240, 0.9); white-space: nowrap;
-      text-shadow: 0 2px 8px rgba(0,0,0,0.6);
+      position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+      width: calc(100vw - 32px); max-width: 680px; text-align: center;
+      font-size: 11px; line-height: 1.45; color: rgba(226, 232, 240, 0.9);
+      text-shadow: 0 2px 8px rgba(0,0,0,0.6); pointer-events: none;
     }
     .banner-flash {
       position: fixed; top: 84px; left: 50%; transform: translateX(-50%);
@@ -593,7 +592,35 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     .action-button.active-toggle {
       background: ${state.accentColor}; color: #090d18; border-color: #ffffff;
     }
-  </style>
+    @media (max-width: 560px) {
+      .hud-top { top: 10px; left: 10px; right: 10px; gap: 6px; }
+      .hud-cluster { gap: 10px; padding: 6px 10px; border-radius: 10px; max-width: calc(100vw - 148px); }
+      .metric-kicker { font-size: 9px; }
+      .metric-val { font-size: 16px; }
+      .hp-bar-wrap, .armor-bar-wrap { width: 82px; }
+      .hud-actions { gap: 5px; }
+      .icon-btn { width: 30px; height: 30px; font-size: 9px; border-radius: 8px; }
+      .gta-minimap { top: 48px; right: 10px; width: 70px; height: 70px; border-radius: 10px; }
+      .prompt-toast {
+        top: 68px; bottom: auto; left: 10px; transform: none;
+        max-width: calc(100vw - 96px); text-align: left; font-size: 11px; padding: 5px 10px;
+      }
+      .banner-flash { top: 106px; font-size: 15px; }
+      #thumbstick-zone { left: 12px; bottom: 14px; width: 92px; height: 92px; }
+      #thumbstick-knob { width: 36px; height: 36px; margin-left: -18px; margin-top: -18px; }
+      .action-pad { right: 12px; bottom: 14px; gap: 6px; }
+      .action-button { min-width: 56px; height: 56px; font-size: 10px; }
+      .action-button.secondary { min-width: 44px; height: 44px; font-size: 9px; }
+    }`.replace(/^ {4}/gm, '');
+
+  const indexHtmlContent = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>${safeTitle}</title>
+  <!-- SUMMARY: Ultra-realistic zero-credit ${safeTitle} (${summaryFeatures}) -->
+  <link rel="stylesheet" href="styles/main.css" />
   <script type="importmap">
     {
       "imports": {
@@ -714,24 +741,38 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     <div class="action-pad">
       <button type="button" id="sprint-btn" class="action-button secondary">RUN</button>
       <button type="button" id="aim-btn" class="action-button secondary">${state.category === 'shooter' || isGtaCity ? 'AIM' : 'RLD'}</button>
-      <button type="button" id="jump-btn" class="action-button secondary">JUMP</button>
+      ${actionLabel !== 'JUMP' ? '<button type="button" id="jump-btn" class="action-button secondary">JUMP</button>' : ''}
       <button type="button" id="secondary-btn" class="action-button secondary">${secondaryLabel}</button>
       <button type="button" id="action-button" class="action-button">${actionLabel}</button>
     </div>
   </div>
 
-  <script type="module">
-    import * as THREE from 'three';
-    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-    import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+  <script>
+    (function () {
+      var s = document.getElementById('start-btn');
+      if (s) s.addEventListener('click', function () { document.body.dataset.state = 'playing'; });
+    })();
+  </script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>`;
 
-    const CFG = ${configJson};
+  const mainJsContent = `import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { CFG } from './config.js';
+import { createPbrTextureLibrary } from './pbrTextures.js';
+import { createCharacterRigEngine } from './characterRig.js';
+import { createAudioEngine } from './audio.js';
+import { createVfxEngine } from './vfx.js';
+import { createWorldEnvironment } from './world.js';
+
     const promptLower = String(CFG.rawPrompt || CFG.title || '').toLowerCase();
     const isGtaCity = CFG.subArchetype === 'open_world_gta';
     const isVoxel = CFG.subArchetype === 'voxel_sandbox';
@@ -780,7 +821,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     roomEnv.dispose();
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 320);
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 480);
     camera.position.set(0, 5.8, 11.5);
     scene.add(camera);
 
@@ -790,9 +831,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       composer.addPass(new RenderPass(scene, camera));
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(window.innerWidth, window.innerHeight),
-        CFG.palette.isDark ? 0.42 : 0.24,
-        0.45,
-        0.9
+        CFG.palette.isDark ? 0.38 : 0.2,
+        0.42,
+        0.92
       );
       composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
@@ -807,48 +848,66 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     gltfLoader.setMeshoptDecoder(MeshoptDecoder);
     const activeMixers = [];
 
-    ${buildPbrTextureLibraryJs()}
-    ${buildArticulatedRigEngineJs()}
-    ${buildVfxAndAudioEngineJs()}
+    const { maxAniso, heightCanvasToNormalCanvas, makePbrTextureSet } = createPbrTextureLibrary(renderer, isSoftwareGl);
+    const { createAnimState, buildArticulatedHumanoid, updateHumanoidRig } = createCharacterRigEngine({
+      makePbrTextureSet,
+      isSoftwareGl,
+    });
+    const { playTone, playNoiseBurst, sfx, toggleMuted } = createAudioEngine();
+    const {
+      spawnExhaust,
+      spawnShellCasing,
+      spawnExplosion,
+      triggerMuzzleFlash,
+      spawnWorldPopup,
+      updatePoolsAndPopups,
+    } = createVfxEngine({
+      scene,
+      camera,
+      sfx,
+      onExplosionSparks: (x, y, z, count) => spawnSparks(x, y, z, count),
+    });
 
-    // Atmospheric Sky Dome + Solar/Moon Disc
-    const skyCanvas = document.createElement('canvas');
-    skyCanvas.width = 32; skyCanvas.height = 256;
-    const sctx = skyCanvas.getContext('2d');
-    const grad = sctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, CFG.palette.skyTop);
-    grad.addColorStop(0.75, CFG.palette.skyBottom);
-    grad.addColorStop(1, CFG.palette.fog);
-    sctx.fillStyle = grad; sctx.fillRect(0, 0, 32, 256);
-    const skyTex = new THREE.CanvasTexture(skyCanvas);
-    skyTex.colorSpace = THREE.SRGBColorSpace;
-    const skyDomeMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, color: 0xffffff });
-    scene.add(new THREE.Mesh(
-      new THREE.SphereGeometry(210, 24, 14),
-      skyDomeMat
-    ));
-
-    const sunDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(10, 24),
-      new THREE.MeshBasicMaterial({ color: CFG.palette.sunColor, fog: false })
-    );
-    sunDisc.position.set(55, 72, -135);
-    sunDisc.lookAt(0, 0, 0);
-    scene.add(sunDisc);
+    const {
+      groundHeightAt,
+      skyDome,
+      sunDisc,
+      mountainMat,
+      renderSkyTexture,
+      buildContouredGround,
+      buildSteppedTower,
+      buildSculptedTree,
+      buildStreetLamp,
+      scatterInstancedNature,
+    } = createWorldEnvironment({
+      scene,
+      CFG,
+      isSoftwareGl,
+      isGtaCity,
+      isParkour,
+      isVoxel,
+      isHorror,
+      isMaze,
+      isFlight,
+      isBoatTheme,
+      makePbrTextureSet,
+      maxAniso,
+    });
+    const skyDomeMat = skyDome.material;
 
     const starGeo = new THREE.BufferGeometry();
     const starPos = new Float32Array(360 * 3);
     for (let i = 0; i < 360; i++) {
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.random() * Math.PI * 0.48;
-      const r = 155 + Math.random() * 25;
+      const r = 210 + Math.random() * 45;
       starPos[i * 3] = Math.cos(theta) * Math.sin(phi) * r;
       starPos[i * 3 + 1] = Math.cos(phi) * r;
       starPos[i * 3 + 2] = Math.sin(theta) * Math.sin(phi) * r;
     }
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
     const starFieldMat = new THREE.PointsMaterial({
-      color: '#e2e8f0', size: 1.15, fog: false, transparent: true,
+      color: '#e2e8f0', size: 1.25, fog: false, transparent: true,
       opacity: (CFG.worldBiome === 'space' || CFG.palette.isDark) ? 0.95 : 0.0
     });
     scene.add(new THREE.Points(starGeo, starFieldMat));
@@ -872,45 +931,47 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     const hemi = new THREE.HemisphereLight(CFG.palette.hemiSky, CFG.palette.hemiGround, CFG.palette.hemiIntensity);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(CFG.palette.sunColor, CFG.palette.sunIntensity);
-    sun.position.set(24, 38, 20);
+    sun.position.set(28, 46, 22);
     sun.castShadow = !isSoftwareGl;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -36; sun.shadow.camera.right = 36;
-    sun.shadow.camera.top = 36; sun.shadow.camera.bottom = -36;
-    sun.shadow.bias = -0.0005;
+    sun.shadow.mapSize.set(isSoftwareGl ? 1024 : 2048, isSoftwareGl ? 1024 : 2048);
+    sun.shadow.camera.left = -48; sun.shadow.camera.right = 48;
+    sun.shadow.camera.top = 48; sun.shadow.camera.bottom = -48;
+    sun.shadow.bias = -0.00045;
     sun.shadow.normalBias = 0.02;
     scene.add(sun);
 
-    const rimLight = new THREE.DirectionalLight(CFG.accentColor, isHorror ? 0.25 : 0.75);
-    rimLight.position.set(-20, 14, -22);
+    const rimLight = new THREE.DirectionalLight(CFG.accentColor, isHorror ? 0.25 : 0.65);
+    rimLight.position.set(-22, 14, -24);
     scene.add(rimLight);
 
-    // High-Res 512x512 Procedural Albedo + Sobel Normal + Roughness + Bump PBR Ground Textures
+    // High-Res 512x512 Seamless Procedural Albedo + Sobel Normal + Roughness + Bump PBR Textures
     const baseTerrainPbr = makePbrTextureSet(
       CFG.category === 'racing' ? 'asphalt' : (CFG.worldBiome === 'city' || CFG.worldBiome === 'colosseum' || isMaze || isHorror) ? 'stone' : 'foliage',
       CFG.palette.groundA,
       CFG.palette.groundB,
-      CFG.category === 'racing' || CFG.worldBiome === 'stadium' ? 1 : 16,
-      CFG.worldBiome === 'stadium' ? 1 : 20,
+      CFG.category === 'racing' || CFG.worldBiome === 'stadium' ? 1 : 22,
+      CFG.worldBiome === 'stadium' ? 1 : 24,
       CFG.weather === 'rain' || CFG.palette.isDark
     );
-    const facadePbr = makePbrTextureSet('concrete_facade', CFG.palette.isDark ? '#0f172a' : '#334155', '#64748b', 1, 2);
-    const stonePbr = makePbrTextureSet('stone', CFG.worldBiome === 'desert' ? '#b45309' : '#475569', '#334155', 2, 2);
+    const facadePbr = makePbrTextureSet('concrete_facade', CFG.palette.isDark ? '#1e293b' : '#475569', '#94a3b8', 2, 3);
+    const stonePbr = makePbrTextureSet('stone', CFG.worldBiome === 'desert' ? '#b45309' : '#64748b', '#475569', 3, 3);
+    const barkPbr = makePbrTextureSet('bark', '#5c3a21', '#3b2313', 1, 2);
+    const sidewalkPbr = makePbrTextureSet('sidewalk', '#64748b', '#475569', 3, 3);
 
     function createGroundTextures() {
+      if (CFG.category !== 'racing' && CFG.worldBiome !== 'stadium' && CFG.worldBiome !== 'cyber_grid' && CFG.worldBiome !== 'colosseum' && !isMaze && !isHorror) {
+        return {
+          map: baseTerrainPbr.map,
+          bump: baseTerrainPbr.bumpMap,
+          normal: baseTerrainPbr.normalMap,
+          rough: baseTerrainPbr.roughnessMap
+        };
+      }
       const c = document.createElement('canvas');
       c.width = 512; c.height = 512;
       const ctx = c.getContext('2d');
       ctx.fillStyle = CFG.palette.groundA;
       ctx.fillRect(0, 0, 512, 512);
-
-      for (let i = 0; i < 4200; i++) {
-        const x = Math.random() * 512, y = Math.random() * 512;
-        ctx.fillStyle = i % 3 === 0 ? CFG.palette.groundB : i % 3 === 1 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.055)';
-        ctx.globalAlpha = 0.28;
-        ctx.fillRect(x, y, 1.5, 4);
-      }
-      ctx.globalAlpha = 1;
 
       if (CFG.category === 'racing') {
         ctx.fillStyle = '#171f2e';
@@ -934,7 +995,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         }
       } else if (CFG.worldBiome === 'stadium') {
         for (let y = 0; y < 512; y += 64) {
-          ctx.fillStyle = (y / 64) % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+          ctx.fillStyle = (y / 64) % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
           ctx.fillRect(0, y, 512, 64);
         }
         ctx.strokeStyle = 'rgba(255,255,255,0.75)';
@@ -942,7 +1003,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         ctx.strokeRect(24, 24, 464, 464);
         ctx.beginPath(); ctx.arc(256, 256, 68, 0, Math.PI * 2); ctx.stroke();
       } else if (CFG.worldBiome === 'cyber_grid' || CFG.worldBiome === 'colosseum' || isMaze || isHorror) {
-        ctx.strokeStyle = isHorror ? 'rgba(255,255,255,0.06)' : CFG.worldBiome === 'cyber_grid' ? CFG.accentColor : 'rgba(255,255,255,0.12)';
+        ctx.strokeStyle = isHorror ? 'rgba(255,255,255,0.05)' : CFG.worldBiome === 'cyber_grid' ? CFG.accentColor : 'rgba(255,255,255,0.09)';
         ctx.lineWidth = 2;
         for (let k = 0; k <= 512; k += 64) {
           ctx.beginPath(); ctx.moveTo(k, 0); ctx.lineTo(k, 512); ctx.stroke();
@@ -954,8 +1015,8 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       map.colorSpace = THREE.SRGBColorSpace;
       map.wrapS = map.wrapT = THREE.RepeatWrapping;
       map.anisotropy = maxAniso;
-      const repX = CFG.category === 'racing' || CFG.worldBiome === 'stadium' ? 1 : 32;
-      const repY = CFG.worldBiome === 'stadium' ? 1 : 34;
+      const repX = CFG.category === 'racing' || CFG.worldBiome === 'stadium' ? 1 : 22;
+      const repY = CFG.worldBiome === 'stadium' ? 1 : 24;
       map.repeat.set(repX, repY);
       return {
         map,
@@ -971,16 +1032,14 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       normalMap: groundNormal,
       roughnessMap: groundRough,
       bumpMap: groundBump,
-      bumpScale: 0.14,
+      bumpScale: 0.08,
       color: 0xffffff,
-      roughness: CFG.weather === 'rain' ? 0.24 : CFG.worldBiome === 'snow_peak' ? 0.45 : 0.85,
-      metalness: CFG.weather === 'rain' ? 0.34 : 0.08,
+      roughness: CFG.weather === 'rain' ? 0.34 : CFG.worldBiome === 'snow_peak' ? 0.55 : 0.92,
+      metalness: CFG.weather === 'rain' ? 0.24 : 0.04,
+      envMapIntensity: CFG.weather === 'rain' ? 0.52 : 0.2,
     });
-    const groundW = CFG.worldBiome === 'stadium' ? 74 : 260;
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(groundW, groundW), groundMat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = isParkour ? -7.2 : 0;
-    ground.receiveShadow = !isSoftwareGl;
+    const groundW = CFG.worldBiome === 'stadium' ? 74 : 280;
+    const ground = buildContouredGround(groundMat, groundW);
     scene.add(ground);
 
     let roadTex = null;
@@ -1245,15 +1304,32 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       wheels: [], frontSteerPivots: [], chassisGroup: null,
       weapon: null, flame: null, turret: null, rig: null, anim: null
     };
+    const contactShadowTex = (() => {
+      const sc = document.createElement('canvas');
+      sc.width = 128; sc.height = 128;
+      const sctx = sc.getContext('2d');
+      const rg = sctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+      rg.addColorStop(0, 'rgba(0, 0, 0, 0.68)');
+      rg.addColorStop(0.55, 'rgba(0, 0, 0, 0.34)');
+      rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      sctx.fillStyle = rg;
+      sctx.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(sc);
+    })();
+    function makeContactShadowDisc(radius = 1.25) {
+      const disc = new THREE.Mesh(
+        new THREE.PlaneGeometry(radius * 2, radius * 2),
+        new THREE.MeshBasicMaterial({ map: contactShadowTex, transparent: true, opacity: 0.9, depthWrite: false })
+      );
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.y = 0.032;
+      disc.userData.keepOnGlbSwap = true;
+      return disc;
+    }
+
     function buildHeroModel() {
       const g = new THREE.Group();
-      const shadowDisc = new THREE.Mesh(
-        new THREE.CircleGeometry(1.3, 24),
-        new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4, depthWrite: false })
-      );
-      shadowDisc.rotation.x = -Math.PI / 2;
-      shadowDisc.position.y = 0.025;
-      shadowDisc.userData.keepOnGlbSwap = true;
+      const shadowDisc = makeContactShadowDisc(CFG.category === 'racing' || isTank ? 2.1 : 1.05);
       g.add(shadowDisc);
       g.userData.shadowDisc = shadowDisc;
 
@@ -1487,22 +1563,22 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       hero.visible = false;
     }
 
-    const foliagePbr = makePbrTextureSet('foliage', CFG.worldBiome === 'snow_peak' ? '#cbd5e1' : '#15803d', '#22c55e', 2, 2);
+    const foliagePbr = makePbrTextureSet('foliage', CFG.worldBiome === 'snow_peak' ? '#cbd5e1' : '#166534', '#22c55e', 2, 2);
     const bldgMat = new THREE.MeshStandardMaterial({
       map: facadePbr.map, normalMap: facadePbr.normalMap, roughnessMap: facadePbr.roughnessMap,
-      color: 0xffffff, roughness: 0.42, metalness: 0.38
+      color: 0xffffff, roughness: 0.38, metalness: 0.42
     });
     const stoneMat = new THREE.MeshStandardMaterial({
       map: stonePbr.map, normalMap: stonePbr.normalMap, roughnessMap: stonePbr.roughnessMap,
-      color: CFG.worldBiome === 'desert' ? '#d97706' : '#64748b', roughness: 0.85, metalness: 0.08
+      color: CFG.worldBiome === 'desert' ? '#d97706' : '#64748b', roughness: 0.88, metalness: 0.06, envMapIntensity: 0.28
     });
     const barkMat = new THREE.MeshStandardMaterial({
-      normalMap: stonePbr.normalMap, roughnessMap: stonePbr.roughnessMap,
-      color: '#713f12', roughness: 0.92
+      map: barkPbr.map, normalMap: barkPbr.normalMap, roughnessMap: barkPbr.roughnessMap,
+      color: 0xffffff, roughness: 0.94, envMapIntensity: 0.18
     });
     const leafMat = new THREE.MeshStandardMaterial({
       map: foliagePbr.map, normalMap: foliagePbr.normalMap, roughnessMap: foliagePbr.roughnessMap,
-      color: CFG.worldBiome === 'snow_peak' ? '#cbd5e1' : '#ffffff', roughness: 0.78
+      color: CFG.worldBiome === 'snow_peak' ? '#e2e8f0' : 0xffffff, roughness: 0.82, envMapIntensity: 0.24
     });
 
     const cityColliders = [];
@@ -1765,35 +1841,36 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       }
     } else if (isGtaCity) {
       const curbMat = new THREE.MeshStandardMaterial({
-        map: stonePbr.map, normalMap: stonePbr.normalMap, roughnessMap: stonePbr.roughnessMap,
-        color: '#64748b', roughness: 0.88
+        map: sidewalkPbr.map, normalMap: sidewalkPbr.normalMap, roughnessMap: sidewalkPbr.roughnessMap,
+        color: '#94a3b8', roughness: 0.86, envMapIntensity: 0.25
       });
+      const lampPostMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.72, roughness: 0.35 });
+      const lampBulbMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
       const blockCenters = [-72, -36, 0, 36, 72];
       let bIdx = 0;
+      const isDesiStyle = /desi|india|mumbai|auto/i.test(CFG.title);
       for (const bx of blockCenters) {
         for (const bz of blockCenters) {
           if (bx === 0 && bz === 0) continue;
           bIdx++;
-          const plaza = new THREE.Mesh(new THREE.BoxGeometry(22, 0.24, 22), curbMat);
+          const plaza = new THREE.Mesh(new THREE.BoxGeometry(22.5, 0.24, 22.5), curbMat);
           plaza.position.set(bx, 0.12, bz);
           plaza.receiveShadow = !isSoftwareGl;
           scene.add(plaza);
 
-          const h = 11 + (bIdx % 5) * 4.5;
-          const w = 11 + (bIdx % 3) * 2.5;
+          const h = 12 + (bIdx % 5) * 4.8;
+          const w = 11.5 + (bIdx % 3) * 2.2;
           const tint = ['#38bdf8', '#f472b6', '#fbbf24', '#a78bfa', '#34d399'][bIdx % 5];
-          const tower = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), bldgMat);
-          tower.position.set(bx, h / 2 + 0.24, bz);
-          tower.castShadow = !isSoftwareGl;
-          const crown = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.7, w * 0.88), new THREE.MeshBasicMaterial({ color: tint }));
-          crown.position.set(bx, h + 0.6, bz);
-          scene.add(tower, crown);
+          const builtTower = buildSteppedTower({
+            bx, bz, width: w, height: h, depth: w,
+            wallMat: bldgMat, podiumMat: curbMat, trimMat: stoneMat, beaconColor: tint, isSoftwareGl
+          });
+          scene.add(builtTower.group);
           cityColliders.push({ minX: bx - w / 2 - 1.1, maxX: bx + w / 2 + 1.1, minZ: bz - w / 2 - 1.1, maxZ: bz + w / 2 + 1.1 });
 
-          // Spinning rooftop turbine / AC fan
           if (bIdx % 2 === 0) {
             const fanHub = new THREE.Group();
-            fanHub.position.set(bx, h + 1.15, bz);
+            fanHub.position.set(bx, builtTower.topY + 0.35, bz);
             const b1 = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 0.45), stoneMat);
             const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 3.2), stoneMat);
             fanHub.add(b1, b2);
@@ -1801,29 +1878,37 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             spinProps.push({ mesh: fanHub, speed: 2.2 + (bIdx % 3) * 0.6 });
           }
 
-          // Wind-swaying palm / street tree
-          const px = bx + 9.2, pz = bz + 9.2;
-          const treeGrp = new THREE.Group();
-          treeGrp.position.set(px, 0.2, pz);
-          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 3.6, 7), barkMat);
-          trunk.position.set(0, 1.8, 0);
-          const frond = new THREE.Mesh(new THREE.ConeGeometry(1.7, 1.5, 7), leafMat);
-          frond.position.set(0, 3.9, 0);
-          treeGrp.add(trunk, frond);
+          const px = bx + 9.4, pz = bz + 9.4;
+          const treeGrp = buildSculptedTree({
+            x: px, z: pz, scale: 0.92, variant: isDesiStyle ? 'palm' : 'oak',
+            barkMat, leafMat, isSoftwareGl
+          });
           scene.add(treeGrp);
           swayFoliage.push({ mesh: treeGrp, phase: bIdx * 0.7 });
+
+          if (bIdx % 2 === 1) {
+            scene.add(buildStreetLamp({ x: bx - 10.6, z: bz - 9.5, yaw: 0, postMat: lampPostMat, bulbMat: lampBulbMat }));
+          }
         }
       }
 
-      // Central urban paved plaza around hero spawn
+      scatterInstancedNature({
+        grassCount: isSoftwareGl ? 60 : 180,
+        rockCount: isSoftwareGl ? 18 : 42,
+        minR: 78,
+        maxR: 122,
+        isClearFn: (x, z) => Math.max(Math.abs(x), Math.abs(z)) < 78,
+        grassMat: leafMat,
+        rockMat: stoneMat,
+      });
+
+      // Central urban paved plaza flush at ground height with crisp architectural paver tiles
       const centerPlaza = new THREE.Mesh(
-        new THREE.BoxGeometry(20, 0.14, 20),
-        new THREE.MeshStandardMaterial({
-          map: stonePbr.map, normalMap: stonePbr.normalMap, roughnessMap: stonePbr.roughnessMap,
-          color: '#cbd5e1', roughness: 0.72, metalness: 0.12
-        })
+        new THREE.PlaneGeometry(22, 22),
+        curbMat
       );
-      centerPlaza.position.set(0, 0.07, 0);
+      centerPlaza.rotation.x = -Math.PI / 2;
+      centerPlaza.position.set(0, 0.015, 0);
       centerPlaza.receiveShadow = !isSoftwareGl;
       scene.add(centerPlaza);
 
@@ -1862,16 +1947,15 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       scene.add(gateColL, gateColR, gateArch, gateNeon, gateDoor);
       slidingGates.push({ mesh: gateDoor, baseY: 1.85, triggerPos: new THREE.Vector3(0, 0, -25.2), openFrac: 0 });
 
-      const isDesiStyle = /desi|india|mumbai|auto/i.test(CFG.title);
       const carSpawns = [
-        { name: 'Neon GT', color: CFG.primaryColor || '#2563eb', x: 5.5, z: 3.5, yaw: 0 },
+        { name: 'Neon GT', color: CFG.primaryColor || '#2563eb', x: 4.2, z: -3.5, yaw: 0 },
         { name: 'Crimson Muscle', color: '#ef4444', x: -15.5, z: 13.5, yaw: Math.PI },
         { name: isDesiStyle ? 'Street Taxi' : 'Amber Coupe', color: '#f59e0b', x: 18.0, z: 14.5, yaw: Math.PI * 0.5 },
         { name: 'Emerald Turbo', color: '#10b981', x: -18.0, z: -14.5, yaw: -Math.PI * 0.5 },
       ];
       carSpawns.forEach((sp) => {
         const built = makeStreetCar(sp.color, false);
-        built.group.position.set(sp.x, 0, sp.z);
+        built.group.position.set(sp.x, groundHeightAt(sp.x, sp.z), sp.z);
         built.group.rotation.y = sp.yaw;
         scene.add(built.group);
         parkedCars.push({
@@ -1884,7 +1968,6 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         });
       });
 
-      // Living City Ambient Pedestrians & Moving Civilian Traffic
       const pedColors = ['#38bdf8', '#f472b6', '#fbbf24', '#a78bfa', '#34d399', '#fb7185'];
       for (let i = 0; i < 6; i++) {
         const ped = buildArticulatedHumanoid({
@@ -1895,7 +1978,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         });
         const laneX = [-25, -11, 11, 25, -47, 47][i % 6];
         const laneZ = (i % 2 === 0 ? -1 : 1) * (10 + i * 7);
-        ped.root.position.set(laneX, 0, laneZ);
+        ped.root.position.set(laneX, groundHeightAt(laneX, laneZ), laneZ);
         scene.add(ped.root);
         ambientPedestrians.push({
           root: ped.root, rig: ped.rig, anim: ped.anim,
@@ -1965,46 +2048,57 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         scene.add(mast, lampHead);
       });
     } else {
-      for (let i = 0; i < 34; i++) {
+      const podiumMat = new THREE.MeshStandardMaterial({
+        map: sidewalkPbr.map, normalMap: sidewalkPbr.normalMap, roughnessMap: sidewalkPbr.roughnessMap,
+        color: '#94a3b8', roughness: 0.86, envMapIntensity: 0.25
+      });
+      for (let i = 0; i < 36; i++) {
         const side = i % 2 === 0 ? 1 : -1;
-        const dist = 16 + (i % 5) * 4.5;
-        const z = -95 + (i / 34) * 190;
-        const grp = new THREE.Group();
+        const dist = 16 + (i % 5) * 6.5;
+        const z = -96 + (i / 36) * 192;
+        const px = side * dist;
         if (CFG.worldBiome === 'city' || CFG.worldBiome === 'cyber_grid') {
-          const h = 8 + (i % 5) * 4.5;
-          const w = 3.8 + (i % 3) * 1.1;
-          const tower = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), bldgMat);
-          tower.position.y = h / 2;
-          const roof = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.9, w * 0.72), stoneMat);
-          roof.position.y = h + 0.45;
-          const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.12, 3.2, 6), new THREE.MeshBasicMaterial({ color: CFG.accentColor }));
-          spire.position.y = h + 2.2;
-          grp.add(tower, roof, spire);
+          const h = 10 + (i % 5) * 4.8;
+          const w = 5.4 + (i % 3) * 1.6;
+          const builtTower = buildSteppedTower({
+            bx: px, bz: z, width: w, height: h, depth: w,
+            wallMat: bldgMat, podiumMat, trimMat: stoneMat, beaconColor: CFG.accentColor, isSoftwareGl
+          });
+          scene.add(builtTower.group);
+          cityColliders.push({ minX: px - w / 2 - 0.9, maxX: px + w / 2 + 0.9, minZ: z - w / 2 - 0.9, maxZ: z + w / 2 + 0.9 });
         } else if (CFG.worldBiome === 'desert' || CFG.worldBiome === 'space' || CFG.worldBiome === 'colosseum') {
           const rad = 1.6 + (i % 3) * 0.9;
           const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 1), stoneMat);
           rock.scale.set(1.2, 1.4 + (i % 3) * 0.5, 1.0);
-          rock.position.y = rad * 0.7;
-          grp.add(rock);
+          rock.position.set(px, groundHeightAt(px, z) + rad * 0.55, z);
+          rock.castShadow = !isSoftwareGl;
+          scene.add(rock);
           if (isTank && i % 4 === 0) {
+            const bx = side * 10, bz = z * 0.6;
             const bunker = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.0, 2.8), stoneMat);
-            bunker.position.set(side * 10, 1.0, z * 0.6);
+            bunker.position.set(bx, groundHeightAt(bx, bz) + 1.0, bz);
             scene.add(bunker);
-            cityColliders.push({ minX: side * 10 - 2.4, maxX: side * 10 + 2.4, minZ: z * 0.6 - 2.0, maxZ: z * 0.6 + 2.0 });
+            cityColliders.push({ minX: bx - 2.4, maxX: bx + 2.4, minZ: bz - 2.0, maxZ: bz + 2.0 });
           }
         } else {
-          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.42, 2.8, 8), barkMat);
-          trunk.position.y = 1.4;
-          const c1 = new THREE.Mesh(new THREE.ConeGeometry(1.75, 2.8, 10), leafMat);
-          c1.position.y = 3.1;
-          const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.25, 2.4, 10), leafMat);
-          c2.position.y = 4.6;
-          grp.add(trunk, c1, c2);
-          swayFoliage.push({ mesh: grp, phase: i * 0.5 });
+          const treeVariant = CFG.worldBiome === 'coastal' ? 'palm' : i % 3 === 0 ? 'oak' : 'pine';
+          const treeGrp = buildSculptedTree({
+            x: px, z, scale: 0.9 + (i % 3) * 0.22, variant: treeVariant,
+            barkMat, leafMat, isSoftwareGl
+          });
+          scene.add(treeGrp);
+          swayFoliage.push({ mesh: treeGrp, phase: i * 0.5 });
         }
-        grp.position.set(side * dist, 0, z);
-        scene.add(grp);
       }
+      scatterInstancedNature({
+        grassCount: isSoftwareGl ? 120 : 380,
+        rockCount: isSoftwareGl ? 32 : 84,
+        minR: 9,
+        maxR: 96,
+        isClearFn: (x, z) => (CFG.category === 'racing' && Math.abs(x) < 14.5),
+        grassMat: leafMat,
+        rockMat: stoneMat,
+      });
     }
 
     function buildEnemyModel(idx) {
@@ -2124,11 +2218,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       const m = builtE.mesh;
       const copZones = [[-18, -54], [54, -18], [-54, 18], [18, 54], [54, 54], [-54, -54]];
       const cz = copZones[i % copZones.length];
-      m.position.set(
-        isGtaCity ? cz[0] : (i % 2 === 0 ? -1 : 1) * (10 + i * 3),
-        isFlight ? 6 + (i % 3) * 3 : 0,
-        isGtaCity ? cz[1] : CFG.category === 'racing' ? -28 - i * 18 : -16 - (i % 4) * 7
-      );
+      const ex = isGtaCity ? cz[0] : (i % 2 === 0 ? -1 : 1) * (10 + i * 3);
+      const ez = isGtaCity ? cz[1] : CFG.category === 'racing' ? -28 - i * 18 : -16 - (i % 4) * 7;
+      m.position.set(ex, isFlight ? 6 + (i % 3) * 3 : groundHeightAt(ex, ez), ez);
       scene.add(m);
       enemies.push({
         mesh: m, rig: builtE.rig, anim: builtE.anim, dragonParts: builtE.dragonParts,
@@ -2163,11 +2255,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     const keySpots = [[-16, -16], [16, -16], [-16, 16], [16, 16], [0, -18]];
     for (let i = 0; i < pickupTotal; i++) {
       const g = new THREE.Mesh(gemGeo, gemMat);
-      g.position.set(
-        isGtaCity ? cashAvenues[i % 4] + (i % 2 === 0 ? 2 : -2) : (isHorror || isMaze) ? keySpots[i % keySpots.length][0] : (Math.random() - 0.5) * 14,
-        isVoxel ? voxelSize + 1.0 : 1.0,
-        isGtaCity ? -54 + ((i * 27) % 108) : (isHorror || isMaze) ? keySpots[i % keySpots.length][1] : -14 - i * 11
-      );
+      const gx = isGtaCity ? cashAvenues[i % 4] + (i % 2 === 0 ? 2 : -2) : (isHorror || isMaze) ? keySpots[i % keySpots.length][0] : (Math.random() - 0.5) * 14;
+      const gz = isGtaCity ? -54 + ((i * 27) % 108) : (isHorror || isMaze) ? keySpots[i % keySpots.length][1] : -14 - i * 11;
+      g.position.set(gx, isVoxel ? voxelSize + 1.0 : groundHeightAt(gx, gz) + 1.0, gz);
       scene.add(g);
       pickups.push(g);
     }
@@ -2183,9 +2273,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       }
     }
 
-    const sparkGeo = new THREE.OctahedronGeometry(0.14, 0);
+    const sparkGeo = new THREE.SphereGeometry(0.065, 6, 6);
     const sparkMat = new THREE.MeshBasicMaterial({ color: CFG.accentColor });
-    for (let i = 0; i < 36; i++) {
+    for (let i = 0; i < 24; i++) {
       const sp = new THREE.Mesh(sparkGeo, sparkMat);
       sp.visible = false;
       scene.add(sp);
@@ -2297,9 +2387,15 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
         '',
         (gltf) => {
           try {
+            const hasClips = Array.isArray(gltf.animations) && gltf.animations.length > 0;
             if (slot === 'hero') {
               const isVeh = CFG.category === 'racing' || isTank || isFlight || isBikeTheme || isBoatTheme;
-              mountGlbIntoContainer(hero, gltf.scene, gltf.animations, isVeh ? 4.2 : 2.15, isVeh);
+              // Never replace an articulated walking humanoid hero with an un-animated static T-pose GLB
+              if (!isVeh && !hasClips) {
+                try { window.parent?.postMessage({ type: 'NEXORA_GLB_RESULT', slot, ok: true, name: 'Articulated Rig' }, '*'); } catch {}
+                return;
+              }
+              mountGlbIntoContainer(hero, gltf.scene, gltf.animations, isVeh ? 4.2 : 2.05, isVeh);
               replacedSlots.add('hero');
               flashBanner('SKETCHFAB 3D: ' + String(label || 'HERO').slice(0, 20).toUpperCase());
             } else if (slot === 'vehicle' && parkedCars.length > 0) {
@@ -2312,9 +2408,13 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
               flashBanner('SKETCHFAB VEHICLE: ' + String(label || 'CAR').slice(0, 18).toUpperCase());
             } else if (slot === 'enemy' && enemies.length > 0) {
               const isVeh = isGtaCity || CFG.category === 'racing' || isTank;
+              if (!isVeh && !hasClips) {
+                try { window.parent?.postMessage({ type: 'NEXORA_GLB_RESULT', slot, ok: true, name: 'Articulated NPCs' }, '*'); } catch {}
+                return;
+              }
               for (let i = 0; i < Math.min(3, enemies.length); i++) {
                 const copy = i === 0 ? gltf.scene : gltf.scene.clone(true);
-                mountGlbIntoContainer(enemies[i].mesh, copy, i === 0 ? gltf.animations : [], isVeh ? 4.0 : 2.25, isVeh);
+                mountGlbIntoContainer(enemies[i].mesh, copy, i === 0 ? gltf.animations : [], isVeh ? 4.0 : 2.05, isVeh);
               }
               replacedSlots.add('enemy');
             } else if (slot === 'prop' && !replacedSlots.has('prop')) {
@@ -2371,11 +2471,21 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     const _daySkyTint = new THREE.Color('#ffffff');
     const _nightSkyTint = new THREE.Color('#091229');
 
+    const _dayMountCol = new THREE.Color(CFG.palette.isDark ? '#1e293b' : CFG.worldBiome === 'desert' ? '#92400e' : '#3b4e63');
+    const _nightMountCol = new THREE.Color('#0c1528');
+
     function toggleDayNight() {
       nightModeManual = !nightModeManual;
       dayShiftTarget = nightModeManual ? Math.PI : 0;
       const dnEl = document.getElementById('daynight-button');
       if (dnEl) dnEl.textContent = nightModeManual ? 'NGT' : 'SUN';
+      renderSkyTexture(
+        nightModeManual ? '#050816' : CFG.palette.skyTop,
+        nightModeManual ? '#111b36' : CFG.palette.skyBottom,
+        nightModeManual ? '#0b1630' : CFG.palette.fog,
+        nightModeManual ? '#93c5fd' : CFG.palette.sunColor,
+        nightModeManual
+      );
       flashBanner(nightModeManual ? 'NIGHT MODE' : 'DAYLIGHT MODE');
       playTone(nightModeManual ? 320 : 620, 0.16, 'sine', 0.06);
     }
@@ -2384,7 +2494,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       if (document.body.dataset.state !== 'playing') return;
       if (isGtaCity && activeCar) return;
       if (heroParts.anim) heroParts.anim.jumpAntic = 1.0;
-      const floorY = isParkour ? getPlatformSupportY(hero.position.x, hero.position.z, hero.position.y) : isVoxel ? getVoxelGroundHeight(hero.position.x, hero.position.z) : 0;
+      const floorY = isParkour ? getPlatformSupportY(hero.position.x, hero.position.z, hero.position.y) : isVoxel ? getVoxelGroundHeight(hero.position.x, hero.position.z) : groundHeightAt(hero.position.x, hero.position.z);
       if (hero.position.y <= floorY + 0.18) {
         vy = isParkour ? 12.8 : 11.4;
         playTone(430, 0.14, 'triangle', 0.08);
@@ -2652,10 +2762,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
     }
 
     function toggleMute() {
-      isMuted = !isMuted;
-      if (isMuted) sfx.updateEngine(0, false, false);
+      const muted = toggleMuted();
       const btn = document.getElementById('mute-button');
-      if (btn) btn.textContent = isMuted ? 'OFF' : 'SFX';
+      if (btn) btn.textContent = muted ? 'OFF' : 'SFX';
     }
 
     function triggerPrimaryAction() {
@@ -2745,11 +2854,11 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       activeCar = null;
       hero.visible = !(CFG.cameraView === 'First-Person' && CFG.category === 'shooter' && !isTank);
       hero.scale.setScalar(1);
-      hero.position.set(0, isFlight ? 7.5 : isVoxel ? voxelSize : 0, 0);
+      hero.position.set(0, isFlight ? 7.5 : isVoxel ? voxelSize : groundHeightAt(0, 0), 0);
       hero.rotation.set(0, 0, 0);
       if (heroParts.anim) heroParts.anim = createAnimState();
       parkedCars.forEach((c) => {
-        c.mesh.position.set(c.initX, 0, c.initZ);
+        c.mesh.position.set(c.initX, groundHeightAt(c.initX, c.initZ), c.initZ);
         c.mesh.rotation.set(0, c.initYaw, 0);
         c.yaw = c.initYaw; c.speed = 0; c.doorOpen = 0; c.doorTimer = 0;
       });
@@ -2758,19 +2867,15 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       enemies.forEach((e, idx) => {
         const cz = copZones[idx % copZones.length];
         e.koTimer = 0;
-        e.mesh.position.set(
-          isGtaCity ? cz[0] : (idx % 2 === 0 ? -1 : 1) * (10 + idx * 3),
-          isFlight ? 6 + (idx % 3) * 3 : 0,
-          isGtaCity ? cz[1] : CFG.category === 'racing' ? -28 - idx * 18 : -16 - (idx % 4) * 7
-        );
+        const ex = isGtaCity ? cz[0] : (idx % 2 === 0 ? -1 : 1) * (10 + idx * 3);
+        const ez = isGtaCity ? cz[1] : CFG.category === 'racing' ? -28 - idx * 18 : -16 - (idx % 4) * 7;
+        e.mesh.position.set(ex, isFlight ? 6 + (idx % 3) * 3 : groundHeightAt(ex, ez), ez);
       });
       pickups.forEach((p, idx) => {
         p.visible = true;
-        p.position.set(
-          isGtaCity ? [-54, -18, 18, 54][idx % 4] + 2 : (isHorror || isMaze) ? keySpots[idx % keySpots.length][0] : (Math.random() - 0.5) * 14,
-          isVoxel ? voxelSize + 1.0 : 1.0,
-          isGtaCity ? -54 + ((idx * 27) % 108) : (isHorror || isMaze) ? keySpots[idx % keySpots.length][1] : -14 - idx * 11
-        );
+        const px = isGtaCity ? [-54, -18, 18, 54][idx % 4] + 2 : (isHorror || isMaze) ? keySpots[idx % keySpots.length][0] : (Math.random() - 0.5) * 14;
+        const pz = isGtaCity ? -54 + ((idx * 27) % 108) : (isHorror || isMaze) ? keySpots[idx % keySpots.length][1] : -14 - idx * 11;
+        p.position.set(px, isVoxel ? voxelSize + 1.0 : groundHeightAt(px, pz) + 1.0, pz);
       });
       bullets.forEach((b) => scene.remove(b.mesh));
       bullets.length = 0;
@@ -2879,6 +2984,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           skyDomeMat.color.copy(_daySkyTint).lerp(_nightSkyTint, nightMix);
           scene.background.copy(_dayBgCol).lerp(_nightBgCol, nightMix);
           if (scene.fog) scene.fog.color.copy(_dayFogCol).lerp(_nightFogCol, nightMix);
+          if (mountainMat) mountainMat.color.copy(_dayMountCol).lerp(_nightMountCol, nightMix);
           sun.color.copy(_daySunCol).lerp(_nightSunCol, nightMix);
           hemi.color.copy(_dayHemiCol).lerp(_nightHemiCol, nightMix);
           starFieldMat.opacity = CFG.palette.isDark ? 0.95 : nightMix * 0.95;
@@ -2997,12 +3103,14 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             if (Math.abs(ped.root.position.x) > 68) ped.dir *= -1;
             ped.root.rotation.y = ped.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
           }
+          ped.root.position.y = groundHeightAt(ped.root.position.x, ped.root.position.z);
           updateHumanoidRig(ped.rig, ped.anim, dt, { speed: ped.speed, maxSpeed: 6, grounded: true });
         }
         for (const tc of ambientTraffic) {
           tc.mesh.position.z += tc.dir * tc.speed * dt;
           if (tc.mesh.position.z > 88) tc.mesh.position.z = -88;
           if (tc.mesh.position.z < -88) tc.mesh.position.z = 88;
+          tc.mesh.position.y = groundHeightAt(tc.mesh.position.x, tc.mesh.position.z);
           for (const w of tc.wheels) w.rotation.x -= tc.speed * dt * 0.75;
         }
 
@@ -3022,6 +3130,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
           activeCar.mesh.position.x = Math.max(-88, Math.min(88, activeCar.mesh.position.x - Math.sin(activeCar.yaw) * activeCar.speed * dt));
           activeCar.mesh.position.z = Math.max(-88, Math.min(88, activeCar.mesh.position.z - Math.cos(activeCar.yaw) * activeCar.speed * dt));
           resolveCityCollisions(activeCar.mesh.position, 2.0);
+          activeCar.mesh.position.y = groundHeightAt(activeCar.mesh.position.x, activeCar.mesh.position.z);
           activeCar.mesh.rotation.y = activeCar.yaw;
 
           // Front steering angle, spinning wheels, steering wheel rotation, suspension pitch & roll
@@ -3120,7 +3229,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             hero.rotation.y += diff * (1 - Math.exp(-14 * dt));
             walkPhase += dt * (sprinting ? 14 : 10);
           }
-          const floorYNow = isParkour ? getPlatformSupportY(hero.position.x, hero.position.z, hero.position.y) : isVoxel ? getVoxelGroundHeight(hero.position.x, hero.position.z) : 0;
+          const floorYNow = isParkour ? getPlatformSupportY(hero.position.x, hero.position.z, hero.position.y) : isVoxel ? getVoxelGroundHeight(hero.position.x, hero.position.z) : groundHeightAt(hero.position.x, hero.position.z);
           const grounded = hero.position.y <= floorYNow + 0.15;
           if (heroParts.rig && heroParts.anim) {
             updateHumanoidRig(heroParts.rig, heroParts.anim, dt, {
@@ -3191,11 +3300,16 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             }
           }
         } else if (!isFlight) {
-          const groundY = isVoxel ? getVoxelGroundHeight(hero.position.x, hero.position.z) : 0;
-          if (hero.position.y > groundY || vy !== 0) {
-            vy -= 28 * dt;
-            hero.position.y += vy * dt;
-            if (hero.position.y <= groundY) { hero.position.y = groundY; vy = 0; }
+          const groundY = isVoxel ? getVoxelGroundHeight(hero.position.x, hero.position.z) : groundHeightAt(hero.position.x, hero.position.z);
+          if (vy !== 0 || Math.abs(hero.position.y - groundY) > 0.02) {
+            if (hero.position.y > groundY || vy > 0) {
+              vy -= 28 * dt;
+              hero.position.y += vy * dt;
+              if (hero.position.y <= groundY) { hero.position.y = groundY; vy = 0; }
+            } else {
+              hero.position.y = groundY;
+              vy = 0;
+            }
           }
         }
 
@@ -3225,7 +3339,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             toastEl.textContent = 'DRIVING ' + activeCar.name.toUpperCase() + ' · F / CAR TO EXIT';
             toastEl.style.opacity = '1';
           } else {
-            const nearCar = parkedCars.find((c) => hero.position.distanceTo(c.mesh.position) < 7.0);
+            const nearCar = parkedCars.find((c) => hero.position.distanceTo(c.mesh.position) < 4.6);
             if (nearCar) {
               toastEl.textContent = 'PRESS F OR TAP CAR TO DRIVE ' + nearCar.name.toUpperCase();
               toastEl.style.opacity = '1';
@@ -3292,11 +3406,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
               p.visible = false;
               flashBanner('KEY FOUND (' + collectedKeys + '/' + (isHorror ? 5 : 4) + ')');
             } else {
-              p.position.set(
-                isGtaCity ? [-54, -18, 18, 54][Math.floor(Math.random() * 4)] : (Math.random() - 0.5) * 16,
-                isVoxel ? voxelSize + 1.0 : 1.05,
-                isGtaCity ? (Math.random() - 0.5) * 120 : CFG.category === 'racing' ? -82 : (Math.random() - 0.5) * 32
-              );
+              const px = isGtaCity ? [-54, -18, 18, 54][Math.floor(Math.random() * 4)] : (Math.random() - 0.5) * 16;
+              const pz = isGtaCity ? (Math.random() - 0.5) * 120 : CFG.category === 'racing' ? -82 : (Math.random() - 0.5) * 32;
+              p.position.set(px, isVoxel ? voxelSize + 1.0 : groundHeightAt(px, pz) + 1.05, pz);
             }
             if (CFG.hasComboMultiplier) combo = Math.min(8, combo + 1);
             hp = Math.min(100, hp + 10);
@@ -3314,7 +3426,9 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
             if (e.rig && e.anim) updateHumanoidRig(e.rig, e.anim, dt, { isDead: true });
             if (e.koTimer <= 0) {
               if (e.anim) e.anim.deadTimer = 0;
-              e.mesh.position.set(isGtaCity ? [-54, 54][Math.floor(Math.random() * 2)] : (Math.random() - 0.5) * 24, isFlight ? 7 : 0, isGtaCity ? [-54, 54][Math.floor(Math.random() * 2)] : -45 - Math.random() * 25);
+              const rx = isGtaCity ? [-54, 54][Math.floor(Math.random() * 2)] : (Math.random() - 0.5) * 24;
+              const rz = isGtaCity ? [-54, 54][Math.floor(Math.random() * 2)] : -45 - Math.random() * 25;
+              e.mesh.position.set(rx, isFlight ? 7 : groundHeightAt(rx, rz), rz);
             }
             continue;
           }
@@ -3347,6 +3461,7 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
               e.mesh.position.x += (dx / dist) * eSpeedNow * dt;
               e.mesh.position.z += (dz / dist) * eSpeedNow * dt;
               resolveCityCollisions(e.mesh.position, 1.8);
+              e.mesh.position.y = groundHeightAt(e.mesh.position.x, e.mesh.position.z);
               e.mesh.rotation.y = Math.atan2(-dx, -dz);
               for (const w of (e.mesh.userData.wheels || [])) w.rotation.x -= eSpeedNow * dt * 0.85;
             } else if (isHorror && flareTimer > 0 && dist < 12) {
@@ -3354,12 +3469,14 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
               e.mesh.position.x -= (dx / dist) * eSpeedNow * dt;
               e.mesh.position.z -= (dz / dist) * eSpeedNow * dt;
               resolveCityCollisions(e.mesh.position, 0.85);
+              e.mesh.position.y = groundHeightAt(e.mesh.position.x, e.mesh.position.z);
             } else {
               const mult = isHorror || isMaze ? 0.62 : e.policy === 1 ? 0.52 : 0.55;
               eSpeedNow = e.speed * mult;
               e.mesh.position.x += (dx / dist) * eSpeedNow * dt;
               e.mesh.position.z += (dz / dist) * eSpeedNow * dt;
               resolveCityCollisions(e.mesh.position, isTank ? 1.85 : 0.85);
+              if (!isFlight) e.mesh.position.y = groundHeightAt(e.mesh.position.x, e.mesh.position.z);
               e.mesh.rotation.y = Math.atan2(-dx, -dz);
             }
           }
@@ -3501,8 +3618,34 @@ export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): str
       if (_nexoraParentAcked) { clearInterval(readyPing); return; }
       notifyParentReady();
     }, 450);
-    setTimeout(() => clearInterval(readyPing), 12000);
-  </script>
-</body>
-</html>`;
+    setTimeout(() => clearInterval(readyPing), 12000);`.replace(/^ {4}/gm, '');
+
+  const rawFiles: StudioScriptFile[] = [
+    { path: 'index.html', language: 'html', content: indexHtmlContent },
+    { path: 'styles/main.css', language: 'css', content: cssContent },
+    {
+      path: 'src/config.js',
+      language: 'javascript',
+      content: `export const CFG = ${configJson};\n`,
+    },
+    { path: 'src/pbrTextures.js', language: 'javascript', content: buildPbrTextureModuleJs() },
+    { path: 'src/characterRig.js', language: 'javascript', content: buildCharacterRigModuleJs() },
+    { path: 'src/audio.js', language: 'javascript', content: buildAudioModuleJs() },
+    { path: 'src/vfx.js', language: 'javascript', content: buildVfxModuleJs() },
+    { path: 'src/world.js', language: 'javascript', content: buildWorldEnvironmentModuleJs() },
+    { path: 'src/main.js', language: 'javascript', content: mainJsContent },
+  ];
+
+  return ensureModularProjectFiles(
+    assembleModularFilesToHtml(rawFiles),
+    rawFiles,
+    'threejs',
+    state.kind === 'video3d' ? 'video3d' : 'game',
+    state.title
+  );
 }
+
+export function synthesizeCompleteThreeJsHtml(state: UniversalProjectState): string {
+  return synthesizeCompleteThreeJsProject(state).html;
+}
+

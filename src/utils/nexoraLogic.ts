@@ -2140,6 +2140,17 @@ export const GAME_STUDIO_PRESETS: GamePresetSpec[] = [
     prompt:
       'Build a functional multi-track reflective studio 16-step beat maker and Web Audio drum sequencer web app with Kick, Snare, Hi-Hat, Clap, Bassline tracks, BPM tempo slider, preset patterns, and local storage saving.',
   },
+  {
+    id: 'fullstack-booking-inventory',
+    title: 'Full-Stack Inventory & API',
+    genre: 'Express + SQLite',
+    creationKind: 'webapp',
+    engine: 'webapp',
+    cameraView: 'Auto',
+    difficulty: 'Balanced',
+    prompt:
+      'Build a full-stack Express API and SQLite database inventory and order management web app with REST CRUD endpoints, live chart analytics, search/status filters, and interactive item creation.',
+  },
 ];
 
 export function extractPlayableGameHtml(rawText: string): string {
@@ -2325,7 +2336,17 @@ export function injectPreviewSafetyWrapper(html: string): string {
     return `<!DOCTYPE html><html><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#09111f;color:#e2e8f0;font-family:system-ui,sans-serif;text-align:center;padding:24px;"><div><h2 style="margin:0 0 8px;font-size:16px;">No Game Source Yet</h2><p style="margin:0;font-size:13px;color:#94a3b8;">Build a game or web app in the Builder tab first, then open Preview.</p></div></body></html>`;
   }
 
-  const safeHtml = repairGeneratedThreeJsHtml(source);
+  let safeHtml = repairGeneratedThreeJsHtml(source);
+  if (!safeHtml.includes('id="nx-storage-shim"')) {
+    const storageShim = `<script id="nx-storage-shim">(function(){function m(){var d={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null;},setItem:function(k,v){d[String(k)]=String(v);},removeItem:function(k){delete d[String(k)];},clear:function(){d={};},key:function(i){return Object.keys(d)[i]||null;},get length(){return Object.keys(d).length;}};}try{var a=window.localStorage;void a.length;}catch(e){try{Object.defineProperty(window,'localStorage',{configurable:true,value:m()});}catch(_){}}try{var b=window.sessionStorage;void b.length;}catch(e){try{Object.defineProperty(window,'sessionStorage',{configurable:true,value:m()});}catch(_){}}})();</script>`;
+    if (/<head[^>]*>/i.test(safeHtml)) {
+      safeHtml = safeHtml.replace(/<head([^>]*)>/i, `<head$1>${storageShim}`);
+    } else if (/<html[^>]*>/i.test(safeHtml)) {
+      safeHtml = safeHtml.replace(/<html([^>]*)>/i, `<html$1><head>${storageShim}</head>`);
+    } else {
+      safeHtml = `${storageShim}${safeHtml}`;
+    }
+  }
 
   // Non-canvas functional Web Apps (Calculator, To-Do, Timer, Quiz, Dashboard, etc.) render pure DOM cleanly without a 3D canvas polling overlay.
   const isThreeJsScene = /new\s+THREE\.WebGLRenderer|from\s+['"]three['"]|three(?:\.min|\.module)?\.js/i.test(
@@ -2486,8 +2507,13 @@ export function inferEngineLanguageFromPath(
   if (lower.endsWith('.cs')) return 'csharp';
   if (lower.endsWith('.luau') || lower.endsWith('.lua')) return 'lua';
   if (lower.endsWith('.py')) return 'python';
+  if (lower.endsWith('.css')) return 'css';
+  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.jsx')) return 'javascript';
+  if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'typescript';
+  if (lower.endsWith('.sql')) return 'sql';
   if (lower.endsWith('.md')) return 'markdown';
   if (lower.endsWith('.json')) return 'json';
+  if (lower.endsWith('.env') || lower.endsWith('.env.example')) return 'text';
   if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
   if (engine === 'unity') return 'csharp';
   if (engine === 'roblox') return 'lua';

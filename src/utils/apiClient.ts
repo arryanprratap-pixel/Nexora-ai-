@@ -22,6 +22,7 @@ import type {
   TtsDialogueTurn,
   TtsProvider,
   TtsSpeechMode,
+  UniversalProjectState,
   VideoAnimationIntensity,
   VideoAspectRatio,
   VideoCameraOverride,
@@ -308,8 +309,21 @@ export interface StudioBuildResult {
   title: string;
   summary: string;
   setupGuide?: string;
+  projectState?: UniversalProjectState;
   html: string;
   files: StudioScriptFile[];
+}
+
+export async function directThreeJsGame(
+  params: {
+    prompt: string;
+    cameraView: GameCameraView;
+    difficulty: GameDifficulty;
+    previousState?: UniversalProjectState | null;
+  },
+  signal?: AbortSignal
+): Promise<Partial<UniversalProjectState>> {
+  return postJson('/api/game-director', params, signal);
 }
 
 export async function generateThreeJsGame(
@@ -319,8 +333,8 @@ export async function generateThreeJsGame(
     atmosphere?: GameVisualAtmosphere | 'Auto';
     difficulty: GameDifficulty;
     speedMode?: GameSpeedMode;
-    engine?: GameTargetEngine;
-    creationKind?: StudioCreationMode;
+    engine?: GameTargetEngine | 'auto';
+    creationKind?: StudioCreationMode | 'auto';
     previousHtml?: string;
     previousFiles?: StudioScriptFile[];
   },
@@ -336,8 +350,8 @@ export async function streamThreeJsGame(
     atmosphere?: GameVisualAtmosphere | 'Auto';
     difficulty: GameDifficulty;
     speedMode?: GameSpeedMode;
-    engine?: GameTargetEngine;
-    creationKind?: StudioCreationMode;
+    engine?: GameTargetEngine | 'auto';
+    creationKind?: StudioCreationMode | 'auto';
     previousHtml?: string;
     previousFiles?: StudioScriptFile[];
   },
@@ -392,6 +406,7 @@ export async function streamThreeJsGame(
         title?: string;
         summary?: string;
         setupGuide?: string;
+        projectState?: UniversalProjectState;
         html?: string;
         files?: StudioScriptFile[];
       };
@@ -408,12 +423,24 @@ export async function streamThreeJsGame(
         onChunk(accumulated);
       }
       if (parsed.done && (parsed.html || (Array.isArray(parsed.files) && parsed.files.length > 0))) {
+        const resolvedEngine: GameTargetEngine =
+          parsed.engine || (params.engine && params.engine !== 'auto' ? params.engine : 'threejs');
+        const resolvedKind: StudioCreationMode =
+          parsed.creationKind ||
+          (params.creationKind && params.creationKind !== 'auto'
+            ? params.creationKind
+            : resolvedEngine === 'webapp'
+              ? 'webapp'
+              : resolvedEngine === 'canvas2d'
+                ? 'game2d'
+                : 'game');
         finalResult = {
-          engine: parsed.engine || params.engine || 'threejs',
-          creationKind: parsed.creationKind || params.creationKind || 'game',
-          title: parsed.title || 'Untitled 3D Project',
-          summary: parsed.summary || 'Generated complete 3D build.',
+          engine: resolvedEngine,
+          creationKind: resolvedKind,
+          title: parsed.title || 'Untitled Project',
+          summary: parsed.summary || 'Generated complete interactive build.',
           setupGuide: parsed.setupGuide,
+          projectState: parsed.projectState,
           html: parsed.html || '',
           files: Array.isArray(parsed.files) ? parsed.files : [],
         };

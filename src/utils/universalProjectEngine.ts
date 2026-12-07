@@ -1,8 +1,10 @@
-import { synthesizeCompleteThreeJsHtml } from './synthesizeThreeJsGame';
+import { synthesizeCompleteThreeJsProject } from './synthesizeThreeJsGame';
 import {
   synthesizeCompleteCanvas2dHtml,
+  synthesizeCompleteFullStackProject,
   synthesizeCompleteWebAppHtml,
 } from './synthesizeCanvas2dAndApps';
+import { ensureModularProjectFiles } from './projectFileTree';
 import { buildEngineWebPreviewHtml } from './enginePreviewBuilder';
 import { extractDirectTypedCode } from './directCodeRunner';
 import { inferAutoGameCamera, validatePlayableGameHtml } from './nexoraLogic';
@@ -27,6 +29,12 @@ const WEB_APP_KEYWORDS: Array<{
   rx: RegExp;
   title: string;
 }> = [
+  {
+    category: 'custom_app',
+    subArchetype: 'fullstack_app',
+    rx: /\b(full[- ]?stack|fullstack|express(?:\s*api)?|sqlite|sql\s*database|database|backend|rest\s*api|crud|api\s*server|booking\s*system|inventory\s*system|crm\s*system|admin\s*panel)\b/i,
+    title: 'Full-Stack Express & SQLite Studio',
+  },
   {
     category: 'puzzle',
     subArchetype: 'tic_tac_toe',
@@ -623,7 +631,7 @@ export function isIncrementalTweakPrompt(
 
   // Distinct subject entity words signal a fresh build if absent from current prompt
   const subjectTokenMatch = lower.match(
-    /\b(dragon|dinosaur|trex|t-rex|bike|motorcycle|ducati|pirate|ship|boat|train|spiderman|spider-man|batman|ironman|cricket|football|soccer|zombie|granny|minecraft|gta|tank|helicopter|lamborghini|ferrari|knight|samurai|ninja|calculator|weather|piano|beatmaker|music|fitness|workout|timer|pomodoro|clock|quiz|notes|converter|password|portfolio|restaurant|tic|memory|typing|palette|kanban)\b/
+    /\b(dragon|dinosaur|trex|t-rex|bike|motorcycle|ducati|pirate|ship|boat|train|spiderman|spider-man|batman|ironman|cricket|football|soccer|zombie|granny|minecraft|gta|tank|helicopter|lamborghini|ferrari|knight|samurai|ninja|calculator|weather|piano|beatmaker|music|fitness|workout|timer|pomodoro|clock|quiz|notes|converter|password|portfolio|restaurant|tic|memory|typing|palette|kanban|fullstack|full-stack|express|sqlite|database|backend)\b/
   );
   if (subjectTokenMatch && !(prevState.rawPrompt || '').toLowerCase().includes(subjectTokenMatch[1])) {
     return false;
@@ -739,7 +747,18 @@ export function parseUniversalPrompt(
     fallbackTitle = deriveNiceTitle(text, 'Horizon 3D World');
   }
 
-  const isApp = isWebAppCategory(category) || subArchetype === 'tic_tac_toe';
+  const asksFullStack =
+    !matchedGame &&
+    (subArchetype === 'fullstack_app' ||
+      /\b(full[- ]?stack|fullstack|express(?:\s*api)?|sqlite|database|backend|rest\s*api|crud|api\s*server)\b/i.test(
+        lower
+      ));
+  if (asksFullStack) {
+    category = 'custom_app';
+    subArchetype = 'fullstack_app';
+  }
+
+  const isApp = isWebAppCategory(category) || subArchetype === 'tic_tac_toe' || asksFullStack;
   const asks2D =
     !isApp &&
     (/\b(2d|top-?down|side[- ]?scroller|pixel)\b/.test(lower) ||
@@ -888,6 +907,7 @@ export function parseUniversalPrompt(
     upgrades: Array.from(upgradesSet),
     features: Array.from(featuresSet),
     promptHistory: incremental && prevState ? [...prevState.promptHistory, text].filter(Boolean) : [text].filter(Boolean),
+    ...(asksFullStack || (incremental && prevState?.isFullStack) ? { isFullStack: true } : {}),
   };
 }
 
@@ -1133,7 +1153,8 @@ export function synthesizeUniversalProject(
     cameraView?: GameCameraView;
     speedMode?: GameSpeedMode;
   },
-  previousState?: UniversalProjectState | null
+  previousState?: UniversalProjectState | null,
+  directorOverride?: Partial<UniversalProjectState> | null
 ): UniversalSynthesisResult {
   const effectiveEngine = params.engine || 'auto';
   const effectiveMode = params.creationKind || 'auto';
@@ -1166,16 +1187,23 @@ export function synthesizeUniversalProject(
         null
       );
       state.title = direct.title;
+      const modularDirect = ensureModularProjectFiles(
+        direct.html,
+        direct.files,
+        derivedEngine,
+        derivedKind,
+        direct.title
+      );
       return {
         title: direct.title,
         summary: `Running your exact typed code ("${direct.title}") verbatim — zero modifications applied.`,
-        html: direct.html,
-        files: direct.files,
+        html: modularDirect.html,
+        files: modularDirect.files,
         setupGuide: 'Your exact typed source code is active in Preview and Code.',
         engine: derivedEngine,
         creationKind: derivedKind,
         projectState: state,
-        quality: validatePlayableGameHtml(direct.html),
+        quality: validatePlayableGameHtml(modularDirect.html),
       };
     }
 
@@ -1223,6 +1251,30 @@ export function synthesizeUniversalProject(
     previousState
   );
 
+  if (directorOverride) {
+    if (directorOverride.title) projectState.title = directorOverride.title;
+    if (directorOverride.category) projectState.category = directorOverride.category;
+    if (directorOverride.subArchetype) projectState.subArchetype = directorOverride.subArchetype;
+    if (directorOverride.worldBiome) projectState.worldBiome = directorOverride.worldBiome;
+    if (directorOverride.themeMode) projectState.themeMode = directorOverride.themeMode;
+    if (directorOverride.weather) projectState.weather = directorOverride.weather;
+    if (directorOverride.primaryColor) projectState.primaryColor = directorOverride.primaryColor;
+    if (directorOverride.accentColor) projectState.accentColor = directorOverride.accentColor;
+    if (typeof directorOverride.playerSpeed === 'number') {
+      projectState.playerSpeed = Math.min(40, Math.max(12, directorOverride.playerSpeed));
+    }
+    if (typeof directorOverride.enemyCount === 'number') {
+      projectState.enemyCount = Math.min(16, Math.max(2, directorOverride.enemyCount));
+    }
+    if (directorOverride.cameraView) projectState.cameraView = directorOverride.cameraView;
+    if (directorOverride.customAssetQueries) {
+      projectState.customAssetQueries = directorOverride.customAssetQueries;
+    }
+    if (directorOverride.aiDirectedSummary) {
+      projectState.aiDirectedSummary = directorOverride.aiDirectedSummary;
+    }
+  }
+
   if (params.cameraView && params.cameraView !== 'Auto' && isIncrementalTweakPrompt(params.prompt, previousState)) {
     projectState.cameraView = params.cameraView;
   }
@@ -1233,14 +1285,50 @@ export function synthesizeUniversalProject(
       : '';
 
   if (projectState.kind === 'webapp' || projectState.engine === 'webapp') {
-    const html = synthesizeCompleteWebAppHtml(projectState);
-    const quality = validatePlayableGameHtml(html);
+    const isFullStack = Boolean(projectState.isFullStack || projectState.subArchetype === 'fullstack_app');
+    if (isFullStack) {
+      const fullStack = synthesizeCompleteFullStackProject(projectState);
+      const modular = ensureModularProjectFiles(
+        fullStack.html,
+        fullStack.files,
+        'webapp',
+        'webapp',
+        projectState.title
+      );
+      const quality = validatePlayableGameHtml(modular.html);
+      return {
+        title: projectState.title,
+        summary:
+          projectState.aiDirectedSummary ||
+          `Built full-stack Express + SQLite application "${projectState.title}" (${projectState.themeMode.replace('_', ' ')} theme) with REST CRUD API routes (server/app.js), SQLite schema & seed data (db/schema.sql), and live preview.`,
+        html: modular.html,
+        files: modular.files,
+        setupGuide:
+          'Test CRUD endpoints live in Preview, inspect server/app.js & db/schema.sql in Code, or Download .zip and run `npm install && npm start`.',
+        engine: 'webapp',
+        creationKind: 'webapp',
+        projectState,
+        quality,
+      };
+    }
+
+    const rawHtml = synthesizeCompleteWebAppHtml(projectState);
+    const modular = ensureModularProjectFiles(
+      rawHtml,
+      undefined,
+      'webapp',
+      'webapp',
+      projectState.title
+    );
+    const quality = validatePlayableGameHtml(modular.html);
     return {
       title: projectState.title,
-      summary: `Built "${projectState.title}" interactive ${projectState.subArchetype?.replace('_', ' ') || projectState.category.replace('_', ' ')} web app (${projectState.themeMode.replace('_', ' ')} theme${featureTail}) — 100% zero-credit HTML5 ready to use and download.`,
-      html,
-      files: [{ path: 'index.html', language: 'html', content: html }],
-      setupGuide: 'Open directly in any browser or deploy to GitHub Pages with one click.',
+      summary:
+        projectState.aiDirectedSummary ||
+        `Built "${projectState.title}" interactive ${projectState.subArchetype?.replace('_', ' ') || projectState.category.replace('_', ' ')} web app (${projectState.themeMode.replace('_', ' ')} theme${featureTail}) across modular HTML, CSS, and JS files.`,
+      html: modular.html,
+      files: modular.files,
+      setupGuide: 'Open directly in any browser, edit styles/main.css or src/app.js in Code, or deploy to GitHub Pages.',
       engine: 'webapp',
       creationKind: 'webapp',
       projectState,
@@ -1249,14 +1337,23 @@ export function synthesizeUniversalProject(
   }
 
   if (projectState.engine === 'canvas2d' || projectState.kind === 'game2d') {
-    const html = synthesizeCompleteCanvas2dHtml(projectState);
-    const quality = validatePlayableGameHtml(html);
+    const rawHtml = synthesizeCompleteCanvas2dHtml(projectState);
+    const modular = ensureModularProjectFiles(
+      rawHtml,
+      undefined,
+      'canvas2d',
+      'game2d',
+      projectState.title
+    );
+    const quality = validatePlayableGameHtml(modular.html);
     return {
       title: projectState.title,
-      summary: `Built playable 2D Canvas game "${projectState.title}" (${projectState.subArchetype || projectState.category} · ${projectState.difficulty}${featureTail}) with custom sprites, collision physics, Web Audio SFX, and mobile touch controls.`,
-      html,
-      files: [{ path: 'index.html', language: 'html', content: html }],
-      setupGuide: 'Play immediately in Preview or download as a self-contained HTML5 file.',
+      summary:
+        projectState.aiDirectedSummary ||
+        `Built playable 2D Canvas game "${projectState.title}" (${projectState.subArchetype || projectState.category} · ${projectState.difficulty}${featureTail}) with modular HTML/CSS/JS, custom sprites, collision physics, Web Audio SFX, and touch controls.`,
+      html: modular.html,
+      files: modular.files,
+      setupGuide: 'Play immediately in Preview, inspect src/game.js & styles/arcade.css, or export as a ZIP project.',
       engine: 'canvas2d',
       creationKind: 'game2d',
       projectState,
@@ -1266,20 +1363,22 @@ export function synthesizeUniversalProject(
 
   if (projectState.engine === 'blender') {
     const bpyScript = synthesizeCompleteBlenderPython(projectState);
-    const previewHtml = synthesizeCompleteThreeJsHtml(projectState);
+    const threePreview = synthesizeCompleteThreeJsProject(projectState);
     const filePath =
       projectState.kind === 'video3d'
         ? 'scripts/render_3d_animation.py'
         : 'scripts/scene_builder.py';
     const files: StudioScriptFile[] = [
       { path: filePath, language: 'python', content: bpyScript },
-      { path: 'preview/web_viewer.html', language: 'html', content: previewHtml },
+      { path: 'preview/web_viewer.html', language: 'html', content: threePreview.html },
     ];
-    const previewQuality = validatePlayableGameHtml(previewHtml);
+    const previewQuality = validatePlayableGameHtml(threePreview.html);
     return {
       title: projectState.title,
-      summary: `Generated full Blender Python (bpy) ${projectState.category} scene script plus sculpted 3D live Three.js preview (${projectState.worldBiome || 'city'} · ${projectState.themeMode.replace('_', ' ')}${featureTail}).`,
-      html: previewHtml,
+      summary:
+        projectState.aiDirectedSummary ||
+        `Generated full Blender Python (bpy) ${projectState.category} scene script plus sculpted 3D live Three.js preview (${projectState.worldBiome || 'city'} · ${projectState.themeMode.replace('_', ' ')}${featureTail}).`,
+      html: threePreview.html,
       files,
       setupGuide: 'Paste scripts/scene_builder.py into Blender -> Scripting -> Run Script, or explore the matching 3D scene live in Preview.',
       engine: 'blender',
@@ -1292,14 +1391,16 @@ export function synthesizeUniversalProject(
     };
   }
 
-  const html = synthesizeCompleteThreeJsHtml(projectState);
-  const quality = validatePlayableGameHtml(html);
+  const threeProject = synthesizeCompleteThreeJsProject(projectState);
+  const quality = validatePlayableGameHtml(threeProject.html);
   return {
     title: projectState.title,
-    summary: `Built "${projectState.title}" ultra-realistic 3D ${projectState.kind === 'video3d' ? 'cinematic animation' : (projectState.subArchetype || projectState.category).replace('_', ' ')} (${projectState.cameraView} · ${projectState.worldBiome || 'city'}${featureTail}) with sculpted multi-part PBR models, procedural textures, AABB physics, audio SFX, and touch controls.`,
-    html,
-    files: [{ path: 'index.html', language: 'html', content: html }],
-    setupGuide: 'Play live in Preview, edit HTML/JS directly in Code, or publish to GitHub Pages.',
+    summary:
+      projectState.aiDirectedSummary ||
+      `Built "${projectState.title}" ultra-realistic 3D ${projectState.kind === 'video3d' ? 'cinematic animation' : (projectState.subArchetype || projectState.category).replace('_', ' ')} (${projectState.cameraView} · ${projectState.worldBiome || 'city'}${featureTail}) organized cleanly across src/ modules, styles/main.css, and index.html.`,
+    html: threeProject.html,
+    files: threeProject.files,
+    setupGuide: 'Play live in Preview, inspect & edit separated src/*.js and styles/main.css files in Code, or export as ZIP / GitHub.',
     engine: 'threejs',
     creationKind: projectState.kind === 'video3d' ? 'video3d' : 'game',
     projectState,
