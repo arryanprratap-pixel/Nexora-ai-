@@ -3050,7 +3050,7 @@ STRICT OUTPUT CONTRACT:
 (valid JSON with "start": "node server/app.js" and dependencies "better-sqlite3", "cors", "express")
 === FILE: README.md ===
 (concise local setup: npm install && npm start)
-3. CRITICAL COMPATIBILITY: Keep client fetch('/api/...') paths simple and consistent with db/schema.sql table names so both live browser preview and local Node Express+SQLite run with ZERO errors.`
+3. CRITICAL COMPATIBILITY: Keep client fetch('/api/...') paths simple and consistent with db/schema.sql table names. NEVER use inline onclick="..." or onchange="..." attributes in HTML or template strings — attach all button/form handlers cleanly via addEventListener or event delegation in src/app.js, and support both Array and { items } JSON shapes so both live browser preview and local Node Express+SQLite run with ZERO console errors.`
         : `You are a Principal Frontend Design Engineer (Vercel / Linear / Stripe-caliber editorial craft).
 Build a COMPLETE, STUNNING, 100% FUNCTIONAL interactive website or web application separated cleanly into organized folders and files.
 STRICT OUTPUT CONTRACT:
@@ -3069,7 +3069,7 @@ Optional helper modules under src/*.js if helpful, linked via <script> or type="
    - NEVER output a generic metric box boilerplate or broken external image URLs! Generate all hero artwork, icons, and product illustrations directly as crisp inline SVGs, CSS gradients, or Canvas artwork (never draw spinners inside cards).
    - Zero unclickable dead buttons, zero System Logs, zero TODO comments.
 4. REAL INTERACTIVITY:
-   - Guard all DOM queries and wrap localStorage/sessionStorage reads/writes in try/catch (preview runs in a sandboxed iframe where storage may throw SecurityError) so there are ZERO runtime console errors.`;
+   - Guard all DOM queries and wrap localStorage/sessionStorage reads/writes in try/catch (preview runs in a sandboxed iframe where storage may throw SecurityError), and NEVER use inline onclick="..." attributes in template strings (attach listeners via addEventListener or event delegation in src/app.js) so there are ZERO runtime console errors.`;
 
       const existingWebFiles =
         Array.isArray(previousFiles) && previousFiles.length > 0
