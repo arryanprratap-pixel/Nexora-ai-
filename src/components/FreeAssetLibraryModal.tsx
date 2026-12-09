@@ -17,13 +17,24 @@ import {
   type AssetLibraryStatus,
 } from '../utils/apiClient';
 import type { FreeAssetItem, FreeAssetSource } from '../utils/assetLibraryLogic';
+import type { StudioAssetSlotKey } from '../types/nexora';
 
 export interface FreeAssetLibraryModalProps {
   open: boolean;
   onClose: () => void;
-  onImportGlb: (buffer: ArrayBuffer, item: FreeAssetItem) => void;
+  onImportGlb: (buffer: ArrayBuffer, item: FreeAssetItem, targetSlot?: StudioAssetSlotKey) => void;
   contextLabel?: string;
+  targetSlot?: StudioAssetSlotKey;
+  onTargetSlotChange?: (slot: StudioAssetSlotKey) => void;
+  initialQuery?: string;
 }
+
+const SLOT_OPTIONS: Array<{ key: StudioAssetSlotKey; label: string; sampleQuery: string }> = [
+  { key: 'vehicle', label: 'Vehicle / Car', sampleQuery: 'sports car' },
+  { key: 'hero', label: 'Hero / Player', sampleQuery: 'cyberpunk character' },
+  { key: 'enemy', label: 'Enemy / Rival', sampleQuery: 'police car' },
+  { key: 'prop', label: 'Showcase / Prop', sampleQuery: 'luxury watch' },
+];
 
 const QUICK_SEARCH_CHIPS = [
   'Sports Car',
@@ -39,9 +50,12 @@ export const FreeAssetLibraryModal: React.FC<FreeAssetLibraryModalProps> = ({
   onClose,
   onImportGlb,
   contextLabel = '3D Scene',
+  targetSlot,
+  onTargetSlotChange,
+  initialQuery,
 }) => {
   const [source, setSource] = useState<FreeAssetSource>('sketchfab');
-  const [query, setQuery] = useState('sports car');
+  const [query, setQuery] = useState(initialQuery || 'sports car');
   const [items, setItems] = useState<FreeAssetItem[]>([]);
   const [status, setStatus] = useState<AssetLibraryStatus | null>(null);
   const [isSearching, setIsSearching] = useState(false);
@@ -59,7 +73,10 @@ export const FreeAssetLibraryModal: React.FC<FreeAssetLibraryModalProps> = ({
     if (!open) return;
     refreshStatus();
     setErrorMsg(null);
-  }, [open, refreshStatus]);
+    if (initialQuery && initialQuery.trim()) {
+      setQuery(initialQuery.trim());
+    }
+  }, [open, refreshStatus, initialQuery]);
 
   const handleSearch = async (customQuery?: string, overrideSource?: FreeAssetSource) => {
     const activeSource = overrideSource ?? source;
@@ -103,7 +120,7 @@ export const FreeAssetLibraryModal: React.FC<FreeAssetLibraryModalProps> = ({
     setErrorMsg(null);
     try {
       const buffer = await fetchFreeAssetGlbBuffer(item);
-      onImportGlb(buffer, item);
+      onImportGlb(buffer, item, targetSlot);
       onClose();
     } catch (err) {
       setErrorMsg(
@@ -111,6 +128,35 @@ export const FreeAssetLibraryModal: React.FC<FreeAssetLibraryModalProps> = ({
       );
     } finally {
       setImportingId(null);
+    }
+  };
+
+  const handleLocalGlbUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const customItem: FreeAssetItem = {
+        id: `local_${Date.now()}`,
+        source: 'sketchfab',
+        name: file.name.replace(/\.(glb|gltf)$/i, ''),
+        author: 'Local Upload',
+        thumbnailUrl: '',
+        viewerUrl: '',
+        license: 'Local GLB',
+        vertexCount: 0,
+        faceCount: 0,
+        downloadable: true,
+        isFree: true,
+        tags: [],
+      };
+      onImportGlb(buffer, customItem, targetSlot);
+      onClose();
+    } catch {
+      setErrorMsg('Could not read the selected .GLB file.');
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -158,6 +204,36 @@ export const FreeAssetLibraryModal: React.FC<FreeAssetLibraryModalProps> = ({
 
         {/* Source Selector & Search */}
         <div className="space-y-3 border-b border-slate-800 bg-slate-950/40 px-4 py-3">
+          {targetSlot && onTargetSlotChange && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Target 3D Slot">
+                <span className="text-[11px] font-medium text-slate-400 mr-1">Replace slot:</span>
+                {SLOT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      onTargetSlotChange(opt.key);
+                      setQuery(opt.sampleQuery);
+                    }}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      targetSlot === opt.key
+                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50'
+                        : 'border border-slate-700 bg-slate-800/70 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-indigo-500 cursor-pointer whitespace-nowrap">
+                <Download className="h-3 w-3" />
+                <span>Upload .GLB</span>
+                <input type="file" accept=".glb" onChange={handleLocalGlbUpload} className="hidden" />
+              </label>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div role="tablist" aria-label="3D Asset Source" className="flex items-center gap-1.5">
               <button

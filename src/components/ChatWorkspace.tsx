@@ -95,9 +95,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       );
   const activeProviderStatus = providers.find((p) => p.id === activeModel.provider);
   const providerGroups: Array<{ id: AiProviderId; label: string }> = [
-    { id: 'gemini', label: 'Google Gemini' },
-    { id: 'openai', label: 'OpenAI ChatGPT' },
+    { id: 'tesana', label: 'Tesana (Atomos)' },
+    { id: 'muranyi', label: 'Muranyi (3.2 & Fast)' },
+    { id: 'openai', label: 'OpenAI ChatGPT (GPT)' },
     { id: 'anthropic', label: 'Anthropic Claude' },
+    { id: 'moonshot', label: 'Moonshot Kimi' },
+    { id: 'fable', label: 'Fable (Fable 5)' },
+    { id: 'gemini', label: 'Google Gemini' },
     { id: 'deepseek', label: 'DeepSeek' },
     { id: 'openrouter', label: 'OpenRouter (Grok · Llama · Mistral · Qwen)' },
   ];
@@ -365,11 +369,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </span>
           ) : activeProviderStatus && !activeProviderStatus.configured ? (
             <span className="font-medium text-amber-700 dark:text-amber-300">
-              Add {activeProviderStatus.envVar} in Settings &gt; Secrets
+              Add {activeProviderStatus.envVar} or GEMINI_API_KEY in Settings &gt; Secrets
             </span>
           ) : (
-            <span className="font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap">
-              {activeModel.providerName} · Ready
+            <span className="font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap truncate max-w-[260px] sm:max-w-none">
+              {activeModel.label} · {activeModel.tagline} · Ready
             </span>
           )}
         </div>

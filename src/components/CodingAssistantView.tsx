@@ -5,7 +5,11 @@ import { PublishGithubModal } from './PublishGithubModal';
 import { runCodingAssistant } from '../utils/apiClient';
 import { saveCodingToHistory } from '../utils/creationHistory';
 import { extractDirectTypedCode } from '../utils/directCodeRunner';
-import { deriveSessionTitle, injectPreviewSafetyWrapper } from '../utils/nexoraLogic';
+import {
+  deriveSessionTitle,
+  getModelSpec,
+  injectPreviewSafetyWrapper,
+} from '../utils/nexoraLogic';
 import type { AppLanguage, CodingLanguage, CodingMode } from '../types/nexora';
 
 interface CodingAssistantViewProps {
@@ -44,9 +48,20 @@ function extractFirstHtmlBlock(markdown: string): string {
   return anyHtml ? anyHtml[1].trim() : '';
 }
 
+const CODING_MODEL_IDS = [
+  'claude-sonnet-4-20250514',
+  'gpt-4o',
+  'atomos-flagship',
+  'muranyi-fast',
+  'kimi-k2',
+  'fable-5',
+  'gemini-4-hydrogen',
+] as const;
+
 export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
   outputLanguage,
 }) => {
+  const [selectedModelId, setSelectedModelId] = useState<string>('claude-sonnet-4-20250514');
   const [language, setLanguage] = useState<CodingLanguage>('HTML/CSS/JS');
   const [mode, setMode] = useState<CodingMode>('Generate Code');
   const [prompt, setPrompt] = useState('');
@@ -121,12 +136,15 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
     setIsLoading(true);
     setError(null);
     try {
+      const modelSpec = getModelSpec(selectedModelId);
       const response = await runCodingAssistant({
         language,
         mode,
         prompt,
         code: existingCode,
         outputLanguage,
+        modelId: modelSpec.id,
+        provider: modelSpec.provider,
       });
       setResult(response);
       const htmlBlock = extractFirstHtmlBlock(response);
@@ -174,6 +192,30 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
             onSubmit={handleSubmit}
             className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#101726] lg:col-span-5"
           >
+            <div>
+              <label
+                htmlFor="coding-model-select"
+                className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+              >
+                AI Coding Model
+              </label>
+              <select
+                id="coding-model-select"
+                value={selectedModelId}
+                onChange={(e) => setSelectedModelId(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+              >
+                {CODING_MODEL_IDS.map((id) => {
+                  const spec = getModelSpec(id);
+                  return (
+                    <option key={spec.id} value={spec.id}>
+                      {spec.label} ({spec.providerName}) — {spec.tagline}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                 Programming Language

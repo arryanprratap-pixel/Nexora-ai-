@@ -21,6 +21,7 @@ import {
   formatApiErrorMessage,
   formatDurationMMSS,
   getModelSpec,
+  getStudioModelSpecs,
   groundHeightAt,
   inferBiomeFromText,
   inferVideoFormatFromText,
@@ -33,6 +34,7 @@ import {
   resolveCameraTransform,
   resolveExportDimensions,
   resolveImageExportSize,
+  resolveStudioDispatchProfile,
   resolveTimelineFrame,
   sanitizeGeneratedScenes,
   sanitizePhotoRemixRecipe,
@@ -54,6 +56,15 @@ import {
   duplicateVideoScene,
   deleteVideoScene,
 } from './nexoraLogic';
+import {
+  APP_GEN_COST_TENTHS,
+  CHAT_COST_TENTHS,
+  CREDIT_PACKS,
+  formatBanStatusLabel,
+  formatCredits,
+  getToolCreditCostTenths,
+  isAccountCurrentlyBanned,
+} from './creditsConfig';
 import {
   buildEngineWebPreviewHtml,
   extractEngineSceneBlueprint,
@@ -1549,8 +1560,9 @@ test('Distinct game prompts switch cleanly without sticky previous state and use
     difficulty: 'Balanced',
   });
   assert.equal(gta.projectState.subArchetype, 'open_world_gta');
-  assert.equal(gta.html.includes('NEXORA_LOAD_GLB'), false);
-  assert.equal(gta.html.includes('GLTFLoader'), false);
+  assert.ok(gta.html.includes('createGlbSlotManager'));
+  assert.ok(gta.html.includes('GLTFLoader'));
+  assert.ok(gta.html.includes('NEXORA_INJECT_GLB_ASSETS'));
   assert.ok(gta.html.includes('buildArticulatedHumanoid'));
   assert.ok(gta.html.includes('pelvis'));
 
@@ -1727,8 +1739,8 @@ test('Prompt switching never sticks to GTA when asking for dragon, bike, spiderm
   );
   assert.equal(bikeProject.projectState.subArchetype, 'supercar');
   assert.notEqual(bikeProject.projectState.subArchetype, 'open_world_gta');
-  assert.equal(bikeProject.html.includes('GLTFLoader'), false);
-  assert.equal(bikeProject.html.includes('MeshoptDecoder'), false);
+  assert.ok(bikeProject.html.includes('GLTFLoader'));
+  assert.ok(bikeProject.html.includes('DRACOLoader'));
   assert.ok(bikeProject.html.includes('camOrbitYaw'));
   assert.ok(bikeProject.html.includes('hitStopTimer'));
   assert.ok(bikeProject.html.includes('isBikeTheme'));
@@ -1927,8 +1939,11 @@ test('3D generator prevents duck boxes, buried plaza shadows, duplicate JUMP but
   assert.ok(html.includes('bottom: calc(134px + env(safe-area-inset-bottom, 0px))'));
   assert.ok(html.includes('aria-label="Toggle Sound"'));
 
-  // Zero external GLTF/Sketchfab URLs or loaders
-  assert.equal(html.includes('GLTFLoader'), false);
+  // Modular Sketchfab GLB loader + Draco + postMessage bridge + fixed -Z procedural car hood alignment
+  assert.ok(html.includes('GLTFLoader'));
+  assert.ok(html.includes('DRACOLoader'));
+  assert.ok(html.includes('cGeo.rotateY(-Math.PI / 2)'));
+  assert.ok(html.includes('NEXORA_REQUEST_GLB_ASSETS'));
   assert.equal(/sketchfab\.com/i.test(html), false);
 
   // Survival/parkour runner with JUMP primary action never renders two JUMP buttons in HTML
@@ -1960,6 +1975,7 @@ test('Multi-file folder architecture separates HTML, CSS, JS modules cleanly and
     'src/config.js',
     'src/pbrTextures.js',
     'src/characterRig.js',
+    'src/glbLoader.js',
     'src/audio.js',
     'src/vfx.js',
     'src/main.js',
@@ -2259,4 +2275,178 @@ test('Website builder creates genuinely distinct themes, palettes, light/dark mo
     assert.ok(res.html.includes('theme-toggle-desktop'));
   }
 });
+
+test('connected AI models (Atomos, Muranyi 3.2, Muranyi Fast, GPT, Claude, Kimi, Fable 5) resolve with proper capabilities and studio dispatch routing', () => {
+  const atomos = getModelSpec('atomos');
+  assert.equal(atomos.id, 'atomos-flagship');
+  assert.equal(atomos.provider, 'tesana');
+  assert.match(atomos.tagline, /Tesana's flagship model/i);
+
+  const muranyiBalanced = getModelSpec('muranyi-3.2');
+  assert.equal(muranyiBalanced.provider, 'muranyi');
+  assert.match(muranyiBalanced.tagline, /Balanced game generation/i);
+
+  const muranyiFast = getModelSpec('muranyi-fast');
+  assert.equal(muranyiFast.provider, 'muranyi');
+  assert.match(muranyiFast.tagline, /Fast edits/i);
+
+  const gpt = getModelSpec('gpt');
+  assert.equal(gpt.id, 'gpt-4o');
+  assert.equal(gpt.provider, 'openai');
+  assert.match(gpt.tagline, /Language\/code generation/i);
+
+  const claude = getModelSpec('claude');
+  assert.equal(claude.id, 'claude-sonnet-4-20250514');
+  assert.equal(claude.provider, 'anthropic');
+  assert.match(claude.tagline, /AI coding/i);
+
+  const kimi = getModelSpec('kimi');
+  assert.equal(kimi.id, 'kimi-k2');
+  assert.equal(kimi.provider, 'moonshot');
+
+  const fable = getModelSpec('fable-5');
+  assert.equal(fable.provider, 'fable');
+  assert.match(fable.tagline, /AI reasoning/i);
+  assert.match(fable.tagline, /Third-party technical breakdown/i);
+
+  const studioModels = getStudioModelSpecs();
+  assert.ok(studioModels.some((m) => m.id === 'muranyi-3.2'));
+  assert.ok(studioModels.some((m) => m.id === 'muranyi-fast'));
+  assert.ok(studioModels.some((m) => m.id === 'atomos-flagship'));
+  assert.ok(studioModels.some((m) => m.id === 'kimi-k2'));
+  assert.ok(studioModels.some((m) => m.id === 'fable-5'));
+
+  const autoNew = resolveStudioDispatchProfile('auto', false);
+  assert.equal(autoNew.model.id, 'muranyi-3.2');
+  assert.equal(autoNew.speedMode, 'quality');
+
+  const autoEdit = resolveStudioDispatchProfile('auto', true);
+  assert.equal(autoEdit.model.id, 'muranyi-fast');
+  assert.equal(autoEdit.speedMode, 'fast');
+
+  const explicitFable = resolveStudioDispatchProfile('fable-5', true);
+  assert.equal(explicitFable.model.id, 'fable-5');
+  assert.equal(explicitFable.speedMode, 'quality');
+});
+
+test('Sketchfab auto-resolve rejects toy/blocky/pack models and showcase 3D websites embed nx-inline-3d without fullscreen takeover', () => {
+  const toyCar = {
+    id: 'toy1',
+    source: 'sketchfab' as const,
+    name: 'PSX Low Poly Car Blockbench Toy',
+    author: 'toy',
+    license: 'cc',
+    thumbnailUrl: null,
+    viewerUrl: null,
+    vertexCount: 240,
+    faceCount: 210,
+    downloadable: true,
+    isFree: true as const,
+    tags: ['psx', 'blockbench', 'lowpoly', 'car'],
+  };
+  const realCar = {
+    id: 'real1',
+    source: 'sketchfab' as const,
+    name: 'Lamborghini Aventador SVJ 3D PBR',
+    author: 'studio',
+    license: 'cc',
+    thumbnailUrl: null,
+    viewerUrl: null,
+    vertexCount: 28000,
+    faceCount: 24000,
+    downloadable: true,
+    isFree: true as const,
+    tags: ['lamborghini', 'supercar', 'sports', 'pbr'],
+  };
+  const wheelOnly = {
+    ...realCar,
+    id: 'wheel1',
+    name: 'Sports Car Wheel Rim Tire',
+  };
+  assert.ok(
+    scoreSketchfabCandidateForSlot(realCar, 'lamborghini sports car 3d', 'vehicle') >
+      scoreSketchfabCandidateForSlot(toyCar, 'lamborghini sports car 3d', 'vehicle') + 40
+  );
+  assert.ok(scoreSketchfabCandidateForSlot(wheelOnly, 'lamborghini sports car 3d', 'vehicle') < -100);
+
+  // Showcase 3D storefront website supports Sketchfab queries + inline 3D stage without fixed fullscreen canvas CSS bug
+  const showroomState = parseUniversalPrompt('Luxury supercar showroom e-commerce website', 'webapp', 'webapp', 'Balanced');
+  const showroomSlots = deriveAssetQueriesForState(showroomState);
+  assert.ok(showroomSlots.some((s) => s.slot === 'prop' || s.slot === 'vehicle'));
+
+  const showroomProj = synthesizeUniversalProject({
+    prompt: 'Luxury supercar showroom e-commerce website',
+    engine: 'webapp',
+    creationKind: 'webapp',
+  });
+  assert.ok(showroomProj.html.includes('nx-showcase-canvas'));
+  assert.ok(showroomProj.html.includes('class="nx-inline-3d"'));
+  assert.ok(showroomProj.html.includes('NEXORA_INJECT_GLB_ASSETS'));
+  const wrappedShowroom = injectPreviewSafetyWrapper(showroomProj.html);
+  assert.equal(wrappedShowroom.includes('id="nx-boot-guard"'), false);
+  assert.ok(wrappedShowroom.includes('canvas:not(.gta-minimap):not(.nx-inline-3d)'));
+});
+
+test('game upgrade detection preserves genre, world biome, and title across English/Hinglish upgrades', () => {
+  const initialRacing = parseUniversalPrompt(
+    'Create a coastal Lamborghini supercar street racing game',
+    'threejs',
+    'game',
+    'Balanced'
+  );
+  assert.equal(initialRacing.category, 'racing');
+  assert.equal(initialRacing.worldBiome, 'coastal');
+
+  assert.equal(isIncrementalTweakPrompt('game upgrade karo', initialRacing), true);
+  assert.equal(isIncrementalTweakPrompt('isme rain aur nitro add karo', initialRacing), true);
+  assert.equal(isIncrementalTweakPrompt('upgrade this game with better graphics and neon night', initialRacing), true);
+  assert.equal(isIncrementalTweakPrompt('Make a new minecraft zombie game', initialRacing), false);
+
+  const upgraded = synthesizeUniversalProject(
+    {
+      prompt: 'game upgrade karo with rain and turbo nitro',
+      engine: 'threejs',
+      creationKind: 'game',
+      difficulty: 'Balanced',
+    },
+    initialRacing
+  );
+  assert.equal(upgraded.projectState.category, initialRacing.category);
+  assert.equal(upgraded.projectState.subArchetype, initialRacing.subArchetype);
+  assert.equal(upgraded.projectState.worldBiome, 'coastal');
+  assert.equal(upgraded.projectState.weather, 'rain');
+  assert.equal(upgraded.title, initialRacing.title);
+});
+
+test('credit pricing rules enforce 5 credits per app/upgrade, 10 credits per 100 chats, ₹2 per 10 credits, and 0 credits for editing & blender', () => {
+  assert.equal(CREDIT_PACKS[0].credits, 10);
+  assert.equal(CREDIT_PACKS[0].priceInr, 2);
+
+  // 5 credits per app/game generation or upgrade
+  assert.equal(getToolCreditCostTenths('game'), APP_GEN_COST_TENTHS);
+  assert.equal(formatCredits(APP_GEN_COST_TENTHS), '5');
+
+  // 10 credits = 100 chats -> 0.1 credit per chat (1 tenth)
+  assert.equal(getToolCreditCostTenths('chat'), CHAT_COST_TENTHS);
+  assert.equal(formatCredits(CHAT_COST_TENTHS), '0.1');
+  assert.equal(Math.floor(100 / getToolCreditCostTenths('chat')), 100);
+
+  // Editing Studio and Blender are strictly exempt (0 credits)
+  assert.equal(getToolCreditCostTenths('editor'), 0);
+  assert.equal(getToolCreditCostTenths('prisma3d'), 0);
+  assert.equal(getToolCreditCostTenths('game', { engine: 'blender' }), 0);
+
+  // Ban / suspension expiry checks
+  const futureBan = Date.now() + 86_400_000;
+  const expiredBan = Date.now() - 10_000;
+  assert.equal(isAccountCurrentlyBanned(futureBan), true);
+  assert.equal(isAccountCurrentlyBanned(-1), true);
+  assert.equal(isAccountCurrentlyBanned(expiredBan), false);
+  assert.equal(isAccountCurrentlyBanned(null), false);
+  assert.match(formatBanStatusLabel(futureBan, 'Abuse'), /suspended until/i);
+  assert.match(formatBanStatusLabel(-1), /permanently suspended/i);
+});
+
+
+
 

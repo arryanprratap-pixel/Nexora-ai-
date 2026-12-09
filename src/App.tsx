@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { History, Menu, Plus, Settings } from 'lucide-react';
+import { Coins, History, LogIn, Menu, Plus, Settings, ShieldCheck } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import { Sidebar, TOOL_ITEMS } from './components/Sidebar';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { VideoStudioView } from './components/VideoStudioView';
@@ -11,6 +12,9 @@ import { ImageStudioView } from './components/ImageStudioView';
 import { HomeworkHelperView } from './components/HomeworkHelperView';
 import { YoutubeSeoView } from './components/YoutubeSeoView';
 import { CodingAssistantView } from './components/CodingAssistantView';
+import { AdminDashboardView } from './components/AdminDashboardView';
+import { BuyCreditsModal } from './components/BuyCreditsModal';
+import { AuthModal } from './components/AuthModal';
 import {
   BrainstormingView,
   StoryGeneratorView,
@@ -20,7 +24,23 @@ import {
 } from './components/UtilityToolsView';
 import { TextToSpeechView } from './components/TextToSpeechView';
 import { SettingsModal } from './components/SettingsModal';
-import { fetchProviders, streamChatCompletion } from './utils/apiClient';
+import {
+  saveCloudHistoryItem,
+  subscribeToAuthState,
+  syncUserProfileDoc,
+  testConnection,
+} from './firebase';
+import { formatCredits, STARTER_CREDIT_TENTHS } from './utils/creditsConfig';
+import {
+  consumeToolCredits,
+  fetchProviders,
+  getOrCreateGuestUid,
+  setActiveAccountIdentity,
+  streamChatCompletion,
+  subscribeAccountUpdates,
+  subscribeBuyCreditsTrigger,
+  syncAccountWithServer,
+} from './utils/apiClient';
 import { generateNexoraChatReply } from './utils/nexoraChatbot';
 import {
   appendMessageToSession,
@@ -31,6 +51,7 @@ import {
   updateLastAssistantMessage,
 } from './utils/nexoraLogic';
 import type {
+  AccountCreditRecord,
   ChatAttachment,
   ChatSession,
   EditorLaunchPayload,
@@ -95,6 +116,11 @@ export default function App() {
   const [activeTool, setActiveTool] = useState<ToolId>('chat');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [buyCreditsOpen, setBuyCreditsOpen] = useState(false);
+  const [buyCreditsReason, setBuyCreditsReason] = useState<string | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [accountRecord, setAccountRecord] = useState<AccountCreditRecord | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [selectedGameProjectId, setSelectedGameProjectId] = useState<string>('');
@@ -107,6 +133,65 @@ export default function App() {
   useEffect(() => {
     if (isStandalonePrisma) return;
     fetchProviders().then(setProviders).catch(() => {});
+    void testConnection();
+
+    const unsubAcct = subscribeAccountUpdates((acct) => {
+      setAccountRecord(acct);
+    });
+    const unsubBuy = subscribeBuyCreditsTrigger((reason) => {
+      setBuyCreditsReason(reason || null);
+      setBuyCreditsOpen(true);
+    });
+
+    const unsubAuth = subscribeToAuthState(async (user) => {
+      setFirebaseUser(user);
+      const guestUid = getOrCreateGuestUid();
+      if (user) {
+        const displayName = user.displayName || user.email?.split('@')[0] || 'NEXORA Creator';
+        setActiveAccountIdentity({
+          uid: user.uid,
+          email: user.email || '',
+          displayName,
+          photoURL: user.photoURL || undefined,
+        });
+        setSettings((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            name: displayName,
+            role: user.emailVerified ? 'Verified Creator' : 'Creator (Verify Email)',
+            avatarUrl: user.photoURL || prev.profile.avatarUrl,
+          },
+        }));
+        const idToken = await user.getIdToken().catch(() => undefined);
+        await syncAccountWithServer({
+          uid: user.uid,
+          email: user.email || undefined,
+          displayName,
+          photoURL: user.photoURL || undefined,
+          idToken,
+          guestUidToMerge: guestUid,
+        }).catch(() => {});
+        if (user.emailVerified) {
+          void syncUserProfileDoc(user);
+        }
+      } else {
+        setActiveAccountIdentity({
+          uid: guestUid,
+          displayName: settings.profile.name || 'Guest Creator',
+        });
+        await syncAccountWithServer({
+          uid: guestUid,
+          displayName: settings.profile.name || 'Guest Creator',
+        }).catch(() => {});
+      }
+    });
+
+    return () => {
+      unsubAcct();
+      unsubBuy();
+      unsubAuth();
+    };
   }, [isStandalonePrisma]);
 
   // Sync theme to documentElement
@@ -211,6 +296,23 @@ export default function App() {
       prev.map((s) => (s.id === sessionId ? withPlaceholder : s))
     );
 
+    try {
+      await consumeToolCredits('chat');
+    } catch (creditErr) {
+      const msg =
+        creditErr instanceof Error
+          ? creditErr.message
+          : 'Credits required to continue chatting.';
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? updateLastAssistantMessage(s, assistantMsgId, msg, true)
+            : s
+        )
+      );
+      return;
+    }
+
     const controller = new AbortController();
     abortControllerRef.current = controller;
     setIsStreaming(true);
@@ -223,6 +325,8 @@ export default function App() {
           lastUserText
         );
 
+      let finalAssistantText = '';
+
       if (useNexoraNative && (hasTextAttachments || isShortIdentityOnly)) {
         const fullReply = generateNexoraChatReply({
           messages: withUser.messages,
@@ -230,6 +334,7 @@ export default function App() {
           responseStyle: settings.responseStyle,
           attachments,
         });
+        finalAssistantText = fullReply;
         setSessions((prev) =>
           prev.map((s) =>
             s.id === sessionId
@@ -237,48 +342,60 @@ export default function App() {
               : s
           )
         );
-        return;
+      } else {
+        const systemInstruction = buildSystemPrompt(
+          settings.language,
+          settings.responseStyle
+        );
+
+        try {
+          finalAssistantText = await streamChatCompletion(
+            withUser.messages,
+            systemInstruction,
+            (partialText) => {
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id === sessionId
+                    ? updateLastAssistantMessage(s, assistantMsgId, partialText, false)
+                    : s
+                )
+              );
+            },
+            controller.signal,
+            useNexoraNative ? 'nexora' : activeModel.provider,
+            useNexoraNative ? 'nexora-core-1' : activeModel.id,
+            true
+          );
+        } catch (streamErr) {
+          if ((streamErr as Error)?.name === 'AbortError' || !useNexoraNative) {
+            throw streamErr;
+          }
+          const fallbackReply = generateNexoraChatReply({
+            messages: withUser.messages,
+            language: settings.language,
+            responseStyle: settings.responseStyle,
+            attachments,
+          });
+          finalAssistantText = fallbackReply;
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === sessionId
+                ? updateLastAssistantMessage(s, assistantMsgId, fallbackReply, false)
+                : s
+            )
+          );
+        }
       }
 
-      const systemInstruction = buildSystemPrompt(
-        settings.language,
-        settings.responseStyle
-      );
-
-      try {
-        await streamChatCompletion(
-          withUser.messages,
-          systemInstruction,
-          (partialText) => {
-            setSessions((prev) =>
-              prev.map((s) =>
-                s.id === sessionId
-                  ? updateLastAssistantMessage(s, assistantMsgId, partialText, false)
-                  : s
-              )
-            );
-          },
-          controller.signal,
-          useNexoraNative ? 'nexora' : activeModel.provider,
-          useNexoraNative ? 'nexora-core-1' : activeModel.id
-        );
-      } catch (streamErr) {
-        if ((streamErr as Error)?.name === 'AbortError' || !useNexoraNative) {
-          throw streamErr;
-        }
-        const fallbackReply = generateNexoraChatReply({
-          messages: withUser.messages,
-          language: settings.language,
-          responseStyle: settings.responseStyle,
-          attachments,
+      if (firebaseUser?.emailVerified && finalAssistantText) {
+        void saveCloudHistoryItem(firebaseUser, {
+          id: sessionId,
+          category: 'chat',
+          title: withUser.title || (text.trim().slice(0, 60) || 'AI Chat'),
+          subtitle: `${withUser.messages.length} messages · ${activeModel.label}`,
+          prompt: text.trim().slice(0, 2000),
+          summary: finalAssistantText.slice(0, 2000),
         });
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === sessionId
-              ? updateLastAssistantMessage(s, assistantMsgId, fallbackReply, false)
-              : s
-          )
-        );
       }
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
@@ -319,6 +436,13 @@ export default function App() {
         onNewChat={handleNewChat}
         onDeleteSession={handleDeleteSession}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenBuyCredits={() => {
+          setBuyCreditsReason(null);
+          setBuyCreditsOpen(true);
+        }}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        creditTenths={accountRecord?.creditTenths ?? STARTER_CREDIT_TENTHS}
+        signedInEmail={firebaseUser?.email || null}
         profile={settings.profile}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
@@ -326,8 +450,8 @@ export default function App() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Clean Workspace Top Header */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white/90 px-4 backdrop-blur-sm dark:border-slate-800/80 dark:bg-[#0D1321]/90 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-3 backdrop-blur-sm dark:border-slate-800/80 dark:bg-[#0D1321]/90 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
@@ -340,36 +464,76 @@ export default function App() {
               <span className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
                 {activeToolMeta.label}
               </span>
-              <span className="hidden text-xs text-slate-400 sm:inline" aria-hidden="true">
+              <span className="hidden text-xs text-slate-400 md:inline" aria-hidden="true">
                 ·
               </span>
-              <span className="hidden text-xs text-slate-500 dark:text-slate-400 sm:inline whitespace-nowrap">
+              <span className="hidden text-xs text-slate-500 dark:text-slate-400 md:inline whitespace-nowrap">
                 {settings.language} · {settings.responseStyle}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setBuyCreditsReason(null);
+                setBuyCreditsOpen(true);
+              }}
+              aria-label="Purchase Credits"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-500/20 dark:text-amber-300 whitespace-nowrap tabular-nums"
+            >
+              <Coins className="h-3.5 w-3.5 shrink-0" />
+              <span>{formatCredits(accountRecord?.creditTenths ?? STARTER_CREDIT_TENTHS)} Cr</span>
+              <span className="hidden sm:inline opacity-80">· Buy</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTool('admin')}
+              aria-label="Admin Dashboard"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                activeTool === 'admin'
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-cyan-300'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden md:inline">Admin</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              aria-label={firebaseUser ? 'Account Profile' : 'Sign In'}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <LogIn className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {firebaseUser ? (firebaseUser.displayName?.split(' ')[0] || 'Account') : 'Sign In'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => setActiveTool('history')}
               aria-label="Creation History"
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`hidden sm:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 activeTool === 'history'
                   ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-cyan-300'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
               }`}
             >
               <History className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">History</span>
+              <span className="hidden lg:inline">History</span>
             </button>
             <button
               type="button"
               onClick={handleNewChat}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>New Chat</span>
+              <span className="hidden sm:inline">New Chat</span>
             </button>
             <button
               type="button"
@@ -470,6 +634,7 @@ export default function App() {
           {activeTool === 'history' && (
             <HistoryView
               sessions={sessions}
+              firebaseUser={firebaseUser}
               onSelectChatSession={setActiveSessionId}
               onOpenGameProject={(projectId) => {
                 setSelectedGameProjectId(projectId);
@@ -553,6 +718,7 @@ export default function App() {
           {activeTool === 'brainstorming' && (
             <BrainstormingView language={settings.language} />
           )}
+          {activeTool === 'admin' && <AdminDashboardView />}
         </main>
       </div>
 
@@ -562,6 +728,19 @@ export default function App() {
         settings={settings}
         onUpdateSettings={setSettings}
         onClearHistory={handleClearHistory}
+      />
+
+      <BuyCreditsModal
+        open={buyCreditsOpen}
+        onClose={() => setBuyCreditsOpen(false)}
+        currentCreditTenths={accountRecord?.creditTenths ?? STARTER_CREDIT_TENTHS}
+        initialReason={buyCreditsReason}
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        firebaseUser={firebaseUser}
       />
     </div>
   );

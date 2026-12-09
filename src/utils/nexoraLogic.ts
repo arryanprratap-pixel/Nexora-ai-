@@ -48,7 +48,109 @@ export const AI_MODEL_CATALOG: AiModelSpec[] = [
     provider: 'nexora',
     providerName: 'NEXORA Engine',
     tagline: 'Unlimited · 0 External AI Credits',
+    specialty: 'Built-in zero-credit knowledge & synthesis',
     supportsVision: false,
+    recommendedFor: ['chat'],
+  },
+  {
+    id: 'atomos-flagship',
+    label: 'Atomos',
+    provider: 'tesana',
+    providerName: 'Tesana',
+    tagline: "Tesana's flagship model",
+    specialty: 'High-depth flagship synthesis, architecture & world design',
+    supportsVision: true,
+    recommendedFor: ['chat', 'game', 'coding', 'reasoning'],
+  },
+  {
+    id: 'muranyi-3.2',
+    label: 'Muranyi 3.2',
+    provider: 'muranyi',
+    providerName: 'Muranyi',
+    tagline: 'Balanced game generation',
+    specialty: 'Balanced 3D/2D game mechanics, physics & multi-file web apps',
+    supportsVision: true,
+    recommendedFor: ['game', 'chat'],
+  },
+  {
+    id: 'muranyi-fast',
+    label: 'Muranyi Fast',
+    provider: 'muranyi',
+    providerName: 'Muranyi',
+    tagline: 'Fast edits',
+    specialty: 'Low-latency incremental tweaks, theme switches & rapid patches',
+    supportsVision: false,
+    recommendedFor: ['fast_edits', 'game', 'coding'],
+  },
+  {
+    id: 'gpt-4o',
+    label: 'GPT-4o',
+    provider: 'openai',
+    providerName: 'OpenAI ChatGPT',
+    tagline: 'Language/code generation',
+    specialty: 'Versatile language, API & full-stack code generation',
+    supportsVision: true,
+    recommendedFor: ['chat', 'coding', 'game'],
+  },
+  {
+    id: 'gpt-5-mini',
+    label: 'GPT-5 Mini',
+    provider: 'openai',
+    providerName: 'OpenAI ChatGPT',
+    tagline: 'Language/code generation · Fast STEM',
+    specialty: 'Fast language, scripting & structured reasoning',
+    supportsVision: true,
+    recommendedFor: ['chat', 'coding', 'reasoning'],
+  },
+  {
+    id: 'gpt-4o-mini',
+    label: 'GPT-4o Mini',
+    provider: 'openai',
+    providerName: 'OpenAI ChatGPT',
+    tagline: 'Fast everyday GPT',
+    specialty: 'Lightweight conversational language & quick snippets',
+    supportsVision: true,
+    recommendedFor: ['chat', 'fast_edits'],
+  },
+  {
+    id: 'claude-sonnet-4-20250514',
+    label: 'Claude Sonnet 4',
+    provider: 'anthropic',
+    providerName: 'Anthropic Claude',
+    tagline: 'AI coding',
+    specialty: 'Precision AI coding, refactoring & clean multi-file systems',
+    supportsVision: true,
+    recommendedFor: ['coding', 'game', 'chat'],
+  },
+  {
+    id: 'claude-3-5-haiku-latest',
+    label: 'Claude 3.5 Haiku',
+    provider: 'anthropic',
+    providerName: 'Anthropic Claude',
+    tagline: 'Fast AI coding & chat',
+    specialty: 'Instant code reviews & fast conversational responses',
+    supportsVision: true,
+    recommendedFor: ['coding', 'fast_edits', 'chat'],
+  },
+  {
+    id: 'kimi-k2',
+    label: 'Kimi',
+    provider: 'moonshot',
+    providerName: 'Moonshot Kimi',
+    tagline: 'Long-context code & synthesis',
+    specialty: 'Extended-context synthesis, multi-file analysis & bilingual chat',
+    supportsVision: false,
+    recommendedFor: ['chat', 'coding', 'reasoning'],
+  },
+  {
+    id: 'fable-5',
+    label: 'Fable 5',
+    provider: 'fable',
+    providerName: 'Fable',
+    tagline: 'AI reasoning · Third-party technical breakdown',
+    specialty: 'Structured multi-step AI reasoning & technical decomposition',
+    supportsVision: false,
+    recommendedFor: ['reasoning', 'coding', 'chat'],
   },
   {
     id: 'gemini-4-hydrogen',
@@ -56,7 +158,9 @@ export const AI_MODEL_CATALOG: AiModelSpec[] = [
     provider: 'gemini',
     providerName: 'Google Gemini',
     tagline: 'Fast multimodal reasoning',
+    specialty: 'Multimodal vision, audio, and general generation',
     supportsVision: true,
+    recommendedFor: ['chat', 'game', 'coding'],
   },
   {
     id: 'gemini-3.1-flash-lite',
@@ -64,47 +168,9 @@ export const AI_MODEL_CATALOG: AiModelSpec[] = [
     provider: 'gemini',
     providerName: 'Google Gemini',
     tagline: 'Ultra-low latency responses',
+    specialty: 'High-throughput instant edits and low-latency completions',
     supportsVision: true,
-  },
-  {
-    id: 'gpt-4o',
-    label: 'ChatGPT GPT-4o',
-    provider: 'openai',
-    providerName: 'OpenAI ChatGPT',
-    tagline: 'Flagship omni model',
-    supportsVision: true,
-  },
-  {
-    id: 'gpt-4o-mini',
-    label: 'ChatGPT GPT-4o Mini',
-    provider: 'openai',
-    providerName: 'OpenAI ChatGPT',
-    tagline: 'Fast everyday GPT',
-    supportsVision: true,
-  },
-  {
-    id: 'gpt-5-mini',
-    label: 'OpenAI GPT-5 Mini',
-    provider: 'openai',
-    providerName: 'OpenAI ChatGPT',
-    tagline: 'Fast STEM, coding & reasoning',
-    supportsVision: true,
-  },
-  {
-    id: 'claude-sonnet-4-20250514',
-    label: 'Claude Sonnet 4',
-    provider: 'anthropic',
-    providerName: 'Anthropic Claude',
-    tagline: 'Coding & nuanced writing',
-    supportsVision: true,
-  },
-  {
-    id: 'claude-3-5-haiku-latest',
-    label: 'Claude 3.5 Haiku',
-    provider: 'anthropic',
-    providerName: 'Anthropic Claude',
-    tagline: 'Instant conversational Claude',
-    supportsVision: true,
+    recommendedFor: ['fast_edits', 'chat'],
   },
   {
     id: 'deepseek-chat',
@@ -113,6 +179,7 @@ export const AI_MODEL_CATALOG: AiModelSpec[] = [
     providerName: 'DeepSeek',
     tagline: 'High-efficiency general & code AI',
     supportsVision: false,
+    recommendedFor: ['coding', 'chat'],
   },
   {
     id: 'deepseek-reasoner',
@@ -121,6 +188,7 @@ export const AI_MODEL_CATALOG: AiModelSpec[] = [
     providerName: 'DeepSeek',
     tagline: 'Deep step-by-step reasoning',
     supportsVision: false,
+    recommendedFor: ['reasoning', 'coding'],
   },
   {
     id: 'x-ai/grok-3-mini',
@@ -129,6 +197,7 @@ export const AI_MODEL_CATALOG: AiModelSpec[] = [
     providerName: 'OpenRouter Hub',
     tagline: 'Grok via OpenRouter',
     supportsVision: false,
+    recommendedFor: ['chat'],
   },
   {
     id: 'meta-llama/llama-3.3-70b-instruct',
@@ -137,6 +206,7 @@ export const AI_MODEL_CATALOG: AiModelSpec[] = [
     providerName: 'OpenRouter Hub',
     tagline: 'Open-weights Llama via OpenRouter',
     supportsVision: false,
+    recommendedFor: ['chat'],
   },
   {
     id: 'mistralai/mistral-large-2411',
@@ -145,6 +215,7 @@ export const AI_MODEL_CATALOG: AiModelSpec[] = [
     providerName: 'OpenRouter Hub',
     tagline: 'Mistral flagship via OpenRouter',
     supportsVision: false,
+    recommendedFor: ['chat'],
   },
   {
     id: 'qwen/qwen-2.5-72b-instruct',
@@ -153,17 +224,77 @@ export const AI_MODEL_CATALOG: AiModelSpec[] = [
     providerName: 'OpenRouter Hub',
     tagline: 'Alibaba Qwen via OpenRouter',
     supportsVision: false,
+    recommendedFor: ['chat', 'coding'],
   },
 ];
 
 const MODEL_ALIASES: Record<string, string> = {
   'o3-mini': 'gpt-5-mini',
   'o4-mini': 'gpt-5-mini',
+  atomos: 'atomos-flagship',
+  'tesana-atomos': 'atomos-flagship',
+  'muranyi-3': 'muranyi-3.2',
+  muranyi: 'muranyi-3.2',
+  'muranyi-edit': 'muranyi-fast',
+  gpt: 'gpt-4o',
+  claude: 'claude-sonnet-4-20250514',
+  kimi: 'kimi-k2',
+  'moonshotai/kimi-k2': 'kimi-k2',
+  fable: 'fable-5',
+  'fable-5-reasoning': 'fable-5',
 };
 
 export function getModelSpec(modelId?: string): AiModelSpec {
-  const resolvedId = (modelId && MODEL_ALIASES[modelId]) || modelId;
-  return AI_MODEL_CATALOG.find((m) => m.id === resolvedId) || AI_MODEL_CATALOG[0];
+  const key = (modelId || '').trim().toLowerCase();
+  const resolvedId =
+    (modelId && MODEL_ALIASES[modelId]) ||
+    (key && MODEL_ALIASES[key]) ||
+    modelId;
+  return (
+    AI_MODEL_CATALOG.find((m) => m.id === resolvedId) ||
+    AI_MODEL_CATALOG[0]
+  );
+}
+
+export const STUDIO_MODEL_IDS = [
+  'muranyi-3.2',
+  'muranyi-fast',
+  'atomos-flagship',
+  'claude-sonnet-4-20250514',
+  'gpt-4o',
+  'kimi-k2',
+  'fable-5',
+  'gemini-4-hydrogen',
+] as const;
+
+export function getStudioModelSpecs(): AiModelSpec[] {
+  return STUDIO_MODEL_IDS.map((id) => getModelSpec(id));
+}
+
+export function resolveStudioDispatchProfile(
+  selectedStudioModel: string,
+  isIncrementalEdit: boolean
+): {
+  model: AiModelSpec;
+  speedMode: 'fast' | 'quality';
+} {
+  if (!selectedStudioModel || selectedStudioModel === 'auto') {
+    const chosenId = isIncrementalEdit ? 'muranyi-fast' : 'muranyi-3.2';
+    return {
+      model: getModelSpec(chosenId),
+      speedMode: isIncrementalEdit ? 'fast' : 'quality',
+    };
+  }
+  const spec = getModelSpec(selectedStudioModel);
+  const isFast =
+    spec.id === 'muranyi-fast' ||
+    spec.id === 'gemini-3.1-flash-lite' ||
+    spec.id === 'gpt-4o-mini' ||
+    spec.id === 'claude-3-5-haiku-latest';
+  return {
+    model: spec,
+    speedMode: isFast ? 'fast' : 'quality',
+  };
 }
 
 export const ELEVENLABS_PRESET_VOICES: ElevenLabsVoice[] = [
@@ -2324,7 +2455,7 @@ export function repairGeneratedThreeJsHtml(html: string): string {
   if (!safeHtml.includes('/* nx-layer-fix */') && /<\/head>/i.test(safeHtml)) {
     safeHtml = safeHtml.replace(
       /<\/head>/i,
-      `<style>/* nx-layer-fix */ canvas:not(.gta-minimap){position:fixed;inset:0;z-index:0;display:block;} #hud,#ui,#overlay,#game-over,.hud,.thumbstick,.action-button,#thumbstick,#action-button,#mute-button,#restart-button,#gta-minimap{z-index:20;}</style></head>`
+      `<style>/* nx-layer-fix */ canvas:not(.gta-minimap):not(.nx-inline-3d){position:fixed;inset:0;z-index:0;display:block;} #hud,#ui,#overlay,#game-over,.hud,.thumbstick,.action-button,#thumbstick,#action-button,#mute-button,#restart-button,#gta-minimap{z-index:20;}</style></head>`
     );
   }
 
@@ -2349,11 +2480,12 @@ export function injectPreviewSafetyWrapper(html: string): string {
     }
   }
 
-  // Non-canvas functional Web Apps (Calculator, To-Do, Timer, Quiz, Dashboard, etc.) render pure DOM cleanly without a 3D canvas polling overlay.
-  const isThreeJsScene = /new\s+THREE\.WebGLRenderer|from\s+['"]three['"]|three(?:\.min|\.module)?\.js/i.test(
-    safeHtml
-  );
-  const needsCanvasGuard = isThreeJsScene || /<canvas\b/i.test(safeHtml);
+  // Non-canvas functional Web Apps and inline 3D Showcase Websites render pure DOM immediately without a full-screen 3D boot guard.
+  const isInlineShowcaseSite = /nx-inline-3d|fullbleed-site/i.test(safeHtml);
+  const isThreeJsScene =
+    !isInlineShowcaseSite &&
+    /new\s+THREE\.WebGLRenderer|from\s+['"]three['"]|three(?:\.min|\.module)?\.js/i.test(safeHtml);
+  const needsCanvasGuard = !isInlineShowcaseSite && (isThreeJsScene || /<canvas\b/i.test(safeHtml));
   if (!needsCanvasGuard) {
     return safeHtml;
   }

@@ -3,16 +3,19 @@ import {
   BookOpen,
   Box,
   Code2,
+  Coins,
   Film,
   Gamepad2,
   History,
   Image as ImageIcon,
   Languages,
   Lightbulb,
+  LogIn,
   MessageSquare,
   Mic,
   Plus,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   FileText,
@@ -21,6 +24,7 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
+import { formatCredits } from '../utils/creditsConfig';
 import { NEXORA_EMBLEM_URL } from '../utils/nexoraLogic';
 import type { ChatSession, ToolId, UserProfile } from '../types/nexora';
 
@@ -47,6 +51,7 @@ export const TOOL_ITEMS: ToolNavItem[] = [
   { id: 'tts', label: 'Text to Speech', icon: Volume2 },
   { id: 'voice', label: 'AI Voice Assistant', icon: Mic },
   { id: 'brainstorming', label: 'AI Brainstorming', icon: Lightbulb },
+  { id: 'admin', label: 'Admin', icon: ShieldCheck },
 ];
 
 interface SidebarProps {
@@ -58,6 +63,10 @@ interface SidebarProps {
   onNewChat: () => void;
   onDeleteSession: (id: string) => void;
   onOpenSettings: () => void;
+  onOpenBuyCredits?: () => void;
+  onOpenAuth?: () => void;
+  creditTenths?: number;
+  signedInEmail?: string | null;
   profile: UserProfile;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -72,6 +81,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNewChat,
   onDeleteSession,
   onOpenSettings,
+  onOpenBuyCredits,
+  onOpenAuth,
+  creditTenths = 150,
+  signedInEmail,
   profile,
   mobileOpen,
   onCloseMobile,
@@ -211,12 +224,45 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
-      {/* User Profile + Settings */}
-      <div className="border-t border-slate-200 p-3 dark:border-slate-800/80">
+      {/* Credits + User Profile + Settings */}
+      <div className="space-y-2 border-t border-slate-200 p-3 dark:border-slate-800/80">
+        {onOpenBuyCredits && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Coins className="h-4 w-4 shrink-0 text-amber-500" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-white tabular-nums truncate">
+                  {formatCredits(creditTenths)} Credits
+                </p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  10 Credits · ₹2
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenBuyCredits();
+                onCloseMobile();
+              }}
+              className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400 whitespace-nowrap shrink-0"
+            >
+              Purchase
+            </button>
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-100/80 p-2 dark:bg-slate-900/80">
           <button
             type="button"
-            onClick={onOpenSettings}
+            onClick={() => {
+              if (onOpenAuth) {
+                onOpenAuth();
+              } else {
+                onOpenSettings();
+              }
+              onCloseMobile();
+            }}
             className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 rounded-lg"
           >
             <img
@@ -230,10 +276,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {profile.name}
               </p>
               <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                {profile.role}
+                {signedInEmail ? signedInEmail : 'Sign In / Sync History'}
               </p>
             </div>
           </button>
+          {onOpenAuth && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAuth();
+                onCloseMobile();
+              }}
+              aria-label="Account Sign In"
+              className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white shrink-0"
+            >
+              <LogIn className="h-4 w-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenSettings}

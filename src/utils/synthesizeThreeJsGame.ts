@@ -3,6 +3,7 @@ import { assembleModularFilesToHtml, ensureModularProjectFiles } from './project
 import {
   buildAudioModuleJs,
   buildCharacterRigModuleJs,
+  buildGlbLoaderModuleJs,
   buildPbrTextureModuleJs,
   buildVfxModuleJs,
   buildWorldEnvironmentModuleJs,
@@ -827,6 +828,7 @@ import { createCharacterRigEngine } from './characterRig.js';
 import { createAudioEngine } from './audio.js';
 import { createVfxEngine } from './vfx.js';
 import { createWorldEnvironment } from './world.js';
+import { createGlbSlotManager } from './glbLoader.js';
 
     const promptLower = String(CFG.rawPrompt || CFG.title || '').toLowerCase();
     const isGtaCity = CFG.subArchetype === 'open_world_gta';
@@ -912,6 +914,20 @@ import { createWorldEnvironment } from './world.js';
       camera,
       sfx,
       onExplosionSparks: (x, y, z, count) => spawnSparks(x, y, z, count),
+    });
+    const glbSlots = createGlbSlotManager({
+      isSoftwareGl,
+      onSlotLoaded: (slot, meta) => {
+        if (meta && meta.name) {
+          const toast = document.getElementById('banner-flash');
+          if (toast) {
+            toast.textContent = '3D READY · ' + String(meta.name).slice(0, 24).toUpperCase();
+            toast.style.opacity = '1';
+            clearTimeout(window.__nxGlbToastTimer);
+            window.__nxGlbToastTimer = setTimeout(() => { toast.style.opacity = '0'; }, 1800);
+          }
+        }
+      },
     });
 
     const {
@@ -1305,14 +1321,19 @@ import { createWorldEnvironment } from './world.js';
       side.closePath();
       const cGeo = new THREE.ExtrudeGeometry(side, { depth: 1.68, bevelEnabled: true, bevelThickness: 0.11, bevelSize: 0.08, bevelSegments: 3 });
       cGeo.center();
-      cGeo.rotateY(Math.PI / 2);
+      // Align -X (low front hood) strictly toward -Z forward direction
+      cGeo.rotateY(-Math.PI / 2);
       const paintMat = new THREE.MeshPhysicalMaterial({ color: bodyColor, metalness: 0.74, roughness: 0.19, clearcoat: 1.0, clearcoatRoughness: 0.08 });
       const carbonMat = new THREE.MeshStandardMaterial({ color: '#111827', metalness: 0.82, roughness: 0.34 });
       const chromeMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.94, roughness: 0.14 });
       const body = new THREE.Mesh(cGeo, paintMat);
       body.position.y = 0.66;
       body.castShadow = !isSoftwareGl;
-      chassisGroup.add(body);
+      const frontSplitter = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.06, 0.32), carbonMat);
+      frontSplitter.position.set(0, 0.25, -2.14);
+      const frontGrille = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.18, 0.08), carbonMat);
+      frontGrille.position.set(0, 0.42, -2.11);
+      chassisGroup.add(body, frontSplitter, frontGrille);
 
       const canopyGeo = new THREE.SphereGeometry(0.74, 20, 14);
       canopyGeo.scale(1.0, 0.54, 1.5);
@@ -1426,7 +1447,7 @@ import { createWorldEnvironment } from './world.js';
       hullProf.moveTo(-1.72, 0); hullProf.lineTo(1.66, 0); hullProf.lineTo(1.82, 0.36); hullProf.lineTo(1.32, 0.66);
       hullProf.lineTo(-1.35, 0.66); hullProf.lineTo(-1.82, 0.42); hullProf.closePath();
       const hullGeo = new THREE.ExtrudeGeometry(hullProf, { depth: 1.88, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 2 });
-      hullGeo.center(); hullGeo.rotateY(Math.PI / 2);
+      hullGeo.center(); hullGeo.rotateY(-Math.PI / 2);
       const hull = new THREE.Mesh(hullGeo, armorMat);
       hull.position.set(0, 0.68, 0);
       hull.castShadow = !isSoftwareGl;
@@ -1508,6 +1529,7 @@ import { createWorldEnvironment } from './world.js';
         const cone = new THREE.Mesh(new THREE.ConeGeometry(1.15, 7.2, 16, 1, true), beamMat);
         cone.rotation.x = Math.PI / 2;
         cone.position.set(lx, yOff - 0.14, zFront - 3.6);
+        cone.userData.keepOnGlbSwap = true;
         parentGroup.add(cone);
         heroParts.headlightCones.push(cone);
       });
@@ -1516,6 +1538,7 @@ import { createWorldEnvironment } from './world.js';
     function buildHeroModel() {
       const g = new THREE.Group();
       const shadowDisc = makeContactShadowDisc(CFG.category === 'racing' || isTank ? 2.1 : 1.05);
+      shadowDisc.userData.keepOnGlbSwap = true;
       g.add(shadowDisc);
       g.userData.shadowDisc = shadowDisc;
 
@@ -1669,6 +1692,20 @@ import { createWorldEnvironment } from './world.js';
     const hero = buildHeroModel();
     if (isFlight) hero.position.set(0, 7.5, 0);
     scene.add(hero);
+    const heroIsVehicle = CFG.category === 'racing' || CFG.subArchetype === 'supercar' || CFG.subArchetype === 'open_world_drive' || isTank || isBikeTheme || isBoatTheme || isFlight;
+    glbSlots.registerTarget('hero', {
+      rootGroup: hero,
+      isVehicle: heroIsVehicle,
+      targetLength: isFlight ? 4.8 : isTank ? 4.2 : isBikeTheme ? 2.35 : heroIsVehicle ? 4.45 : 1.5,
+      targetHeight: isFlight ? 1.85 : isTank ? 2.0 : isBikeTheme ? 1.35 : heroIsVehicle ? 1.52 : 2.05,
+      targetWidth: isFlight ? 4.6 : heroIsVehicle ? 2.15 : 1.5,
+      onSwap: ({ wheels }) => {
+        heroParts.wheels = Array.isArray(wheels) ? wheels : [];
+        heroParts.rig = null;
+        heroParts.anim = null;
+        heroParts.chassisGroup = null;
+      },
+    });
 
     // Horror Flashlight SpotLight
     let horrorFlashlight = null;
@@ -2205,13 +2242,30 @@ import { createWorldEnvironment } from './world.js';
         built.group.position.set(sp.x, groundHeightAt(sp.x, sp.z), sp.z);
         built.group.rotation.y = sp.yaw;
         scene.add(built.group);
-        parkedCars.push({
+        const carObj = {
           name: sp.name, mesh: built.group, chassisGroup: built.chassisGroup,
           wheels: built.wheels, frontSteerPivots: built.frontSteerPivots,
           steeringWheel: built.steeringWheel, doorPivot: built.doorPivot,
           speed: 0, yaw: sp.yaw, initX: sp.x, initZ: sp.z, initYaw: sp.yaw,
           steerAngle: 0, pitchAngle: 0, rollAngle: 0, doorOpen: 0, doorTimer: 0,
           isGlbReplaced: false
+        };
+        parkedCars.push(carObj);
+        glbSlots.registerTarget('vehicle', {
+          rootGroup: built.group,
+          isVehicle: true,
+          targetLength: 4.45,
+          targetHeight: 1.52,
+          targetWidth: 2.1,
+          onSwap: ({ wheels, meta }) => {
+            carObj.isGlbReplaced = true;
+            carObj.wheels = Array.isArray(wheels) ? wheels : [];
+            carObj.frontSteerPivots = [];
+            carObj.steeringWheel = null;
+            carObj.doorPivot = null;
+            carObj.chassisGroup = null;
+            if (meta && meta.name) carObj.name = String(meta.name).slice(0, 24);
+          },
         });
       });
 
@@ -2241,9 +2295,20 @@ import { createWorldEnvironment } from './world.js';
         tc.group.position.set(ave + dir * 2.4, 0, -60 + i * 36);
         tc.group.rotation.y = dir > 0 ? Math.PI : 0;
         scene.add(tc.group);
-        ambientTraffic.push({
+        const trafficObj = {
           mesh: tc.group, wheels: tc.wheels, chassisGroup: tc.chassisGroup,
           ave, dir, speed: 10 + (i % 2) * 3
+        };
+        ambientTraffic.push(trafficObj);
+        glbSlots.registerTarget('vehicle', {
+          rootGroup: tc.group,
+          isVehicle: true,
+          targetLength: 4.35,
+          targetHeight: 1.5,
+          targetWidth: 2.05,
+          onSwap: ({ wheels }) => {
+            trafficObj.wheels = Array.isArray(wheels) ? wheels : [];
+          },
         });
       }
     } else if (CFG.worldBiome === 'stadium') {
@@ -2621,10 +2686,27 @@ import { createWorldEnvironment } from './world.js';
       const ex = isGtaCity ? cz[0] : CFG.category === 'racing' ? roadCenterX(ez) + laneOff : (CFG.worldBiome === 'colosseum' || isDragonEnemy) ? (i === 0 ? 0 : (i % 2 === 0 ? -1 : 1) * (5 + i * 2.5)) : (i % 2 === 0 ? -1 : 1) * (10 + i * 3);
       m.position.set(ex, isFlight ? 6 + (i % 3) * 3 : groundHeightAt(ex, ez), ez);
       scene.add(m);
-      enemies.push({
+      const enemyEntry = {
         mesh: m, rig: builtE.rig, anim: builtE.anim, dragonParts: builtE.dragonParts,
         speed: isGtaCity ? 7.5 + (i % 3) * 2.2 : isHorror ? 4.4 + i : 5.5 + Math.random() * 5.0,
         vx: (Math.random() - 0.5) * 3.2, laneOffset: laneOff, policy: i % 3, koTimer: 0
+      };
+      enemies.push(enemyEntry);
+      const enemyIsVehicle = isGtaCity || isTank || CFG.category === 'racing' || isFlight;
+      glbSlots.registerTarget('enemy', {
+        rootGroup: m,
+        isVehicle: enemyIsVehicle,
+        targetLength: isDragonEnemy ? 3.8 : isTank ? 4.1 : enemyIsVehicle ? 4.4 : 1.55,
+        targetHeight: isDragonEnemy ? 3.1 : isTank ? 2.0 : enemyIsVehicle ? 1.52 : 2.1,
+        targetWidth: isDragonEnemy ? 2.8 : enemyIsVehicle ? 2.15 : 1.55,
+        onSwap: ({ wheels }) => {
+          enemyEntry.rig = null;
+          enemyEntry.anim = null;
+          enemyEntry.dragonParts = null;
+          if (m.userData) {
+            m.userData.wheels = Array.isArray(wheels) ? wheels : [];
+          }
+        },
       });
     }
 
@@ -3324,6 +3406,7 @@ import { createWorldEnvironment } from './world.js';
 
       if (st !== 'paused') {
         updatePoolsAndPopups(dt);
+        glbSlots.update(dt);
 
         // Gentle Day-Night Transition & Water / Foliage / Prop Ambient Life
         dayCycleOffset = THREE.MathUtils.lerp(dayCycleOffset, dayShiftTarget, 1 - Math.exp(-5.2 * dt));
@@ -4020,6 +4103,21 @@ import { createWorldEnvironment } from './world.js';
       if (isSoftwareGl) afterDraw(tick); else animId = requestAnimationFrame(tick);
     }
 
+    window.addEventListener('message', (ev) => {
+      const msg = ev && ev.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'NEXORA_INJECT_GLB_ASSETS' && msg.assets) {
+        glbSlots.injectPayloadMap(msg.assets);
+      } else if (msg.type === 'NEXORA_INJECT_GLB_SLOT' && msg.slot && msg.buffer) {
+        glbSlots.injectSlotBuffer(msg.slot, msg.buffer, msg.meta || {});
+      }
+    });
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'NEXORA_REQUEST_GLB_ASSETS' }, '*');
+      }
+    } catch {}
+
     syncHud();
     tick();`.replace(/^ {4}/gm, '');
 
@@ -4033,6 +4131,7 @@ import { createWorldEnvironment } from './world.js';
     },
     { path: 'src/pbrTextures.js', language: 'javascript', content: buildPbrTextureModuleJs() },
     { path: 'src/characterRig.js', language: 'javascript', content: buildCharacterRigModuleJs() },
+    { path: 'src/glbLoader.js', language: 'javascript', content: buildGlbLoaderModuleJs() },
     { path: 'src/audio.js', language: 'javascript', content: buildAudioModuleJs() },
     { path: 'src/vfx.js', language: 'javascript', content: buildVfxModuleJs() },
     { path: 'src/world.js', language: 'javascript', content: buildWorldEnvironmentModuleJs() },

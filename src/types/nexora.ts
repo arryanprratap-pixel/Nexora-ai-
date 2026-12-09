@@ -3,6 +3,8 @@ export type ToolId =
   | 'video'
   | 'game'
   | 'prisma3d'
+  | 'editor'
+  | 'history'
   | 'image'
   | 'coding'
   | 'homework'
@@ -13,8 +15,35 @@ export type ToolId =
   | 'tts'
   | 'voice'
   | 'brainstorming'
-  | 'editor'
-  | 'history';
+  | 'admin';
+
+export interface AccountCreditRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string;
+  creditTenths: number;
+  banUntil: number | null; // null = active, -1 = permanent, >0 = epoch ms expiry
+  banReason?: string;
+  totalChatsUsed: number;
+  totalAppsBuilt: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PaymentRequestRecord {
+  id: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  creditsAmount: number;
+  amountInr: number;
+  confirmationId: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote?: string;
+  createdAt: number;
+  resolvedAt?: number;
+}
 
 export type AppLanguage = 'English' | 'Hindi' | 'Hinglish';
 
@@ -59,10 +88,21 @@ export interface TtsClipRecord {
 export type AiProviderId =
   | 'nexora'
   | 'gemini'
+  | 'tesana'
+  | 'muranyi'
   | 'openai'
   | 'anthropic'
+  | 'moonshot'
+  | 'fable'
   | 'deepseek'
   | 'openrouter';
+
+export type AiModelCapability =
+  | 'chat'
+  | 'game'
+  | 'fast_edits'
+  | 'coding'
+  | 'reasoning';
 
 export interface AiModelSpec {
   id: string;
@@ -70,7 +110,9 @@ export interface AiModelSpec {
   provider: AiProviderId;
   providerName: string;
   tagline: string;
+  specialty?: string;
   supportsVision?: boolean;
+  recommendedFor?: AiModelCapability[];
 }
 
 export interface ProviderStatus {
@@ -78,6 +120,7 @@ export interface ProviderStatus {
   name: string;
   envVar: string;
   configured: boolean;
+  routedFallback?: boolean;
 }
 
 export interface UserProfile {
@@ -576,6 +619,24 @@ export type UniversalThemeMode =
   | 'studio_dark'
   | 'emerald';
 
+export type StudioAssetSlotKey = 'hero' | 'enemy' | 'vehicle' | 'prop';
+
+export interface ImportedSketchfabAsset {
+  id: string;
+  source: 'sketchfab' | 'blendswap' | 'local';
+  name: string;
+  author: string;
+  license: string;
+  thumbnailUrl: string | null;
+  viewerUrl: string | null;
+  downloadUrl?: string | null;
+  vertexCount: number;
+  faceCount: number;
+  downloadable: boolean;
+  isFree: true;
+  tags: string[];
+}
+
 export interface UniversalProjectState {
   category: UniversalProjectCategory;
   subArchetype?: UniversalSubArchetype;
@@ -605,6 +666,7 @@ export interface UniversalProjectState {
     enemy?: string;
     prop?: string;
   };
+  importedAssets?: Partial<Record<StudioAssetSlotKey, ImportedSketchfabAsset>>;
   isFullStack?: boolean;
   aiDirectedSummary?: string;
 }
@@ -657,6 +719,7 @@ export interface GeneratedGameProject {
   files?: StudioScriptFile[];
   setupGuide?: string;
   projectState?: UniversalProjectState;
+  importedAssets?: Partial<Record<StudioAssetSlotKey, ImportedSketchfabAsset>>;
   turns: GameIterationTurn[];
   quality: GameQualitySummary;
   createdAt: number;

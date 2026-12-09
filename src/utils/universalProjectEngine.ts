@@ -581,7 +581,7 @@ function detectWorldBiome(
   if (/\b(snow|winter|ice|arctic|glacier|blizzard|mountain peak|ski)\b/.test(lower)) {
     return 'snow_peak';
   }
-  if (/\b(beach|island|ocean|sea|coast|tropical|water|boat|pirate|ship|vice\s*city|miami)\b/.test(lower)) {
+  if (/\b(beach|island|ocean|sea|coast|coastal|tropical|water|boat|pirate|ship|vice\s*city|miami)\b/.test(lower)) {
     return 'coastal';
   }
   if (/\b(desert|sand|dune|canyon|egypt|pyramid|army|military)\b/.test(lower) || subArchetype === 'tank_war') {
@@ -621,13 +621,37 @@ export function isIncrementalTweakPrompt(
   const lower = normalizeMultilingualPrompt(raw);
   if (!lower) return true;
 
-  // Never treat explicit new-game/new-app/new-website requests or new genres/themes as tweaks
-  if (/\b(new game|another game|different game|new app|another app|different app|website|landing page|instead|make me|build a|build an|create a|create an|banao|banavo|game बनाओ|khel banao|app banao)\b/i.test(raw)) {
+  // Explicit fresh build commands always start a brand-new project
+  if (
+    /\b(new game|another game|different game|start over|reset game|from scratch|naya game|dusra game|new app|another app|different app|new website|instead of this)\b/i.test(
+      lower
+    ) ||
+    /\b(make a new|build a new|create a new)\b/i.test(lower)
+  ) {
     return false;
   }
 
   const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
   const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
+  const prevWasApp = isWebAppCategory(prevState.category);
+
+  // Explicit upgrade / edit / add intent anywhere in the prompt (English, Hindi, Hinglish)
+  const explicitUpgradeIntent =
+    /\b(upgrade|update|improve|enhance|modify|tweak|patch|fix|polish|badhao|sudhar|udgrade|upgarde|better graphics|more realistic|realistic|graphics|add|include|enable|switch|change|make it|increase|reduce|more|less|apply|set|turn on|toggle|isme|iss game|this game|current game|yeh game|ye game|dal do|laga do|jodo)\b/i.test(
+      lower
+    );
+
+  if (explicitUpgradeIntent) {
+    // Only reset if user explicitly switched from a 3D game into a completely unrelated utility web app (e.g., "calculator")
+    if (matchedApp && !prevWasApp && !/\b(hud|scoreboard|timer|shop|garage|dashboard)\b/.test(lower)) {
+      return false;
+    }
+    if (matchedGame && prevWasApp) {
+      return false;
+    }
+    return true;
+  }
+
   if (matchedApp && (matchedApp.category !== prevState.category || matchedApp.subArchetype !== prevState.subArchetype)) {
     return false;
   }
@@ -638,7 +662,7 @@ export function isIncrementalTweakPrompt(
     return false;
   }
 
-  // Distinct subject entity words signal a fresh build if absent from current prompt
+  // Distinct subject entity words signal a fresh build only if there's no upgrade intent
   const subjectTokenMatch = lower.match(
     /\b(dragon|dinosaur|trex|t-rex|bike|motorcycle|ducati|pirate|ship|boat|train|spiderman|spider-man|batman|ironman|cricket|football|soccer|zombie|granny|minecraft|gta|tank|helicopter|lamborghini|ferrari|knight|samurai|ninja|calculator|weather|piano|beatmaker|music|fitness|workout|timer|pomodoro|clock|quiz|notes|converter|password|portfolio|restaurant|tic|memory|typing|palette|kanban|fullstack|full-stack|express|sqlite|database|backend)\b/
   );
@@ -646,21 +670,11 @@ export function isIncrementalTweakPrompt(
     return false;
   }
 
-  // Explicit refinement phrases
-  if (
-    /^(add|include|enable|upgrade|switch to|change to|make it|increase|reduce|more|less|apply|set|turn on|toggle)\b/.test(
-      lower
-    ) &&
-    !/\b(make|build|create)\s+(a|an|me)\b/.test(lower)
-  ) {
-    return true;
-  }
-
   // Short modifier-only prompts ("rain", "faster", "hardcore", "sunset lighting", "combo multiplier")
   const words = raw.toLowerCase().split(/\s+/);
   const modifierOnlyRx =
     /\b(rain|snow|mist|fog|night|sunset|daylight|dark mode|light mode|faster|turbo|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore|camera|first-person|third-person|isometric)\b/;
-  if (words.length <= 6 && modifierOnlyRx.test(lower) && !matchedApp && !matchedGame) {
+  if (words.length <= 8 && modifierOnlyRx.test(lower) && !matchedApp && !matchedGame) {
     return true;
   }
 
@@ -827,7 +841,14 @@ export function parseUniversalPrompt(
     incremental ? prevState?.primaryColor : undefined,
     incremental ? prevState?.accentColor : undefined
   );
-  const worldBiome = detectWorldBiome(lower, category, subArchetype);
+  const explicitBiomeMentioned =
+    /\b(space|galaxy|mars|moon|asteroid|snow|winter|ice|arctic|glacier|beach|island|ocean|sea|coast|desert|sand|dune|stadium|pitch|colosseum|arena|dojo|forest|jungle|woods|cyber|neon grid|matrix|city|street|highway|urban)\b/.test(
+      lower
+    );
+  const worldBiome =
+    incremental && prevState?.worldBiome && !explicitBiomeMentioned
+      ? prevState.worldBiome
+      : detectWorldBiome(lower, category, subArchetype);
 
   let weather: UniversalProjectState['weather'] = incremental ? prevState?.weather || 'clear' : 'clear';
   if (/\b(rain|storm|wet|puddle|drizzle)\b/.test(lower)) weather = 'rain';
@@ -1260,11 +1281,14 @@ export function synthesizeUniversalProject(
     previousState
   );
 
+  const incrementalUpgrade = isIncrementalTweakPrompt(params.prompt, previousState);
   if (directorOverride) {
-    if (directorOverride.title) projectState.title = directorOverride.title;
-    if (directorOverride.category) projectState.category = directorOverride.category;
-    if (directorOverride.subArchetype) projectState.subArchetype = directorOverride.subArchetype;
-    if (directorOverride.worldBiome) projectState.worldBiome = directorOverride.worldBiome;
+    if (!incrementalUpgrade) {
+      if (directorOverride.title) projectState.title = directorOverride.title;
+      if (directorOverride.category) projectState.category = directorOverride.category;
+      if (directorOverride.subArchetype) projectState.subArchetype = directorOverride.subArchetype;
+      if (directorOverride.worldBiome) projectState.worldBiome = directorOverride.worldBiome;
+    }
     if (directorOverride.themeMode) projectState.themeMode = directorOverride.themeMode;
     if (directorOverride.weather) projectState.weather = directorOverride.weather;
     if (directorOverride.primaryColor) projectState.primaryColor = directorOverride.primaryColor;
@@ -1284,7 +1308,7 @@ export function synthesizeUniversalProject(
     }
   }
 
-  if (params.cameraView && params.cameraView !== 'Auto' && isIncrementalTweakPrompt(params.prompt, previousState)) {
+  if (params.cameraView && params.cameraView !== 'Auto' && incrementalUpgrade) {
     projectState.cameraView = params.cameraView;
   }
 

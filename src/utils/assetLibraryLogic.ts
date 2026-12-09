@@ -346,66 +346,85 @@ function extractPromptAssetHints(rawPrompt: string): Partial<Record<AssetSlotKey
   const hints: Partial<Record<AssetSlotKey, string[]>> = {};
 
   const bikeMatch = /\b(motorcycle|motorbike|superbike|ducati|harley|ktm|kawasaki|yamaha|bike)\b/.exec(lower);
-  const carMatch = /\b(lamborghini|ferrari|bugatti|porsche|mustang|bmw|audi|supra|gt-?r|mclaren|thar|scorpio|truck)\b/.exec(lower);
-  if (bikeMatch && !/car|lamborghini|ferrari/.test(lower)) {
-    hints.hero = ['motorcycle low poly', 'sport bike 3d'];
-    hints.vehicle = ['motorcycle low poly', 'motorbike 3d'];
+  const carMatch = /\b(lamborghini|ferrari|bugatti|porsche|mustang|bmw|audi|supra|gt-?r|mclaren|thar|scorpio|corvette|camaro|mercedes|nissan|dodge|truck|supercar|hypercar|sports\s*car|sedan|suv)\b/.exec(lower);
+  if (bikeMatch && !/car|lamborghini|ferrari|supercar|hypercar/.test(lower)) {
+    hints.hero = [`${bikeMatch[1]} motorcycle`, 'sportbike 3d', 'motorcycle 3d'];
+    hints.vehicle = [`${bikeMatch[1]} motorcycle`, 'sportbike 3d'];
   } else if (carMatch) {
-    hints.vehicle = [`${carMatch[1]} low poly`, `${carMatch[1]} 3d`, 'sports car low poly'];
+    const token = carMatch[1].replace(/\s+/g, ' ').trim();
+    if (/^(supercar|hypercar|sports car|sedan|suv)$/.test(token)) {
+      hints.vehicle = [`${token} 3d`, 'sports car 3d', 'lamborghini car'];
+    } else {
+      hints.vehicle = [`${token} car`, `${token}`, 'sports car 3d'];
+    }
   } else if (/\b(police car|cop car)\b/.test(lower)) {
-    hints.enemy = ['police car low poly'];
+    hints.enemy = ['police car 3d', 'police cruiser'];
+  } else if (/\b(automotive|showroom|dealership|car)\b/.test(lower) && !/\b(cartoon|card)\b/.test(lower)) {
+    hints.vehicle = ['sports car 3d', 'supercar 3d'];
   }
 
   if (/\b(boat|ship|pirate|yacht|jet ?ski)\b/.test(lower)) {
-    hints.hero = ['pirate ship low poly', 'boat low poly'];
+    hints.hero = ['pirate ship 3d', 'speedboat 3d'];
   } else if (/\b(train|locomotive|metro)\b/.test(lower)) {
-    hints.hero = ['train locomotive low poly', 'train 3d'];
+    hints.hero = ['train locomotive 3d', 'locomotive'];
   }
 
   if (/\b(dragon|wyvern)\b/.test(lower)) {
-    hints.enemy = ['dragon low poly', 'fantasy dragon'];
+    hints.enemy = ['dragon 3d', 'fantasy dragon'];
   } else if (/\b(dinosaur|t-?rex|trex|raptor|dino)\b/.test(lower)) {
-    hints.enemy = ['dinosaur low poly', 't-rex low poly'];
+    hints.enemy = ['dinosaur t-rex', 'dinosaur 3d'];
   } else if (/\b(zombie|undead|ghoul)\b/.test(lower)) {
-    hints.enemy = ['zombie low poly', 'zombie character'];
+    hints.enemy = ['zombie character', 'zombie monster'];
   } else if (/\b(granny|ghost|demon|slender|clown|horror monster)\b/.test(lower)) {
-    hints.enemy = ['horror monster low poly', 'creepy creature'];
+    hints.enemy = ['horror monster', 'creepy creature'];
   } else if (/\b(goblin|orc|troll|skeleton)\b/.test(lower)) {
-    hints.enemy = ['skeleton warrior low poly', 'fantasy monster'];
+    hints.enemy = ['skeleton warrior', 'fantasy monster'];
   }
 
   if (/\b(spider-?man|spiderman|iron\s?man|batman|superman|superhero)\b/.test(lower)) {
-    hints.hero = ['superhero character low poly', 'parkour character'];
+    hints.hero = ['superhero character', 'parkour character'];
   } else if (/\b(astronaut|spaceman|space marine)\b/.test(lower)) {
-    hints.hero = ['astronaut low poly'];
+    hints.hero = ['astronaut 3d', 'spacesuit character'];
   } else if (/\b(knight|samurai|ninja|paladin)\b/.test(lower)) {
-    hints.hero = ['knight warrior low poly', 'samurai character'];
+    hints.hero = ['medieval knight armor', 'samurai warrior 3d'];
   } else if (/\b(robot|mech|cyborg|android|transformer|gundam)\b/.test(lower)) {
-    hints.hero = ['sci fi robot low poly', 'mech robot'];
+    hints.hero = ['sci fi robot', 'mech robot 3d'];
   } else if (/\b(steve|creeper|minecraft|voxel)\b/.test(lower)) {
     hints.hero = ['voxel character', 'blocky character'];
   } else if (/\b(soldier|commando|marine|sniper|pubg|bgmi|free\s*fire)\b/.test(lower)) {
-    hints.hero = ['soldier character low poly'];
+    hints.hero = ['tactical soldier character', 'soldier 3d'];
   } else if (/\b(cat|dog|wolf|lion|horse|tiger)\b/.test(lower)) {
     const animal = /\b(cat|dog|wolf|lion|horse|tiger)\b/.exec(lower)?.[1] || 'wolf';
-    hints.hero = [`${animal} low poly`, `stylized ${animal}`];
+    hints.hero = [`${animal} 3d model`, `${animal} realistic`];
   }
 
   if (/\b(helicopter|chopper|apache)\b/.test(lower)) {
-    hints.hero = ['helicopter low poly', 'chopper 3d'];
+    hints.hero = ['helicopter 3d', 'apache helicopter'];
   } else if (/\b(fighter jet|f-?16|f-?22|jet|plane|airplane)\b/.test(lower)) {
-    hints.hero = ['fighter jet low poly', 'airplane low poly'];
+    hints.hero = ['fighter jet 3d', 'airplane 3d'];
   } else if (/\b(spaceship|starfighter|x-wing|ufo|rocket)\b/.test(lower)) {
-    hints.hero = ['spaceship low poly', 'starfighter 3d'];
+    hints.hero = ['spaceship 3d', 'starfighter 3d'];
   } else if (/\b(tank|panzer|abrams)\b/.test(lower)) {
-    hints.hero = ['battle tank low poly', 'military tank'];
-    hints.enemy = ['enemy tank low poly', 'armored tank'];
+    hints.hero = ['battle tank 3d', 'military tank'];
+    hints.enemy = ['armored tank 3d', 'military tank'];
   }
 
   if (/\b(rifle|ak-?47|blaster|pistol|gun|shotgun)\b/.test(lower)) {
-    hints.prop = ['sci fi rifle low poly', 'assault rifle low poly'];
+    hints.prop = ['sci fi rifle 3d', 'assault rifle'];
   } else if (/\b(treasure chest|golden key|trophy|cup)\b/.test(lower)) {
-    hints.prop = ['treasure chest low poly', 'golden key'];
+    hints.prop = ['treasure chest 3d', 'golden key'];
+  } else if (/\b(watch|timepiece|rolex|chronograph)\b/.test(lower)) {
+    hints.prop = ['luxury wristwatch', 'mechanical watch 3d'];
+  } else if (/\b(sneaker|shoe|boot|jordan)\b/.test(lower)) {
+    hints.prop = ['sneaker shoe 3d', 'running shoe 3d'];
+  } else if (/\b(headphone|earphone|speaker|audio)\b/.test(lower)) {
+    hints.prop = ['wireless headphones 3d', 'studio headphones'];
+  } else if (/\b(chair|sofa|armchair|furniture|lamp|table)\b/.test(lower)) {
+    hints.prop = ['modern armchair 3d', 'designer furniture'];
+  } else if (/\b(building|pavilion|house|villa|architecture)\b/.test(lower)) {
+    hints.prop = ['modern villa architecture', 'architectural pavilion'];
+  } else if (/\b(perfume|bottle|cosmetic|skincare|tea|coffee|espresso)\b/.test(lower)) {
+    hints.prop = ['luxury perfume bottle', 'espresso machine 3d'];
   }
 
   return hints;
@@ -420,15 +439,20 @@ export function scoreSketchfabCandidateForSlot(
   const textLower = `${nameLower} ${(item.tags || []).join(' ').toLowerCase()}`;
   const qLower = (query || '').toLowerCase();
 
-  // Multi-object packs/scenes break single-entity Box3 normalization and scaling
-  if (/\b(pack|collection|bundle|kit|set of|assets|diorama|environment|cityscape|street scene)\b/.test(nameLower) && !/\b(pack|collection)\b/.test(qLower)) {
+  // Multi-object packs/scenes/interiors/parts break single-entity Box3 normalization and scaling
+  if (
+    /\b(pack|collection|bundle|kit|set of|assets|diorama|environment|cityscape|street scene|showroom|garage|interior only|dashboard|steering wheel|cockpit|wheel only|blueprint|wireframe|damaged|wrecked|ruined)\b/.test(
+      nameLower
+    ) &&
+    !/\b(pack|collection|diorama|garage|cockpit|wheel)\b/.test(qLower)
+  ) {
     return -600;
   }
 
   // Reject furniture/architecture/lighting props on hero/vehicle/enemy slots unless explicitly requested
   if (slot && slot !== 'prop') {
     const propNoise = nameLower.match(
-      /\b(lamp|street\s*lamp|streetlight|lantern|bench|chair|table|sofa|building|house|skyscraper|room|floor|road|pavement|sidewalk|sign|traffic light|tree|bush|rock|barrel|crate|trash|bin|pole|hydrant|fence|wheel|tire|rim)\b/
+      /\b(lamp|street\s*lamp|streetlight|lantern|bench|chair|table|sofa|building|house|skyscraper|room|floor|road|pavement|sidewalk|sign|traffic light|tree|bush|rock|barrel|crate|trash|bin|pole|hydrant|fence|wheel|tire|rim|door|bumper|engine|seat)\b/
     );
     if (propNoise && !qLower.includes(propNoise[1])) {
       return -1000;
@@ -444,32 +468,57 @@ export function scoreSketchfabCandidateForSlot(
     else if (textLower.includes(tok)) score += 20;
   }
 
-  const expectsVehicleHero = /\b(car|supercar|lamborghini|ferrari|porsche|bike|motorcycle|ducati|boat|ship|tank|jet|plane|spaceship|helicopter)\b/.test(qLower);
+  const wantsRetroOrVoxel = /\b(voxel|minecraft|psx|ps1|retro|blocky|pixel|cartoon|chibi|toy|low\s*-?poly)\b/.test(qLower);
+  if (!wantsRetroOrVoxel && /\b(psx|ps1|blockbench|pixel-art|pixel art|voxel|8-bit|8bit|boxy)\b/.test(textLower)) {
+    score -= 220;
+  } else if (!wantsRetroOrVoxel && /\b(cartoon|chibi|toy|low\s*-?poly|lowpoly|miniature|cute)\b/.test(textLower)) {
+    score -= 48;
+  }
+
+  const expectsVehicleHero = /\b(car|supercar|lamborghini|ferrari|porsche|mustang|bmw|mclaren|corvette|bike|motorcycle|motorbike|sportbike|ducati|boat|ship|tank|jet|plane|airplane|spaceship|helicopter)\b/.test(
+    qLower
+  );
   if (slot === 'hero' && !expectsVehicleHero) {
     if (/\b(character|human|man|woman|person|player|hero|knight|samurai|ninja|soldier|astronaut|robot|mech|parkour|runner|survivor|gangster|male|female|guy|rig|stylized|warrior)\b/.test(textLower)) {
-      score += 40;
-    }
-    if (/\b(lamp|chair|table|building|gun|rifle|pistol|sword|blade|helmet only)\b/.test(nameLower)) {
-      score -= 120;
-    }
-  } else if (slot === 'vehicle' || (slot === 'hero' && expectsVehicleHero)) {
-    if (/\b(car|supercar|lamborghini|ferrari|porsche|sedan|coupe|vehicle|auto|bike|motorcycle|motorbike|ducati|boat|ship|tank|jet|airplane|spaceship|helicopter)\b/.test(textLower)) {
       score += 45;
     }
+    if (/\b(lamp|chair|table|building|gun|rifle|pistol|sword|blade|helmet only|bust)\b/.test(nameLower)) {
+      score -= 140;
+    }
+  } else if (slot === 'vehicle' || (slot === 'hero' && expectsVehicleHero)) {
+    if (/\b(car|supercar|hypercar|lamborghini|ferrari|porsche|mustang|sedan|coupe|vehicle|auto|bike|motorcycle|motorbike|sportbike|ducati|boat|ship|tank|jet|airplane|spaceship|helicopter)\b/.test(textLower)) {
+      score += 50;
+    }
+    if (/\b(realistic|pbr|gt|turbo|sport|racing|concept)\b/.test(textLower)) {
+      score += 18;
+    }
   } else if (slot === 'enemy') {
-    if (/\b(car|police|cop|dragon|monster|zombie|dinosaur|rex|skeleton|knight|warrior|drone|robot|ufo|alien|tank)\b/.test(textLower)) {
-      score += 40;
+    if (/\b(car|police|cop|cruiser|dragon|monster|zombie|dinosaur|rex|skeleton|knight|warrior|drone|robot|ufo|alien|tank)\b/.test(textLower)) {
+      score += 45;
     }
   }
 
-  if (item.vertexCount > 150 && item.vertexCount <= 55_000) score += 20;
-  else if (item.vertexCount > 80_000) score -= 25;
+  // Reward detailed realistic meshes within fast mobile GLB streaming budgets
+  if (item.vertexCount >= 2_200 && item.vertexCount <= 75_000) score += 45;
+  else if (item.vertexCount >= 700 && item.vertexCount < 2_200) score += 18;
+  else if (item.vertexCount > 0 && item.vertexCount < 450 && !wantsRetroOrVoxel) score -= 45;
+  else if (item.vertexCount > 90_000) score -= 35;
 
   return score;
 }
 
 export function deriveAssetQueriesForState(state: UniversalProjectState): AssetSlotQuery[] {
-  if (state.engine !== 'threejs' && state.engine !== 'blender') {
+  const isShowcaseWebApp =
+    state.engine === 'webapp' &&
+    (state.subArchetype === 'portfolio_site' ||
+      /\b(3d|sketchfab|showcase|configurator|supercar|luxury|watch|sneaker|shoe|headphone|furniture|architecture|vehicle|car|store|shop)\b/i.test(
+        state.rawPrompt || ''
+      )) &&
+    !/\b(calculator|timer|stopwatch|bmi|emi|loan|todo|kanban|password|converter|clock|weather|typing|quiz|tic tac|memory match)\b/i.test(
+      state.rawPrompt || ''
+    );
+
+  if (state.engine !== 'threejs' && state.engine !== 'blender' && !isShowcaseWebApp) {
     return [];
   }
   const hints = extractPromptAssetHints(state.rawPrompt || '');
@@ -483,70 +532,81 @@ export function deriveAssetQueriesForState(state: UniversalProjectState): AssetS
     if (queries.length > 0) slots.push({ slot, queries });
   };
 
+  if (isShowcaseWebApp) {
+    if (hints.vehicle && hints.vehicle.length > 0) {
+      pushSlot('vehicle', ['sports car 3d', 'supercar']);
+    } else if (hints.hero && hints.hero.length > 0) {
+      pushSlot('hero', ['stylized 3d model', 'robot 3d']);
+    } else {
+      pushSlot('prop', hints.prop || ['luxury wristwatch 3d', 'sports car 3d', 'modern armchair 3d']);
+    }
+    return slots.slice(0, 2);
+  }
+
   switch (state.subArchetype) {
     case 'open_world_gta':
-      pushSlot('vehicle', ['sports car low poly', 'supercar 3d']);
-      pushSlot('enemy', ['police car low poly', 'sedan car low poly']);
-      pushSlot('hero', ['male character low poly', 'gangster character 3d', 'soldier character low poly']);
+      pushSlot('vehicle', ['sports car 3d', 'supercar 3d', 'sedan car 3d']);
+      pushSlot('enemy', ['police car 3d', 'police cruiser', 'sedan car 3d']);
+      pushSlot('hero', ['male character 3d', 'gangster character', 'soldier character']);
       break;
     case 'supercar':
     case 'open_world_drive':
-      pushSlot('hero', hints.hero || hints.vehicle || ['sports car low poly', 'supercar']);
-      pushSlot('enemy', ['race car low poly', 'sedan car low poly']);
+      pushSlot('hero', hints.hero || hints.vehicle || ['sports car 3d', 'supercar 3d']);
+      pushSlot('enemy', ['race car 3d', 'sports sedan 3d']);
       break;
     case 'tank_war':
-      pushSlot('hero', ['battle tank low poly', 'military tank']);
-      pushSlot('enemy', ['armored tank low poly', 'military vehicle']);
+      pushSlot('hero', ['battle tank 3d', 'military tank']);
+      pushSlot('enemy', ['armored tank 3d', 'military tank']);
       break;
     case 'horror_survival':
-      pushSlot('enemy', ['horror monster low poly', 'creepy creature']);
-      pushSlot('prop', ['vintage key low poly', 'lantern low poly']);
+      pushSlot('enemy', ['horror monster 3d', 'creepy creature']);
+      pushSlot('prop', ['vintage key 3d', 'lantern 3d']);
       break;
     case 'voxel_sandbox':
       pushSlot('hero', ['voxel character', 'blocky character']);
-      pushSlot('prop', ['voxel tree', 'treasure chest low poly']);
+      pushSlot('prop', ['voxel tree', 'treasure chest']);
       break;
     case 'parkour':
-      pushSlot('hero', ['parkour character low poly', 'runner character']);
-      pushSlot('prop', ['checkpoint flag low poly', 'trophy cup']);
+      pushSlot('hero', ['parkour character', 'runner character 3d']);
+      pushSlot('prop', ['checkpoint flag 3d', 'trophy cup']);
       break;
     case 'maze_puzzle':
-      pushSlot('hero', ['explorer character low poly', 'knight character']);
-      pushSlot('prop', ['glowing crystal low poly', 'treasure chest']);
+      pushSlot('hero', ['explorer character 3d', 'knight character']);
+      pushSlot('prop', ['glowing crystal 3d', 'treasure chest']);
       break;
     case 'cricket':
       pushSlot('prop', ['cricket bat ball', 'sports trophy']);
       break;
     case 'soccer':
-      pushSlot('prop', ['soccer ball', 'football ball']);
-      pushSlot('hero', ['soccer player low poly']);
+      pushSlot('prop', ['soccer ball 3d', 'football ball']);
+      pushSlot('hero', ['soccer player 3d']);
       break;
     case 'basketball':
-      pushSlot('prop', ['basketball', 'basketball hoop']);
+      pushSlot('prop', ['basketball 3d', 'basketball hoop']);
       break;
     case 'knight_duel':
-      pushSlot('hero', ['medieval knight low poly', 'warrior character']);
-      pushSlot('enemy', ['dark knight low poly', 'skeleton warrior']);
+      pushSlot('hero', ['medieval knight armor', 'warrior character 3d']);
+      pushSlot('enemy', ['dark knight armor', 'skeleton warrior']);
       break;
     case 'zombie_survival':
-      pushSlot('hero', ['survivor character low poly', 'soldier character']);
-      pushSlot('enemy', ['zombie low poly', 'mutant monster']);
+      pushSlot('hero', ['survivor character 3d', 'soldier character']);
+      pushSlot('enemy', ['zombie character 3d', 'mutant monster']);
       break;
     case 'fps_shooter':
-      pushSlot('enemy', ['sci fi drone low poly', 'combat robot low poly']);
-      pushSlot('prop', ['sci fi blaster low poly', 'ammo crate']);
+      pushSlot('enemy', ['sci fi drone 3d', 'combat robot 3d']);
+      pushSlot('prop', ['sci fi rifle 3d', 'ammo crate']);
       break;
     case 'space_shooter':
-      pushSlot('hero', ['spaceship low poly', 'starfighter']);
-      pushSlot('enemy', ['alien spaceship low poly', 'ufo low poly']);
+      pushSlot('hero', ['spaceship 3d', 'starfighter 3d']);
+      pushSlot('enemy', ['alien spaceship 3d', 'ufo 3d']);
       break;
     case 'flight_sim':
-      pushSlot('hero', ['fighter jet low poly', 'airplane low poly']);
+      pushSlot('hero', ['fighter jet 3d', 'airplane 3d']);
       pushSlot('prop', ['floating ring checkpoint', 'island rock']);
       break;
     default:
-      pushSlot('hero', ['stylized character low poly', 'adventure hero']);
-      pushSlot('enemy', ['stylized robot low poly', 'drone low poly']);
+      pushSlot('hero', ['stylized character 3d', 'adventure hero 3d']);
+      pushSlot('enemy', ['combat robot 3d', 'sci fi drone 3d']);
       break;
   }
 

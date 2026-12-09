@@ -1854,3 +1854,241 @@ ${body}
 `;
 }
 
+export function buildGlbLoaderModuleJs(): string {
+  return `import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { clone as cloneSkinnedObject } from 'three/addons/utils/SkeletonUtils.js';
+
+export function createGlbSlotManager({ isSoftwareGl = false, onSlotLoaded } = {}) {
+  const draco = new DRACOLoader();
+  draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+  const loader = new GLTFLoader();
+  loader.setDRACOLoader(draco);
+
+  const slotTargets = new Map();
+  const parsedCache = new Map();
+  const mixers = [];
+
+  function parseGlbBuffer(buffer) {
+    return new Promise((resolve, reject) => {
+      if (!buffer || !(buffer instanceof ArrayBuffer) || buffer.byteLength < 12) {
+        reject(new Error('Invalid GLB buffer'));
+        return;
+      }
+      loader.parse(
+        buffer.slice(0),
+        '',
+        (gltf) => resolve(gltf),
+        (err) => reject(err || new Error('GLB parse failed'))
+      );
+    });
+  }
+
+  function hoistKeptNodes(node, targetRoot) {
+    if (!node || !node.children) return;
+    const toHoist = [];
+    node.traverse((child) => {
+      if (child !== targetRoot && child.userData && child.userData.keepOnGlbSwap) {
+        toHoist.push(child);
+      }
+    });
+    for (const child of toHoist) {
+      if (child.parent && child.parent !== targetRoot) {
+        targetRoot.updateMatrixWorld(true);
+        child.updateMatrixWorld(true);
+        targetRoot.attach(child);
+      }
+    }
+  }
+
+  function normalizeAndBuildInstance(gltf, opts) {
+    const cloned = cloneSkinnedObject(gltf.scene);
+    const alignWrapper = new THREE.Group();
+    alignWrapper.name = 'nx-glb-align';
+    alignWrapper.add(cloned);
+    alignWrapper.updateMatrixWorld(true);
+
+    const rawBox = new THREE.Box3().setFromObject(cloned);
+    const rawSize = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+    if (!Number.isFinite(rawSize.x + rawSize.y + rawSize.z) || rawSize.lengthSq() < 1e-6) {
+      return null;
+    }
+
+    // Ensure vehicles align length-wise along Z (never driving sideways along X),
+    // and ensure characters face -Z matching forward steering atan2(-dx, -dz).
+    if (opts.isVehicle) {
+      if (rawSize.x > rawSize.z * 1.18) {
+        cloned.rotation.y += Math.PI / 2;
+      }
+      if (typeof opts.yawOffset === 'number' && opts.yawOffset !== 0) {
+        cloned.rotation.y += opts.yawOffset;
+      }
+    } else {
+      cloned.rotation.y += typeof opts.yawOffset === 'number' ? opts.yawOffset : Math.PI;
+    }
+    alignWrapper.updateMatrixWorld(true);
+
+    const orientedBox = new THREE.Box3().setFromObject(alignWrapper);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    orientedBox.getSize(size);
+    orientedBox.getCenter(center);
+
+    const tgtLength = opts.targetLength || (opts.isVehicle ? 4.4 : 1.6);
+    const tgtHeight = opts.targetHeight || (opts.isVehicle ? 1.55 : 2.05);
+    const tgtWidth = opts.targetWidth || (opts.isVehicle ? 2.1 : 1.5);
+
+    const scaleZ = tgtLength / Math.max(0.05, size.z);
+    const scaleY = tgtHeight / Math.max(0.05, size.y);
+    const scaleX = tgtWidth / Math.max(0.05, size.x);
+    const uniformScale = opts.isVehicle
+      ? Math.min(scaleZ, scaleY * 1.15, scaleX * 1.2)
+      : Math.min(scaleY, scaleX * 1.25, scaleZ * 1.25);
+
+    const holder = new THREE.Group();
+    holder.name = 'nx-glb-mounted';
+    cloned.scale.multiplyScalar(uniformScale);
+    alignWrapper.updateMatrixWorld(true);
+
+    const scaledBox = new THREE.Box3().setFromObject(alignWrapper);
+    const scaledCenter = new THREE.Vector3();
+    scaledBox.getCenter(scaledCenter);
+    alignWrapper.position.set(
+      -scaledCenter.x,
+      -scaledBox.min.y + (opts.yOffset || 0),
+      -scaledCenter.z
+    );
+    holder.add(alignWrapper);
+
+    const detectedWheels = [];
+    holder.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = !isSoftwareGl;
+        obj.receiveShadow = !isSoftwareGl;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (!m) continue;
+          if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
+          if ('envMapIntensity' in m && typeof m.envMapIntensity === 'number') {
+            m.envMapIntensity = Math.max(0.85, m.envMapIntensity);
+          }
+          m.needsUpdate = true;
+        }
+        if (opts.isVehicle && obj.position && obj.position.lengthSq() > 0.04 && /wheel|tire|tyre|rim/i.test(obj.name || '')) {
+          detectedWheels.push(obj);
+        }
+      }
+    });
+
+    let mixer = null;
+    if (Array.isArray(gltf.animations) && gltf.animations.length > 0) {
+      mixer = new THREE.AnimationMixer(cloned);
+      const preferred = gltf.animations.find((c) => /idle|walk|run|drive|fly|action/i.test(c.name || '')) || gltf.animations[0];
+      if (preferred) {
+        mixer.clipAction(preferred).play();
+      }
+      mixers.push(mixer);
+    }
+
+    return { holder, detectedWheels, mixer };
+  }
+
+  function applyParsedToTarget(target, parsed) {
+    if (!target || !target.rootGroup || !parsed || !parsed.gltf) return;
+    hoistKeptNodes(target.rootGroup, target.rootGroup);
+    if (target.mountedHolder) {
+      target.rootGroup.remove(target.mountedHolder);
+      target.mountedHolder = null;
+    }
+    for (const child of target.rootGroup.children) {
+      if (child.userData && child.userData.keepOnGlbSwap) {
+        child.visible = true;
+      } else {
+        child.visible = false;
+      }
+    }
+    const built = normalizeAndBuildInstance(parsed.gltf, target);
+    if (!built) return;
+    built.holder.userData.isGlbHolder = true;
+    target.mountedHolder = built.holder;
+    target.rootGroup.add(built.holder);
+    if (typeof target.onSwap === 'function') {
+      target.onSwap({
+        holder: built.holder,
+        wheels: built.detectedWheels,
+        mixer: built.mixer,
+        meta: parsed.meta,
+      });
+    }
+  }
+
+  function registerTarget(slot, config) {
+    if (!slotTargets.has(slot)) slotTargets.set(slot, []);
+    const target = {
+      slot,
+      rootGroup: config.rootGroup,
+      targetLength: config.targetLength,
+      targetHeight: config.targetHeight,
+      targetWidth: config.targetWidth,
+      isVehicle: Boolean(config.isVehicle),
+      yawOffset: config.yawOffset,
+      yOffset: config.yOffset || 0,
+      onSwap: config.onSwap,
+      mountedHolder: null,
+    };
+    slotTargets.get(slot).push(target);
+    const cached = parsedCache.get(slot);
+    if (cached) {
+      applyParsedToTarget(target, cached);
+    }
+    return target;
+  }
+
+  async function injectSlotBuffer(slot, buffer, meta = {}) {
+    try {
+      const gltf = await parseGlbBuffer(buffer);
+      const record = { gltf, meta };
+      parsedCache.set(slot, record);
+      const list = slotTargets.get(slot) || [];
+      for (const target of list) {
+        applyParsedToTarget(target, record);
+      }
+      if (typeof onSlotLoaded === 'function') {
+        onSlotLoaded(slot, meta);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function injectPayloadMap(assetsMap) {
+    if (!assetsMap || typeof assetsMap !== 'object') return;
+    const entries = Object.entries(assetsMap);
+    for (const [slot, entry] of entries) {
+      if (entry && entry.buffer instanceof ArrayBuffer) {
+        await injectSlotBuffer(slot, entry.buffer, entry.meta || {});
+      }
+    }
+  }
+
+  function update(dt) {
+    for (const mixer of mixers) {
+      mixer.update(dt);
+    }
+  }
+
+  return {
+    registerTarget,
+    injectSlotBuffer,
+    injectPayloadMap,
+    update,
+    hasSlot: (slot) => parsedCache.has(slot),
+  };
+}
+`;
+}
+
+

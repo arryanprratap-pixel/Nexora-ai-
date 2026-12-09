@@ -13,6 +13,12 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import {
+  deleteCloudHistoryItem,
+  loadCloudHistoryItems,
+  type CloudHistoryRecord,
+} from '../firebase';
 import {
   buildUnifiedHistory,
   deleteHistoryEntry,
@@ -34,6 +40,7 @@ import type {
 
 interface HistoryViewProps {
   sessions: ChatSession[];
+  firebaseUser?: User | null;
   onSelectChatSession: (id: string) => void;
   onOpenGameProject: (projectId: string) => void;
   onOpenVideoStoryboard: (board: VideoStoryboard) => void;
@@ -89,6 +96,7 @@ function formatHistoryDate(ts: number): string {
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
   sessions,
+  firebaseUser,
   onSelectChatSession,
   onOpenGameProject,
   onOpenVideoStoryboard,
@@ -100,6 +108,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [query, setQuery] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [cloudItems, setCloudItems] = useState<CloudHistoryRecord[]>([]);
 
   useEffect(() => {
     const onFocus = () => setRefreshTick((t) => t + 1);
@@ -107,13 +116,44 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     return () => window.removeEventListener('focus', onFocus);
   }, []);
 
+  useEffect(() => {
+    if (!firebaseUser?.emailVerified) {
+      setCloudItems([]);
+      return;
+    }
+    loadCloudHistoryItems(firebaseUser)
+      .then(setCloudItems)
+      .catch(() => {});
+  }, [firebaseUser, refreshTick]);
+
   const allItems = useMemo(() => {
     const stores = loadAllHistoryStores();
-    return buildUnifiedHistory({
+    const localItems = buildUnifiedHistory({
       ...stores,
       chats: sessions,
     });
-  }, [sessions, refreshTick]);
+    const seen = new Set(localItems.map((item) => item.rawId));
+    const extras: UnifiedHistoryItem[] = cloudItems
+      .filter((c) => !seen.has(c.id))
+      .map((c) => ({
+        id: `cloud_${c.category}_${c.id}`,
+        rawId: c.id,
+        category: c.category,
+        title: c.title,
+        subtitle: `${c.subtitle} · Cloud Synced`,
+        timestamp: c.updatedAtMs || c.createdAtMs,
+        searchableText: `${c.title} ${c.subtitle} ${c.prompt || ''} ${c.summary || ''}`.toLowerCase(),
+        payload: {
+          id: c.id,
+          title: c.title,
+          summary: c.summary || c.subtitle,
+          prompt: c.prompt || '',
+          createdAt: c.createdAtMs,
+          updatedAt: c.updatedAtMs,
+        } as unknown as UnifiedHistoryItem['payload'],
+      }));
+    return [...localItems, ...extras].sort((a, b) => b.timestamp - a.timestamp);
+  }, [sessions, cloudItems, refreshTick]);
 
   const filteredItems = useMemo(
     () => filterUnifiedHistory(allItems, category, query),
@@ -206,6 +246,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       onDeleteChatSession(item.rawId);
     } else {
       deleteHistoryEntry(item.category, item.rawId);
+    }
+    if (firebaseUser?.emailVerified) {
+      void deleteCloudHistoryItem(firebaseUser, item.rawId);
     }
     setRefreshTick((t) => t + 1);
   };

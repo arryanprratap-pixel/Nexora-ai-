@@ -1711,6 +1711,7 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
   if (sub === 'portfolio_site') {
     const rawP = state.rawPrompt || '';
     const isFood = /\b(restaurant|cafe|coffee|bakery|food|pizza|kitchen|menu|bistro|dining)\b/i.test(rawP);
+    const isCarSite = !isFood && /\b(car|supercar|hypercar|automotive|vehicle|garage|motor|lamborghini|ferrari|porsche|bmw|showroom)\b/i.test(rawP);
     const isLuxe = !isFood && /\b(luxury|watch|jewelry|fragrance|couture|boutique|fashion|sneaker|supercar)\b/i.test(rawP);
     const isArchitect = !isFood && !isLuxe && /\b(architect|brutalist|editorial|gallery|real estate|minimal|design|agency)\b/i.test(rawP);
     const isBotanical = !isFood && !isLuxe && !isArchitect && /\b(botanical|spa|wellness|organic|yoga|tea|skincare|plant|floral)\b/i.test(rawP);
@@ -1736,31 +1737,37 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
     const cardRadius = isArchitect ? '4px' : isBotanical ? '22px' : isLuxe ? '8px' : '16px';
     const domainTag = isFood
       ? 'WOOD-FIRED KITCHEN & ROASTERY'
-      : isLuxe
-        ? 'ATELIER HOROLOGY & OBJECTS'
-        : isArchitect
-          ? 'SPATIAL ARCHITECTURE / MONOGRAPH'
-          : isBotanical
-            ? 'BOTANICAL APOTHECARY & SANCTUARY'
-            : 'DIGITAL PRODUCT ARCHITECTURE';
+      : isCarSite
+        ? 'EXOTIC AUTOMOTIVE GALLERY & ATELIER'
+        : isLuxe
+          ? 'ATELIER HOROLOGY & OBJECTS'
+          : isArchitect
+            ? 'SPATIAL ARCHITECTURE / MONOGRAPH'
+            : isBotanical
+              ? 'BOTANICAL APOTHECARY & SANCTUARY'
+              : 'DIGITAL PRODUCT ARCHITECTURE';
     const heroHeadline = isFood
       ? `${safeTitle} — Seasonal Fire & Craft`
-      : isLuxe
-        ? `${safeTitle} · Precision in Form`
-        : isArchitect
-          ? `${safeTitle}: Built Structures`
-          : isBotanical
-            ? `${safeTitle} — Pure Botanical Ritual`
-            : safeTitle;
+      : isCarSite
+        ? `${safeTitle} · Sculpted Aerodynamics`
+        : isLuxe
+          ? `${safeTitle} · Precision in Form`
+          : isArchitect
+            ? `${safeTitle}: Built Structures`
+            : isBotanical
+              ? `${safeTitle} — Pure Botanical Ritual`
+              : safeTitle;
     const heroBody = isFood
       ? 'Seasonal wood-fired plates, fermented sourdough crusts, and single-origin espresso prepared daily in an intimate open dining room.'
-      : isLuxe
-        ? 'Brushed Grade-5 titanium, domed sapphire crystal, and hand-finished mechanisms crafted in numbered small runs.'
-        : isArchitect
-          ? 'Monolithic concrete, timber daylight atriums, and modular adaptive reuse studios designed with Swiss structural discipline.'
-          : isBotanical
-            ? 'Cold-pressed botanical distillations, mineral clay treatments, and serene breathwork suites framed by living greenery.'
-            : 'High-contrast modular systems, spatial frontend interfaces, and resilient full-stack engineering crafted for velocity.';
+      : isCarSite
+        ? 'Carbon-monocoque hypercars, active aero chassis packages, and numbered coachbuilt commissions presented in an interactive 3D showroom.'
+        : isLuxe
+          ? 'Brushed Grade-5 titanium, domed sapphire crystal, and hand-finished mechanisms crafted in numbered small runs.'
+          : isArchitect
+            ? 'Monolithic concrete, timber daylight atriums, and modular adaptive reuse studios designed with Swiss structural discipline.'
+            : isBotanical
+              ? 'Cold-pressed botanical distillations, mineral clay treatments, and serene breathwork suites framed by living greenery.'
+              : 'High-contrast modular systems, spatial frontend interfaces, and resilient full-stack engineering crafted for velocity.';
 
     const itemsJson = JSON.stringify(
       isFood
@@ -1770,40 +1777,47 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
             { id: 3, name: 'Cardamom Citrus Cold Brew', tag: 'Drinks', price: 7, desc: 'Single-origin Ethiopian roast steeped 18 hours over blood orange ice.' },
             { id: 4, name: 'Burnt Basque Tart', tag: 'Dessert', price: 12, desc: 'Caramelized vanilla bean custard with flaky sea-salt honeycomb.' },
           ]
-        : isLuxe
+        : isCarSite
           ? [
-              { id: 1, name: 'Chrono Titanium 40mm', tag: 'Timepieces', price: 1290, desc: 'Grade-5 brushed titanium case with sapphire exhibition caseback.' },
-              { id: 2, name: 'Noir Onyx Signet', tag: 'Jewelry', price: 340, desc: 'Hand-beveled 925 sterling silver set with matte cut onyx.' },
-              { id: 3, name: 'Monolith Leather Weekender', tag: 'Carry', price: 680, desc: 'Full-grain Italian vegetable-tanned leather with brass hardware.' },
-              { id: 4, name: 'Ambre Fumée Extrait 50ml', tag: 'Scent', price: 215, desc: 'Small-batch aged resin, smoked cedarwood, and dry Sicilian bergamot.' },
+              { id: 1, name: 'V12 Stradale Monocoque', tag: 'Hypercar', price: 485000, desc: 'Naturally aspirated V12 powerplant, forged carbon aero splitter, and ceramic brakes.' },
+              { id: 2, name: 'Apex GT3 Track Spec', tag: 'Track', price: 325000, desc: 'Lightweight titanium exhaust, telemetry cockpit, and center-lock magnesium wheels.' },
+              { id: 3, name: 'Corsa Spider Open-Top', tag: 'Grand Tourer', price: 298000, desc: 'Hand-stitched Alcantara cabin with active rear steering and carbon diffuser.' },
+              { id: 4, name: 'Atelier Carbon Trim Kit', tag: 'Bespoke', price: 18500, desc: 'Factory-calibrated dry carbon wing, forged calipers, and numbered plaque.' },
             ]
-          : isArchitect
+          : isLuxe
             ? [
-                { id: 1, name: '01 · Zurich Pavilion Grid', tag: 'Civic', price: 2026, desc: 'Exposed board-formed concrete cantilever overlooking terraced lawns.' },
-                { id: 2, name: '02 · Basalt Loft Adaptive', tag: 'Housing', price: 2026, desc: 'Double-height acoustic timber core inserted into a 1920s foundry.' },
-                { id: 3, name: '03 · Daylight Modular Wing', tag: 'Cultural', price: 2026, desc: 'Clerestory sawtooth roof lighting calibrated for sculpture galleries.' },
-                { id: 4, name: '04 · Alpine Thermal Bath', tag: 'Hospitality', price: 2026, desc: 'Quarried quartzite pools framing mist-covered pine ridges.' },
+                { id: 1, name: 'Chrono Titanium 40mm', tag: 'Timepieces', price: 1290, desc: 'Grade-5 brushed titanium case with sapphire exhibition caseback.' },
+                { id: 2, name: 'Noir Onyx Signet', tag: 'Jewelry', price: 340, desc: 'Hand-beveled 925 sterling silver set with matte cut onyx.' },
+                { id: 3, name: 'Monolith Leather Weekender', tag: 'Carry', price: 680, desc: 'Full-grain Italian vegetable-tanned leather with brass hardware.' },
+                { id: 4, name: 'Ambre Fumée Extrait 50ml', tag: 'Scent', price: 215, desc: 'Small-batch aged resin, smoked cedarwood, and dry Sicilian bergamot.' },
               ]
-            : isBotanical
+            : isArchitect
               ? [
-                  { id: 1, name: 'Hinoki Cedar Elixir', tag: 'Apothecary', price: 48, desc: 'Steam-distilled cypress essence infused with wild camellia seed oil.' },
-                  { id: 2, name: 'Thermal Stone Ritual (90m)', tag: 'Treatments', price: 145, desc: 'Warm river basalt therapy paired with cold-pressed vetiver balm.' },
-                  { id: 3, name: 'Matcha Ceremonial Tin', tag: 'Botanicals', price: 36, desc: 'First-harvest Uji shade-grown leaves stone-milled to micro-fine velvet.' },
-                  { id: 4, name: 'Linen & Sage Reed Diffuser', tag: 'Sanctuary', price: 54, desc: 'Slow-release ceramic vessel blending white sage and crushed fig leaf.' },
+                  { id: 1, name: '01 · Zurich Pavilion Grid', tag: 'Civic', price: 2026, desc: 'Exposed board-formed concrete cantilever overlooking terraced lawns.' },
+                  { id: 2, name: '02 · Basalt Loft Adaptive', tag: 'Housing', price: 2026, desc: 'Double-height acoustic timber core inserted into a 1920s foundry.' },
+                  { id: 3, name: '03 · Daylight Modular Wing', tag: 'Cultural', price: 2026, desc: 'Clerestory sawtooth roof lighting calibrated for sculpture galleries.' },
+                  { id: 4, name: '04 · Alpine Thermal Bath', tag: 'Hospitality', price: 2026, desc: 'Quarried quartzite pools framing mist-covered pine ridges.' },
                 ]
-              : isShop
+              : isBotanical
                 ? [
-                    { id: 1, name: 'Aero Studio Acoustics', tag: 'Audio', price: 189, desc: 'Planar magnetic wireless headphones with 42-hour battery & spatial DAC.' },
-                    { id: 2, name: 'Chrono Titanium 40mm', tag: 'Wearables', price: 249, desc: 'Grade-5 brushed titanium case with sapphire crystal and luminous dial.' },
-                    { id: 3, name: 'Ballistic Transit Pack', tag: 'Carry', price: 125, desc: 'Weatherproof 22L cordura pack with suspended 16-inch sleeve.' },
-                    { id: 4, name: 'Anodized Desk Dock', tag: 'Workspace', price: 79, desc: 'CNC aluminum magnetic charging stand with woven USB-C.' },
+                    { id: 1, name: 'Hinoki Cedar Elixir', tag: 'Apothecary', price: 48, desc: 'Steam-distilled cypress essence infused with wild camellia seed oil.' },
+                    { id: 2, name: 'Thermal Stone Ritual (90m)', tag: 'Treatments', price: 145, desc: 'Warm river basalt therapy paired with cold-pressed vetiver balm.' },
+                    { id: 3, name: 'Matcha Ceremonial Tin', tag: 'Botanicals', price: 36, desc: 'First-harvest Uji shade-grown leaves stone-milled to micro-fine velvet.' },
+                    { id: 4, name: 'Linen & Sage Reed Diffuser', tag: 'Sanctuary', price: 54, desc: 'Slow-release ceramic vessel blending white sage and crushed fig leaf.' },
                   ]
-                : [
-                    { id: 1, name: 'Spatial Commerce Engine', tag: 'WebGL', price: 2026, desc: 'Real-time 3D configurator delivering sub-second interactive conversion.' },
-                    { id: 2, name: 'Modular Design Tokens', tag: 'Systems', price: 2026, desc: 'Multi-brand accessible token architecture with live contrast telemetry.' },
-                    { id: 3, name: 'Editorial Motion Core', tag: 'Frontend', price: 2026, desc: 'Fluid layout choreography engineered for responsive mobile fidelity.' },
-                    { id: 4, name: 'Edge Telemetry Suite', tag: 'Product', price: 2026, desc: 'Live streaming instrumentation built for distributed engineering teams.' },
-                  ]
+                : isShop
+                  ? [
+                      { id: 1, name: 'Aero Studio Acoustics', tag: 'Audio', price: 189, desc: 'Planar magnetic wireless headphones with 42-hour battery & spatial DAC.' },
+                      { id: 2, name: 'Chrono Titanium 40mm', tag: 'Wearables', price: 249, desc: 'Grade-5 brushed titanium case with sapphire crystal and luminous dial.' },
+                      { id: 3, name: 'Ballistic Transit Pack', tag: 'Carry', price: 125, desc: 'Weatherproof 22L cordura pack with suspended 16-inch sleeve.' },
+                      { id: 4, name: 'Anodized Desk Dock', tag: 'Workspace', price: 79, desc: 'CNC aluminum magnetic charging stand with woven USB-C.' },
+                    ]
+                  : [
+                      { id: 1, name: 'Spatial Commerce Engine', tag: 'WebGL', price: 2026, desc: 'Real-time 3D configurator delivering sub-second interactive conversion.' },
+                      { id: 2, name: 'Modular Design Tokens', tag: 'Systems', price: 2026, desc: 'Multi-brand accessible token architecture with live contrast telemetry.' },
+                      { id: 3, name: 'Editorial Motion Core', tag: 'Frontend', price: 2026, desc: 'Fluid layout choreography engineered for responsive mobile fidelity.' },
+                      { id: 4, name: 'Edge Telemetry Suite', tag: 'Product', price: 2026, desc: 'Live streaming instrumentation built for distributed engineering teams.' },
+                    ]
     );
 
     const heroSvgArtwork = isFood
@@ -1860,7 +1874,279 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
                 <path d="M292 132L308 146L340 110" stroke="${state.accentColor}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
               </svg>`;
 
-    return `${baseHead}
+    const isShowcase3d =
+      !isFood &&
+      (isLuxe ||
+        isArchitect ||
+        isShop ||
+        /\b(3d|sketchfab|model|car|supercar|automotive|watch|product|showcase|studio|shoe|sneaker|helmet|furniture|camera|drone|bike|motorcycle|hardware|gadget|sculpture|interior)\b/i.test(rawP));
+
+    const showcaseImportMap = isShowcase3d
+      ? `<script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>`
+      : '';
+    const siteHead = showcaseImportMap
+      ? baseHead.replace(/<\/head>/i, `  ${showcaseImportMap}\n</head>`)
+      : baseHead;
+
+    const heroVisualPanel = isShowcase3d
+      ? `<div id="nx-hero-stage" style="display:flex;flex-direction:column;gap:10px;">
+          <div style="position:relative;width:100%;height:clamp(250px,36vw,340px);overflow:hidden;border-radius:${cardRadius};background:radial-gradient(circle at 50% 35%, ${state.primaryColor}22 0%, #090d1a 75%);border:1px solid ${border};">
+            <canvas id="nx-showcase-canvas" class="nx-inline-3d" style="width:100%;height:100%;display:block;touch-action:none;"></canvas>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span id="nx-3d-credit" class="sub" style="font-size:12px;">Interactive 3D Stage · Drag to orbit</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button type="button" id="nx-3d-spin" class="btn" style="padding:6px 12px;font-size:12px;">Auto-Spin: On</button>
+              <button type="button" id="nx-3d-env" class="btn" style="padding:6px 12px;font-size:12px;">Studio Light</button>
+            </div>
+          </div>
+        </div>`
+      : heroSvgArtwork;
+
+    const showcaseThreeModule = isShowcase3d
+      ? `<script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+    const canvasEl = document.getElementById('nx-showcase-canvas');
+    const creditEl = document.getElementById('nx-3d-credit');
+    const spinBtn = document.getElementById('nx-3d-spin');
+    const envBtn = document.getElementById('nx-3d-env');
+    if (canvasEl) {
+      let renderer;
+      try {
+        renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: true, alpha: true, powerPreference: 'high-performance' });
+      } catch {}
+      if (renderer) {
+        const w = Math.max(260, canvasEl.clientWidth || 440);
+        const h = Math.max(220, canvasEl.clientHeight || 320);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(w, h, false);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.18;
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        const scene = new THREE.Scene();
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const roomEnv = new RoomEnvironment();
+        scene.environment = pmrem.fromScene(roomEnv, 0.04).texture;
+        roomEnv.dispose();
+        pmrem.dispose();
+
+        const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 80);
+        camera.position.set(2.9, 1.85, 3.3);
+        const controls = new OrbitControls(camera, canvasEl);
+        controls.enableDamping = true;
+        controls.enablePan = false;
+        controls.minDistance = 2.1;
+        controls.maxDistance = 8.0;
+        controls.target.set(0, 0.65, 0);
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 1.35;
+
+        const keyLight = new THREE.DirectionalLight('#fff8eb', 2.4);
+        keyLight.position.set(4.5, 6.5, 4.2);
+        keyLight.castShadow = true;
+        keyLight.shadow.mapSize.set(1024, 1024);
+        const rimLight = new THREE.DirectionalLight('${state.accentColor}', 1.15);
+        rimLight.position.set(-4.2, 3.2, -3.5);
+        const hemiLight = new THREE.HemisphereLight('#dbeafe', '#0f172a', 0.72);
+        scene.add(keyLight, rimLight, hemiLight);
+
+        const pedestal = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.78, 1.92, 0.08, 48),
+          new THREE.MeshStandardMaterial({ color: '#111827', metalness: 0.72, roughness: 0.28 })
+        );
+        pedestal.position.y = -0.04;
+        pedestal.receiveShadow = true;
+        scene.add(pedestal);
+
+        const stageRoot = new THREE.Group();
+        scene.add(stageRoot);
+
+        const fallbackGroup = new THREE.Group();
+        const heroAccentMat = new THREE.MeshPhysicalMaterial({
+          color: '${state.primaryColor}',
+          metalness: 0.82,
+          roughness: 0.16,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.08
+        });
+        const darkMetalMat = new THREE.MeshStandardMaterial({ color: '#18181b', metalness: 0.86, roughness: 0.28 });
+        const glassMat = new THREE.MeshPhysicalMaterial({ color: '#0f172a', metalness: 0.15, roughness: 0.05, clearcoat: 1.0, transparent: true, opacity: 0.62 });
+
+        if (${isCarSite ? 'true' : 'false'}) {
+          const prof = new THREE.Shape();
+          prof.moveTo(-1.45, 0.14); prof.lineTo(-1.42, 0.36);
+          prof.quadraticCurveTo(-0.98, 0.5, -0.5, 0.52);
+          prof.quadraticCurveTo(-0.14, 0.86, 0.3, 0.84);
+          prof.quadraticCurveTo(0.84, 0.78, 1.32, 0.56);
+          prof.lineTo(1.42, 0.3); prof.lineTo(1.3, 0.14); prof.closePath();
+          const bGeo = new THREE.ExtrudeGeometry(prof, { depth: 1.16, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 3 });
+          bGeo.center(); bGeo.rotateY(-Math.PI / 2);
+          const bodyMesh = new THREE.Mesh(bGeo, heroAccentMat);
+          bodyMesh.position.y = 0.48; bodyMesh.castShadow = true;
+          const cabin = new THREE.Mesh(new THREE.SphereGeometry(0.48, 20, 14), glassMat);
+          cabin.scale.set(1.0, 0.52, 1.55); cabin.position.set(0, 0.7, 0.06);
+          fallbackGroup.add(bodyMesh, cabin);
+          [[-0.62, -0.84], [0.62, -0.84], [-0.62, 0.84], [0.62, 0.84]].forEach(([wx, wz]) => {
+            const tire = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.09, 10, 20), darkMetalMat);
+            tire.rotation.y = Math.PI / 2; tire.position.set(wx, 0.27, wz); tire.castShadow = true;
+            fallbackGroup.add(tire);
+          });
+        } else if (${isLuxe ? 'true' : 'false'}) {
+          const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.085, 20, 48), new THREE.MeshStandardMaterial({ color: '#d4af37', metalness: 0.92, roughness: 0.16 }));
+          bezel.position.y = 1.05; bezel.castShadow = true;
+          const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.14, 36), darkMetalMat);
+          dial.rotation.x = Math.PI / 2; dial.position.y = 1.05;
+          const strap = new THREE.Mesh(new THREE.BoxGeometry(0.62, 2.05, 0.12), darkMetalMat);
+          strap.position.y = 1.05; strap.castShadow = true;
+          fallbackGroup.add(strap, dial, bezel);
+        } else if (${isArchitect ? 'true' : 'false'}) {
+          const slab1 = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.16, 1.3), darkMetalMat);
+          slab1.position.set(0, 0.92, 0); slab1.castShadow = true;
+          const core = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.84, 0.85), new THREE.MeshStandardMaterial({ color: '#e5e7eb', roughness: 0.68 }));
+          core.position.set(-0.22, 0.42, 0); core.castShadow = true;
+          const volume = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.56, 0.95), heroAccentMat);
+          volume.position.set(0.36, 1.26, -0.05); volume.castShadow = true;
+          fallbackGroup.add(slab1, core, volume);
+        } else {
+          const ring = new THREE.Mesh(new THREE.TorusKnotGeometry(0.55, 0.17, 128, 24), heroAccentMat);
+          ring.position.y = 0.95; ring.castShadow = true;
+          fallbackGroup.add(ring);
+        }
+        stageRoot.add(fallbackGroup);
+
+        const draco = new DRACOLoader();
+        draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+        const loader = new GLTFLoader();
+        loader.setDRACOLoader(draco);
+        let activeGlbGroup = null;
+        let activeMixer = null;
+
+        async function mountShowcaseGlb(buffer, meta = {}) {
+          if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 12) return;
+          try {
+            const gltf = await new Promise((resolve, reject) => loader.parse(buffer.slice(0), '', resolve, reject));
+            if (activeGlbGroup) { stageRoot.remove(activeGlbGroup); activeGlbGroup = null; }
+            activeMixer = null;
+            fallbackGroup.visible = false;
+            const holder = new THREE.Group();
+            const model = gltf.scene;
+            holder.add(model);
+            holder.updateMatrixWorld(true);
+            const rawBox = new THREE.Box3().setFromObject(model);
+            const rawSize = new THREE.Vector3();
+            rawBox.getSize(rawSize);
+            if (rawSize.lengthSq() > 1e-6) {
+              if (${isCarSite ? 'true' : 'false'} && rawSize.x > rawSize.z * 1.18) {
+                model.rotation.y += Math.PI / 2;
+                holder.updateMatrixWorld(true);
+              }
+              const box2 = new THREE.Box3().setFromObject(model);
+              const size2 = new THREE.Vector3();
+              box2.getSize(size2);
+              const s = 2.65 / Math.max(0.05, Math.max(size2.x, size2.y, size2.z));
+              model.scale.multiplyScalar(s);
+              holder.updateMatrixWorld(true);
+              const box3 = new THREE.Box3().setFromObject(model);
+              const ctr = new THREE.Vector3();
+              box3.getCenter(ctr);
+              model.position.set(-ctr.x, -box3.min.y, -ctr.z);
+              controls.target.set(0, Math.min(1.1, Math.max(0.45, (box3.max.y - box3.min.y) * 0.45)), 0);
+            }
+            model.traverse((obj) => {
+              if (obj.isMesh) {
+                obj.castShadow = true;
+                obj.receiveShadow = true;
+                const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+                for (const m of mats) {
+                  if (!m) continue;
+                  if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
+                  if ('envMapIntensity' in m) m.envMapIntensity = Math.max(1.0, m.envMapIntensity || 1);
+                  m.needsUpdate = true;
+                }
+              }
+            });
+            if (Array.isArray(gltf.animations) && gltf.animations.length > 0) {
+              activeMixer = new THREE.AnimationMixer(model);
+              activeMixer.clipAction(gltf.animations[0]).play();
+            }
+            activeGlbGroup = holder;
+            stageRoot.add(holder);
+            if (creditEl && meta.name) {
+              creditEl.textContent = meta.author
+                ? '3D Model · ' + meta.name + ' by ' + meta.author
+                : '3D Model · ' + meta.name;
+            }
+          } catch {}
+        }
+
+        window.addEventListener('message', (ev) => {
+          const msg = ev && ev.data;
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.type === 'NEXORA_INJECT_GLB_ASSETS' && msg.assets) {
+            const pick = msg.assets.prop || msg.assets.vehicle || msg.assets.hero;
+            if (pick && pick.buffer instanceof ArrayBuffer) mountShowcaseGlb(pick.buffer, pick.meta || {});
+          } else if (msg.type === 'NEXORA_INJECT_GLB_SLOT' && msg.buffer instanceof ArrayBuffer) {
+            mountShowcaseGlb(msg.buffer, msg.meta || {});
+          }
+        });
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'NEXORA_REQUEST_GLB_ASSETS' }, '*');
+          }
+        } catch {}
+
+        spinBtn?.addEventListener('click', () => {
+          controls.autoRotate = !controls.autoRotate;
+          spinBtn.textContent = controls.autoRotate ? 'Auto-Spin: On' : 'Auto-Spin: Off';
+        });
+        let warmStudio = true;
+        envBtn?.addEventListener('click', () => {
+          warmStudio = !warmStudio;
+          keyLight.color.set(warmStudio ? '#fff8eb' : '#93c5fd');
+          keyLight.intensity = warmStudio ? 2.4 : 1.75;
+          rimLight.intensity = warmStudio ? 1.15 : 2.1;
+          envBtn.textContent = warmStudio ? 'Studio Light' : 'Noir Rim';
+        });
+
+        const resizeStage = () => {
+          const nw = canvasEl.clientWidth || 320;
+          const nh = canvasEl.clientHeight || 280;
+          camera.aspect = nw / nh;
+          camera.updateProjectionMatrix();
+          renderer.setSize(nw, nh, false);
+        };
+        window.addEventListener('resize', resizeStage);
+
+        const clock = new THREE.Clock();
+        const renderStage = () => {
+          const dt = Math.min(0.05, clock.getDelta());
+          if (activeMixer) activeMixer.update(dt);
+          controls.update();
+          renderer.render(scene, camera);
+          requestAnimationFrame(renderStage);
+        };
+        renderStage();
+      }
+    }
+  </script>`
+      : '';
+
+    return `${siteHead}
 <body class="fullbleed-site site-${siteVariant}">
   <style>
     body.fullbleed-site {
@@ -1902,7 +2188,7 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
     }
     .site-hero {
       max-width: 1200px; margin: 0 auto;
-      display: grid; grid-template-columns: ${isLuxe || isArchitect ? 'minmax(0, 1.25fr) minmax(0, 0.9fr)' : 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))'};
+      display: grid; grid-template-columns: ${isLuxe || isArchitect || isShowcase3d ? 'minmax(0, 1.15fr) minmax(0, 0.95fr)' : 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))'};
       gap: clamp(20px, 4vw, 44px); align-items: center; padding: clamp(28px, 5vw, 62px) clamp(16px, 4vw, 48px);
     }
     .site-main { max-width: 1200px; margin: 0 auto; padding: clamp(24px, 4vw, 48px) clamp(16px, 4vw, 48px); min-width: 0; }
@@ -1975,7 +2261,7 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
         </div>
       </div>
       <div class="hero-art-box" style="padding:14px;background:${card};border:1px solid ${border};">
-        ${heroSvgArtwork}
+        ${heroVisualPanel}
       </div>
     </section>
   </div>
@@ -2013,6 +2299,7 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
     </form>
   </main>
 
+  ${showcaseThreeModule}
   <script>
     const catalog = ${itemsJson};
     const isCommerce = ${isShop || isFood || isBotanical ? 'true' : 'false'};

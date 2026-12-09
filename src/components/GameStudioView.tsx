@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
+  Box,
   Check,
   ChevronDown,
   ChevronRight,
@@ -43,8 +44,10 @@ import {
 import {
   GAME_STUDIO_PRESETS,
   getEngineSpec,
+  getStudioModelSpecs,
   injectPreviewSafetyWrapper,
   repairGeneratedThreeJsHtml,
+  resolveStudioDispatchProfile,
   validatePlayableGameHtml,
   validateStudioProjectOutput,
 } from '../utils/nexoraLogic';
@@ -54,9 +57,19 @@ import {
   synthesizeUniversalProject,
 } from '../utils/universalProjectEngine';
 import {
+  autoResolveFreeSketchfabAssets,
+  consumeToolCredits,
   directThreeJsGame,
+  fetchCachedAssetGlbBuffer,
   streamThreeJsGame,
 } from '../utils/apiClient';
+import { getFirebaseAuth, saveCloudHistoryItem } from '../firebase';
+import { formatCredits, getToolCreditCostTenths } from '../utils/creditsConfig';
+import {
+  deriveAssetQueriesForState,
+  type FreeAssetItem,
+} from '../utils/assetLibraryLogic';
+import { FreeAssetLibraryModal } from './FreeAssetLibraryModal';
 import { PublishGithubModal } from './PublishGithubModal';
 import type {
   GameCameraView,
@@ -64,6 +77,8 @@ import type {
   GamePresetSpec,
   GameTargetEngine,
   GeneratedGameProject,
+  ImportedSketchfabAsset,
+  StudioAssetSlotKey,
   StudioCreationMode,
 } from '../types/nexora';
 
@@ -258,6 +273,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   );
 
   const [prompt, setPrompt] = useState('');
+  const [studioModelId, setStudioModelId] = useState<string>('auto');
   const [studioPane, setStudioPane] = useState<StudioPane>('builder');
   const [selectedFileIndex, setSelectedFileIndex] = useState(0);
   const [deviceMode, setDeviceMode] = useState<'desktop' | 'mobile'>('desktop');
@@ -266,6 +282,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const [showStylePopover, setShowStylePopover] = useState(false);
   const [savedSearch, setSavedSearch] = useState('');
   const [publishOpen, setPublishOpen] = useState(false);
+  const [assetModalOpen, setAssetModalOpen] = useState(false);
+  const [assetModalSlot, setAssetModalSlot] = useState<StudioAssetSlotKey>('vehicle');
+  const [isResolvingAssets, setIsResolvingAssets] = useState(false);
   const [restartCounter, setRestartCounter] = useState(0);
 
   const [isBuilding, setIsBuilding] = useState(false);
@@ -275,6 +294,15 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const [isListening, setIsListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [lastBuildReport, setLastBuildReport] = useState<{
+    isUpgrade: boolean;
+    title: string;
+    modelLabel: string;
+    creditsLabel: string;
+    highlights: string[];
+    controlsHint: string;
+    summary: string;
+  } | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const handledLaunchRef = useRef<number>(0);
@@ -282,6 +310,11 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
   const buildAbortRef = useRef<AbortController | null>(null);
   const buildTimerRef = useRef<number | null>(null);
+  const activeProjectIdRef = useRef<string>(activeProjectId);
+  const resolvedProjectSlotsRef = useRef<
+    Record<string, Partial<Record<StudioAssetSlotKey, { buffer: ArrayBuffer; meta: ImportedSketchfabAsset }>>>
+  >({});
+  const autoResolveAttemptedRef = useRef<Set<string>>(new Set());
 
   // Sync when opening a specific project from Creation History
   useEffect(() => {
@@ -402,6 +435,157 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   }, [isFullscreen, showStylePopover]);
 
   useEffect(() => {
+    activeProjectIdRef.current = activeProjectId;
+  }, [activeProjectId]);
+
+  const pushGlbsToIframe = (projectId: string) => {
+    const win = previewIframeRef.current?.contentWindow;
+    if (!win || !projectId) return;
+    const slotMap = resolvedProjectSlotsRef.current[projectId];
+    if (!slotMap || Object.keys(slotMap).length === 0) return;
+    win.postMessage({ type: 'NEXORA_INJECT_GLB_ASSETS', assets: slotMap }, '*');
+  };
+
+  useEffect(() => {
+    const handleIframeMsg = (ev: MessageEvent) => {
+      if (ev.data && typeof ev.data === 'object' && ev.data.type === 'NEXORA_REQUEST_GLB_ASSETS') {
+        if (activeProjectIdRef.current) {
+          pushGlbsToIframe(activeProjectIdRef.current);
+        }
+      }
+    };
+    window.addEventListener('message', handleIframeMsg);
+    return () => window.removeEventListener('message', handleIframeMsg);
+  }, []);
+
+  // Automatically resolve & download verified free Sketchfab .GLB models for Three.js games & 3D showcase sites
+  useEffect(() => {
+    if (!activeProject) return;
+    const projEng = activeProject.engine || 'threejs';
+    const projMode = activeProject.creationKind || 'game';
+    if (projEng !== 'threejs' && projEng !== 'webapp') return;
+
+    const projState =
+      activeProject.projectState ||
+      parseUniversalPrompt(activeProject.prompt || activeProject.title, projEng, projMode, activeProject.difficulty);
+    const slotQueries = deriveAssetQueriesForState(projState);
+    if (slotQueries.length === 0) return;
+
+    const projId = activeProject.id;
+    const existingBuffers = resolvedProjectSlotsRef.current[projId] || {};
+    const manualOverrides = activeProject.importedAssets || {};
+    let cancelled = false;
+
+    const resolveMissing = async () => {
+      // First fetch any stored importedAssets metadata that don't yet have cached buffers (e.g. reload from localStorage)
+      const overrideEntries = Object.entries(manualOverrides) as Array<[StudioAssetSlotKey, ImportedSketchfabAsset]>;
+      for (const [slotKey, meta] of overrideEntries) {
+        if (!meta || !meta.id || meta.id.startsWith('local_') || existingBuffers[slotKey]) continue;
+        try {
+          const item: FreeAssetItem = {
+            id: meta.id,
+            source: meta.source === 'blendswap' ? 'blendswap' : 'sketchfab',
+            name: meta.name,
+            author: meta.author,
+            thumbnailUrl: meta.thumbnailUrl || '',
+            viewerUrl: meta.viewerUrl || '',
+            license: meta.license || 'CC',
+            vertexCount: meta.vertexCount || 0,
+            faceCount: meta.faceCount || 0,
+            downloadable: true,
+            isFree: true,
+            tags: meta.tags || [],
+            downloadUrl: meta.downloadUrl || undefined,
+          };
+          const buf = await fetchCachedAssetGlbBuffer(item);
+          if (cancelled) return;
+          if (!resolvedProjectSlotsRef.current[projId]) resolvedProjectSlotsRef.current[projId] = {};
+          resolvedProjectSlotsRef.current[projId][slotKey] = { buffer: buf, meta };
+          if (activeProjectIdRef.current === projId) {
+            previewIframeRef.current?.contentWindow?.postMessage(
+              { type: 'NEXORA_INJECT_GLB_SLOT', slot: slotKey, buffer: buf, meta },
+              '*'
+            );
+          }
+        } catch {
+          // Ignore single override fetch errors cleanly
+        }
+      }
+
+      // Skip auto-resolve if all slots already overridden or already attempted for this build
+      const unresolvedSlots = slotQueries.filter(
+        (sq) => !manualOverrides[sq.slot] && !resolvedProjectSlotsRef.current[projId]?.[sq.slot]
+      );
+      const attemptKey = `${projId}:${projState.rawPrompt}`;
+      if (unresolvedSlots.length === 0 || autoResolveAttemptedRef.current.has(attemptKey)) {
+        pushGlbsToIframe(projId);
+        return;
+      }
+      autoResolveAttemptedRef.current.add(attemptKey);
+
+      setIsResolvingAssets(true);
+      try {
+        const res = await autoResolveFreeSketchfabAssets(unresolvedSlots);
+        if (cancelled || !res.configured || !res.resolved) return;
+
+        const downloadedMeta: Partial<Record<StudioAssetSlotKey, ImportedSketchfabAsset>> = {};
+        await Promise.all(
+          (Object.entries(res.resolved) as Array<[StudioAssetSlotKey, FreeAssetItem]>).map(async ([slotKey, item]) => {
+            if (!item || !item.id) return;
+            try {
+              const buf = await fetchCachedAssetGlbBuffer(item);
+              if (cancelled) return;
+              const meta: ImportedSketchfabAsset = {
+                id: item.id,
+                source: item.source,
+                name: item.name,
+                author: item.author,
+                license: item.license,
+                thumbnailUrl: item.thumbnailUrl,
+                viewerUrl: item.viewerUrl,
+                downloadUrl: item.downloadUrl,
+                vertexCount: item.vertexCount,
+                faceCount: item.faceCount || 0,
+                downloadable: true,
+                isFree: true,
+                tags: item.tags || [],
+              };
+              if (!resolvedProjectSlotsRef.current[projId]) resolvedProjectSlotsRef.current[projId] = {};
+              resolvedProjectSlotsRef.current[projId][slotKey] = { buffer: buf, meta };
+              downloadedMeta[slotKey] = meta;
+              if (activeProjectIdRef.current === projId) {
+                previewIframeRef.current?.contentWindow?.postMessage(
+                  { type: 'NEXORA_INJECT_GLB_SLOT', slot: slotKey, buffer: buf, meta },
+                  '*'
+                );
+              }
+            } catch {
+              // Keep procedural fallback if single download fails
+            }
+          })
+        );
+
+        if (!cancelled && Object.keys(downloadedMeta).length > 0) {
+          setProjects((prev) =>
+            prev.map((p) =>
+              p.id === projId
+                ? { ...p, importedAssets: { ...(p.importedAssets || {}), ...downloadedMeta } }
+                : p
+            )
+          );
+        }
+      } finally {
+        if (!cancelled) setIsResolvingAssets(false);
+      }
+    };
+
+    resolveMissing();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProject?.id, activeProject?.updatedAt]);
+
+  useEffect(() => {
     return () => {
       recognitionRef.current?.stop();
       buildAbortRef.current?.abort();
@@ -492,10 +676,36 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     const chosenMode: StudioCreationMode | 'auto' =
       overrideSpec?.mode ?? (baseProject ? baseProject.creationKind || 'auto' : 'auto');
     const targetDiff = overrideSpec?.diff ?? baseProject?.difficulty ?? 'Balanced';
+    const dispatchProfile = resolveStudioDispatchProfile(studioModelId, isIncremental);
 
     if (buildTimerRef.current !== null) {
       window.clearInterval(buildTimerRef.current);
       buildTimerRef.current = null;
+    }
+
+    const predictedIntent = parseUniversalPrompt(
+      rawPrompt,
+      chosenEngine,
+      chosenMode,
+      targetDiff,
+      baseProject?.projectState || null
+    );
+
+    const creditCostTenths = getToolCreditCostTenths('game', {
+      engine: overrideSpec?.eng ?? predictedIntent.engine,
+    });
+
+    try {
+      await consumeToolCredits('game', {
+        engine: overrideSpec?.eng ?? predictedIntent.engine,
+      });
+    } catch (creditErr) {
+      setError(
+        creditErr instanceof Error
+          ? creditErr.message
+          : 'Credits required to generate or upgrade this project.'
+      );
+      return;
     }
 
     const startMs = Date.now();
@@ -528,14 +738,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       let resolvedState: import('../types/nexora').UniversalProjectState;
       let resolvedQuality: import('../types/nexora').GameQualitySummary;
 
-      const predictedIntent = parseUniversalPrompt(
-        rawPrompt,
-        chosenEngine,
-        chosenMode,
-        targetDiff,
-        baseProject?.projectState || null
-      );
-
       if (isDirectCode) {
         const localRes = synthesizeUniversalProject(
           {
@@ -544,7 +746,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             creationKind: chosenMode,
             difficulty: targetDiff,
             cameraView: overrideSpec?.cam ?? 'Auto',
-            speedMode: 'quality',
+            speedMode: dispatchProfile.speedMode,
           },
           baseProject?.projectState || null
         );
@@ -566,6 +768,8 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               cameraView: overrideSpec?.cam ?? 'Auto',
               difficulty: targetDiff,
               previousState: baseProject?.projectState || null,
+              modelId: dispatchProfile.model.id,
+              provider: dispatchProfile.model.provider,
             },
             controller.signal
           );
@@ -589,7 +793,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             creationKind: chosenMode,
             difficulty: targetDiff,
             cameraView: overrideSpec?.cam ?? 'Auto',
-            speedMode: 'quality',
+            speedMode: dispatchProfile.speedMode,
           },
           baseProject?.projectState || null,
           directorOverride
@@ -634,7 +838,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               cameraView: overrideSpec?.cam ?? 'Auto',
               atmosphere: 'Auto',
               difficulty: targetDiff,
-              speedMode: 'quality',
+              speedMode: dispatchProfile.speedMode,
+              modelId: dispatchProfile.model.id,
+              provider: dispatchProfile.model.provider,
               previousHtml: baseProject?.html,
               previousFiles: baseProject?.files,
             },
@@ -740,6 +946,38 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
       const elapsedSec = ((Date.now() - startMs) / 1000).toFixed(1);
       const now = Date.now();
+      const creditsLabel =
+        creditCostTenths === 0
+          ? '0 Credits (Blender Free)'
+          : `${formatCredits(creditCostTenths)} Credits used`;
+
+      const highlights: string[] = [
+        baseProject
+          ? `Upgraded existing build "${resolvedTitle}" (preserved ${resolvedState.subArchetype?.replace(/_/g, ' ') || resolvedState.category} core & world)`
+          : `New ${formatCreationLabel(resolvedKind)} in ${resolvedState.worldBiome?.replace(/_/g, ' ') || '3D'} world`,
+        `Theme & Weather: ${resolvedState.themeMode.replace(/_/g, ' ')} · ${resolvedState.weather}`,
+        ...(resolvedState.features.length > 0
+          ? [`Active FX: ${resolvedState.features.join(', ')}`]
+          : []),
+        ...(resolvedState.upgrades.length > 0
+          ? [`Applied upgrades: ${resolvedState.upgrades.slice(-3).join(' · ')}`]
+          : []),
+      ];
+
+      const controlsHint =
+        resolvedEngine === 'webapp'
+          ? 'Interactive UI controls · Responsive Desktop & Mobile'
+          : resolvedEngine === 'canvas2d'
+            ? 'Arrow Keys / WASD + On-screen Touch Pad'
+            : 'WASD / Arrows + Space Jump/Boost + Touch Joystick & Orbit Drag';
+
+      const detailedTurnText = [
+        `${baseProject ? 'Upgraded' : 'Built'} "${resolvedTitle}" in ${elapsedSec}s (${dispatchProfile.model.label} · ${creditsLabel})`,
+        `• What changed: ${resolvedSummary}`,
+        ...highlights.map((h) => `• ${h}`),
+        `• Controls: ${controlsHint}`,
+      ].join('\n');
+
       const userTurn = {
         id: `gt_u_${now}`,
         role: 'user' as const,
@@ -749,9 +987,13 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       const assistantTurn = {
         id: `gt_a_${now + 1}`,
         role: 'assistant' as const,
-        text: `Built in ${elapsedSec}s — ${resolvedSummary}`,
+        text: detailedTurnText,
         createdAt: now + 1,
       };
+
+      const savedId = baseProject
+        ? baseProject.id
+        : `game_${now}_${Math.random().toString(36).slice(2, 7)}`;
 
       if (baseProject) {
         const updated: GeneratedGameProject = {
@@ -768,6 +1010,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           files: resolvedFiles,
           projectState: resolvedState,
           quality: resolvedQuality,
+          importedAssets: baseProject.importedAssets,
           turns: [...baseProject.turns, userTurn, assistantTurn],
           updatedAt: now,
         };
@@ -775,7 +1018,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         setActiveProjectId(updated.id);
       } else {
         const created: GeneratedGameProject = {
-          id: `game_${now}_${Math.random().toString(36).slice(2, 7)}`,
+          id: savedId,
           engine: resolvedEngine,
           creationKind: resolvedKind,
           title: resolvedTitle,
@@ -795,6 +1038,33 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         };
         setProjects((prev) => [created, ...prev]);
         setActiveProjectId(created.id);
+      }
+
+      setLastBuildReport({
+        isUpgrade: Boolean(baseProject),
+        title: resolvedTitle,
+        modelLabel: dispatchProfile.model.label,
+        creditsLabel,
+        highlights,
+        controlsHint,
+        summary: resolvedSummary,
+      });
+
+      try {
+        const fbUser = getFirebaseAuth().currentUser;
+        if (fbUser?.emailVerified) {
+          void saveCloudHistoryItem(fbUser, {
+            id: savedId,
+            category: 'game',
+            title: resolvedTitle,
+            subtitle: `${getEngineSpec(resolvedEngine).shortLabel} · ${formatCreationLabel(resolvedKind)}`,
+            prompt: rawPrompt,
+            engine: resolvedEngine,
+            summary: resolvedSummary,
+          });
+        }
+      } catch {
+        // ignore optional cloud sync failure
       }
 
       setSelectedFileIndex(0);
@@ -1062,20 +1332,38 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           />
 
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-            {/* Left Composer Control: Quick Style Inspiration */}
-            <div className="flex flex-wrap items-center gap-1.5">
+            {/* Left Composer Controls: Quick Style Inspiration + AI Model Selector */}
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setShowStylePopover((s) => !s)}
                 aria-label="Add world style or inspiration"
                 title="Add quick style"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <Plus className="h-4 w-4" />
               </button>
-              <span className="hidden sm:inline text-[11px] font-medium text-slate-400 dark:text-slate-500 pl-1">
-                Auto-detects 3D, 2D, Web App, Camera & Atmosphere
-              </span>
+              <label htmlFor="studio-model-select" className="sr-only">
+                Studio AI Model
+              </label>
+              <select
+                id="studio-model-select"
+                value={studioModelId}
+                onChange={(e) => setStudioModelId(e.target.value)}
+                aria-label="Studio AI Model"
+                className="h-9 max-w-[165px] sm:max-w-[260px] truncate rounded-full border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="auto">
+                  {isUpdatingActive
+                    ? 'Auto · Muranyi Fast (Fast edits)'
+                    : 'Auto · Muranyi 3.2 (Balanced)'}
+                </option>
+                {getStudioModelSpecs().map((spec) => (
+                  <option key={spec.id} value={spec.id}>
+                    {spec.label} — {spec.tagline}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Right Composer Actions: Voice Mic + Sparkle Submit */}
@@ -1342,6 +1630,26 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                     <Smartphone className="h-3.5 w-3.5" />
                   </button>
                 </div>
+              )}
+
+              {activeProject && (currentEngine === 'threejs' || currentEngine === 'webapp') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const st =
+                      activeProject.projectState ||
+                      parseUniversalPrompt(activeProject.prompt || activeProject.title, currentEngine, currentMode, activeProject.difficulty);
+                    const queries = deriveAssetQueriesForState(st);
+                    setAssetModalSlot(queries[0]?.slot || (currentEngine === 'webapp' ? 'prop' : 'vehicle'));
+                    setAssetModalOpen(true);
+                  }}
+                  aria-label="Choose Sketchfab 3D Models"
+                  title="Swap 3D Models (Sketchfab)"
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 p-1.5 sm:px-2 sm:py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300 whitespace-nowrap"
+                >
+                  <Box className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">3D Models</span>
+                </button>
               )}
 
               {activeProject && studioPane === 'preview' && supportsWebPreview && (
@@ -1633,6 +1941,20 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           {projectFiles.length} {projectFiles.length === 1 ? 'file' : 'files'} ·{' '}
                           {activeProject.quality.lineCount} lines
                         </p>
+                        {(activeProject.importedAssets && Object.keys(activeProject.importedAssets).length > 0) && (
+                          <p className="mt-1 truncate text-[11px] text-indigo-600 dark:text-cyan-300">
+                            Sketchfab 3D ·{' '}
+                            {Object.entries(activeProject.importedAssets)
+                              .map(([slot, m]) => (m ? `${slot}: ${m.name}` : ''))
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
+                        {isResolvingAssets && (!activeProject.importedAssets || Object.keys(activeProject.importedAssets).length === 0) && (
+                          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            Fetching Sketchfab 3D models...
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -1644,6 +1966,23 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           <Play className="h-3.5 w-3.5 fill-current" />
                           <span>Open Preview</span>
                         </button>
+                        {(currentEngine === 'threejs' || currentEngine === 'webapp') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const st =
+                                activeProject.projectState ||
+                                parseUniversalPrompt(activeProject.prompt || activeProject.title, currentEngine, currentMode, activeProject.difficulty);
+                              const queries = deriveAssetQueriesForState(st);
+                              setAssetModalSlot(queries[0]?.slot || (currentEngine === 'webapp' ? 'prop' : 'vehicle'));
+                              setAssetModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300 whitespace-nowrap"
+                          >
+                            <Box className="h-3.5 w-3.5" />
+                            <span>Sketchfab 3D</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setStudioPane('code')}
@@ -1714,45 +2053,89 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       )}
 
       {studioPane === 'preview' && (
-        <div className="relative min-h-0 flex-1 overflow-auto bg-[#05080f]">
-          {activeProject ? (
-            deviceMode === 'mobile' && !isFullscreen ? (
-              <div className="flex h-full w-full items-center justify-center bg-slate-200 p-4 dark:bg-[#080C14]">
-                <div className="h-[min(800px,100%)] w-[390px] max-w-full overflow-hidden rounded-[28px] border-[6px] border-slate-800 bg-[#09111f] shadow-2xl">
-                  <iframe
-                    ref={previewIframeRef}
-                    key={`${activeProject.id}-mobile-${restartCounter}-${activeProject.updatedAt}`}
-                    title={`${activeProject.title} Mobile Preview`}
-                    srcDoc={safePreviewHtml}
-                    sandbox="allow-scripts allow-pointer-lock allow-forms"
-                    allow="fullscreen; gamepad"
-                    className="h-full w-full border-0 bg-[#09111f]"
-                  />
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#05080f]">
+          {lastBuildReport && activeProject && (
+            <div className="shrink-0 border-b border-cyan-500/25 bg-[#0C1322] px-4 py-2.5 text-xs text-slate-200">
+              <div className="mx-auto flex max-w-6xl flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-display font-semibold text-cyan-300">
+                      {lastBuildReport.isUpgrade ? 'Upgrade Applied' : 'Build Complete'}: {lastBuildReport.title}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {lastBuildReport.modelLabel} · {lastBuildReport.creditsLabel}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    {lastBuildReport.summary}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Controls: {lastBuildReport.controlsHint}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setStudioPane('builder')}
+                    className="rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
+                  >
+                    Upgrade Details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLastBuildReport(null)}
+                    aria-label="Dismiss build summary"
+                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
-            ) : (
-              <iframe
-                ref={previewIframeRef}
-                key={`${activeProject.id}-desktop-${restartCounter}-${activeProject.updatedAt}`}
-                title={activeProject.title}
-                srcDoc={safePreviewHtml}
-                sandbox="allow-scripts allow-pointer-lock allow-forms"
-                allow="fullscreen; gamepad"
-                className="h-full w-full border-0 bg-[#09111f]"
-              />
-            )
-          ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center text-slate-300">
-              <p className="text-sm font-medium">No build selected yet.</p>
-              <button
-                type="button"
-                onClick={() => setStudioPane('builder')}
-                className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
-              >
-                Go to Builder
-              </button>
             </div>
           )}
+
+          <div className="relative min-h-0 flex-1 overflow-auto">
+            {activeProject ? (
+              deviceMode === 'mobile' && !isFullscreen ? (
+                <div className="flex h-full w-full items-center justify-center bg-slate-200 p-4 dark:bg-[#080C14]">
+                  <div className="h-[min(800px,100%)] w-[390px] max-w-full overflow-hidden rounded-[28px] border-[6px] border-slate-800 bg-[#09111f] shadow-2xl">
+                    <iframe
+                      ref={previewIframeRef}
+                      key={`${activeProject.id}-mobile-${restartCounter}-${activeProject.updatedAt}`}
+                      title={`${activeProject.title} Mobile Preview`}
+                      srcDoc={safePreviewHtml}
+                      onLoad={() => pushGlbsToIframe(activeProject.id)}
+                      sandbox="allow-scripts allow-pointer-lock allow-forms"
+                      allow="fullscreen; gamepad"
+                      className="h-full w-full border-0 bg-[#09111f]"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <iframe
+                  ref={previewIframeRef}
+                  key={`${activeProject.id}-desktop-${restartCounter}-${activeProject.updatedAt}`}
+                  title={activeProject.title}
+                  srcDoc={safePreviewHtml}
+                  onLoad={() => pushGlbsToIframe(activeProject.id)}
+                  sandbox="allow-scripts allow-pointer-lock allow-forms"
+                  allow="fullscreen; gamepad"
+                  className="h-full w-full border-0 bg-[#09111f]"
+                />
+              )
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center text-slate-300">
+                <p className="text-sm font-medium">No build selected yet.</p>
+                <button
+                  type="button"
+                  onClick={() => setStudioPane('builder')}
+                  className="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Go to Builder
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1926,6 +2309,62 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {activeProject && (
+        <FreeAssetLibraryModal
+          open={assetModalOpen}
+          onClose={() => setAssetModalOpen(false)}
+          contextLabel={activeProject.title}
+          targetSlot={assetModalSlot}
+          onTargetSlotChange={setAssetModalSlot}
+          initialQuery={
+            deriveAssetQueriesForState(
+              activeProject.projectState ||
+                parseUniversalPrompt(
+                  activeProject.prompt || activeProject.title,
+                  currentEngine,
+                  currentMode,
+                  activeProject.difficulty
+                )
+            ).find((q) => q.slot === assetModalSlot)?.queries?.[0]
+          }
+          onImportGlb={(buffer, item, targetSlot) => {
+            const slot: StudioAssetSlotKey = targetSlot || assetModalSlot || 'vehicle';
+            const meta: ImportedSketchfabAsset = {
+              id: item.id,
+              source: item.source,
+              name: item.name,
+              author: item.author,
+              license: item.license,
+              thumbnailUrl: item.thumbnailUrl,
+              viewerUrl: item.viewerUrl,
+              downloadUrl: item.downloadUrl,
+              vertexCount: item.vertexCount,
+              faceCount: item.faceCount || 0,
+              downloadable: true,
+              isFree: true,
+              tags: item.tags || [],
+            };
+            const projId = activeProject.id;
+            if (!resolvedProjectSlotsRef.current[projId]) resolvedProjectSlotsRef.current[projId] = {};
+            resolvedProjectSlotsRef.current[projId][slot] = { buffer, meta };
+            setProjects((prev) =>
+              prev.map((p) =>
+                p.id === projId
+                  ? { ...p, importedAssets: { ...(p.importedAssets || {}), [slot]: meta } }
+                  : p
+              )
+            );
+            previewIframeRef.current?.contentWindow?.postMessage(
+              { type: 'NEXORA_INJECT_GLB_SLOT', slot, buffer, meta },
+              '*'
+            );
+            if (studioPane === 'code') {
+              setStudioPane('preview');
+            }
+          }}
+        />
       )}
 
       {activeProject && (

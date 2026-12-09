@@ -48,8 +48,12 @@ export async function streamChatCompletion(
   onChunk: (fullText: string) => void,
   signal?: AbortSignal,
   provider: AiProviderId = 'gemini',
-  modelId = 'gemini-4-hydrogen'
+  modelId = 'gemini-4-hydrogen',
+  skipCreditCheck = false
 ): Promise<string> {
+  if (!skipCreditCheck) {
+    await consumeToolCredits('chat');
+  }
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -162,6 +166,7 @@ export async function runHomeworkHelper(params: {
   imageBase64?: string;
   imageMimeType?: string;
 }): Promise<string> {
+  await consumeToolCredits('homework');
   const res = await postJson<{ result: string }>('/api/homework', params);
   return res.result;
 }
@@ -171,6 +176,7 @@ export async function runYoutubeSeo(params: {
   category: YoutubeCategory;
   language: AppLanguage;
 }): Promise<YoutubeSeoResult> {
+  await consumeToolCredits('youtube');
   return postJson<YoutubeSeoResult>('/api/youtube', params);
 }
 
@@ -180,7 +186,10 @@ export async function runCodingAssistant(params: {
   prompt: string;
   code?: string;
   outputLanguage: AppLanguage;
+  modelId?: string;
+  provider?: AiProviderId;
 }): Promise<string> {
+  await consumeToolCredits('coding');
   const res = await postJson<{ result: string }>('/api/coding', params);
   return res.result;
 }
@@ -189,6 +198,7 @@ export async function runUtilityTool<T = { result: string }>(
   tool: 'story' | 'translator' | 'summarizer' | 'brainstorming' | 'voice',
   payload: Record<string, string>
 ): Promise<T> {
+  await consumeToolCredits(tool);
   return postJson<T>('/api/utility', { tool, payload });
 }
 
@@ -214,6 +224,7 @@ export async function generateVectorArtwork(params: {
   palette: string[];
   artDirectionNotes: string;
 }> {
+  await consumeToolCredits('image');
   return postJson('/api/image', params);
 }
 
@@ -234,6 +245,7 @@ export async function generateVideoStoryboard(
   videoType?: VideoFormatType;
   scenes: VideoScene[];
 }> {
+  await consumeToolCredits('video');
   return postJson('/api/video/storyboard', params, signal);
 }
 
@@ -255,6 +267,7 @@ export async function generateVeoVideo(
   aspectRatio: string;
   resolution: string;
 }> {
+  await consumeToolCredits('video');
   return postJson('/api/video/veo', params, signal);
 }
 
@@ -293,6 +306,7 @@ export async function synthesizeSpeech(
   },
   signal?: AbortSignal
 ): Promise<{ audioBase64: string; mimeType: string; provider?: TtsProvider }> {
+  await consumeToolCredits('tts');
   return postJson('/api/tts', params, signal);
 }
 
@@ -300,6 +314,7 @@ export async function transcribeAudio(params: {
   audioBase64: string;
   mimeType: string;
 }): Promise<{ text: string }> {
+  await consumeToolCredits('voice');
   return postJson('/api/transcribe', params);
 }
 
@@ -320,6 +335,8 @@ export async function directThreeJsGame(
     cameraView: GameCameraView;
     difficulty: GameDifficulty;
     previousState?: UniversalProjectState | null;
+    modelId?: string;
+    provider?: AiProviderId;
   },
   signal?: AbortSignal
 ): Promise<Partial<UniversalProjectState>> {
@@ -337,6 +354,8 @@ export async function generateThreeJsGame(
     creationKind?: StudioCreationMode | 'auto';
     previousHtml?: string;
     previousFiles?: StudioScriptFile[];
+    modelId?: string;
+    provider?: AiProviderId;
   },
   signal?: AbortSignal
 ): Promise<StudioBuildResult> {
@@ -354,6 +373,8 @@ export async function streamThreeJsGame(
     creationKind?: StudioCreationMode | 'auto';
     previousHtml?: string;
     previousFiles?: StudioScriptFile[];
+    modelId?: string;
+    provider?: AiProviderId;
   },
   onChunk: (partialCode: string) => void,
   signal?: AbortSignal
@@ -765,3 +786,328 @@ export function fetchCachedAssetGlbBuffer(
 }
 
 export type { BrainstormResult };
+
+const GUEST_UID_STORAGE_KEY = 'nexora_guest_uid_v1';
+
+export function getOrCreateGuestUid(): string {
+  try {
+    const existing = localStorage.getItem(GUEST_UID_STORAGE_KEY);
+    if (existing && /^guest_[a-zA-Z0-9_-]{6,64}$/.test(existing)) {
+      return existing;
+    }
+    const created = `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(GUEST_UID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return 'guest_nexora_browser';
+  }
+}
+
+export interface ClientAccountSessionState {
+  uid: string;
+  email: string;
+  displayName: string;
+  creditTenths: number;
+  isBanned: boolean;
+  banMessage: string;
+  banUntil: number | null;
+}
+
+type AccountSyncListener = (account: import('../types/nexora').AccountCreditRecord) => void;
+type BuyCreditsTriggerListener = (reason?: string) => void;
+
+const accountListeners = new Set<AccountSyncListener>();
+const buyCreditsListeners = new Set<BuyCreditsTriggerListener>();
+
+let activeClientIdentity: {
+  uid: string;
+  email?: string;
+  displayName?: string;
+  photoURL?: string;
+} = {
+  uid: typeof window !== 'undefined' ? getOrCreateGuestUid() : 'guest_nexora_browser',
+};
+
+export function setActiveAccountIdentity(identity: {
+  uid: string;
+  email?: string;
+  displayName?: string;
+  photoURL?: string;
+}): void {
+  activeClientIdentity = identity;
+}
+
+export function getActiveAccountUid(): string {
+  return activeClientIdentity.uid || getOrCreateGuestUid();
+}
+
+export function subscribeAccountUpdates(listener: AccountSyncListener): () => void {
+  accountListeners.add(listener);
+  return () => {
+    accountListeners.delete(listener);
+  };
+}
+
+export function emitAccountUpdate(account: import('../types/nexora').AccountCreditRecord): void {
+  accountListeners.forEach((fn) => fn(account));
+}
+
+export function subscribeBuyCreditsTrigger(listener: BuyCreditsTriggerListener): () => void {
+  buyCreditsListeners.add(listener);
+  return () => {
+    buyCreditsListeners.delete(listener);
+  };
+}
+
+export function openBuyCreditsPrompt(reason?: string): void {
+  buyCreditsListeners.forEach((fn) => fn(reason));
+}
+
+export async function syncAccountWithServer(params: {
+  uid: string;
+  email?: string;
+  displayName?: string;
+  photoURL?: string;
+  idToken?: string;
+  guestUidToMerge?: string;
+}): Promise<{
+  account: import('../types/nexora').AccountCreditRecord;
+  isBanned: boolean;
+  banMessage: string;
+  paymentRequests: import('../types/nexora').PaymentRequestRecord[];
+}> {
+  const data = await postJson<{
+    account: import('../types/nexora').AccountCreditRecord;
+    isBanned: boolean;
+    banMessage: string;
+    paymentRequests: import('../types/nexora').PaymentRequestRecord[];
+  }>('/api/account/sync', params);
+  if (data.account) {
+    emitAccountUpdate(data.account);
+  }
+  return data;
+}
+
+export async function fetchAccountStatusFromServer(uid: string): Promise<{
+  account: import('../types/nexora').AccountCreditRecord;
+  isBanned: boolean;
+  banMessage: string;
+  paymentRequests: import('../types/nexora').PaymentRequestRecord[];
+}> {
+  const resp = await fetch(`/api/account/status?uid=${encodeURIComponent(uid)}`);
+  if (!resp.ok) {
+    throw new Error('Could not load account credit balance.');
+  }
+  const data = (await resp.json()) as {
+    account: import('../types/nexora').AccountCreditRecord;
+    isBanned: boolean;
+    banMessage: string;
+    paymentRequests: import('../types/nexora').PaymentRequestRecord[];
+  };
+  if (data.account) {
+    emitAccountUpdate(data.account);
+  }
+  return data;
+}
+
+/**
+ * Deducts tool credits on the server before invoking AI generation.
+ * Throws a user-friendly error if banned or out of credits (and automatically opens Buy Credits UI).
+ */
+export async function consumeToolCredits(
+  tool: import('../types/nexora').ToolId,
+  options?: { engine?: GameTargetEngine | 'auto' }
+): Promise<import('../types/nexora').AccountCreditRecord | null> {
+  const uid = getActiveAccountUid();
+  const response = await fetch('/api/credits/consume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      uid,
+      tool,
+      engine: options?.engine,
+      email: activeClientIdentity.email,
+      displayName: activeClientIdentity.displayName,
+    }),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    insufficientCredits?: boolean;
+    isBanned?: boolean;
+    account?: import('../types/nexora').AccountCreditRecord;
+  };
+
+  if (data.account) {
+    emitAccountUpdate(data.account);
+  }
+
+  if (!response.ok) {
+    const errMsg =
+      data.error ||
+      (response.status === 402
+        ? 'Insufficient credits. Buy 10 credits for ₹2 to continue.'
+        : 'Account access restricted.');
+    if (response.status === 402 || data.insufficientCredits) {
+      openBuyCreditsPrompt(errMsg);
+    }
+    throw new Error(errMsg);
+  }
+
+  return data.account || null;
+}
+
+export async function submitPaymentConfirmation(params: {
+  creditsAmount: number;
+  amountInr: number;
+  confirmationId?: string;
+}): Promise<{
+  ok: boolean;
+  request: import('../types/nexora').PaymentRequestRecord;
+  message: string;
+}> {
+  return postJson('/api/payments/submit', {
+    uid: getActiveAccountUid(),
+    email: activeClientIdentity.email,
+    displayName: activeClientIdentity.displayName,
+    creditsAmount: params.creditsAmount,
+    amountInr: params.amountInr,
+    confirmationId: params.confirmationId || '',
+  });
+}
+
+export async function adminLoginOnServer(params: {
+  id: string;
+  password: string;
+}): Promise<{ ok: boolean; adminId: string; token: string }> {
+  return postJson('/api/admin/login', params);
+}
+
+export async function fetchAdminOverview(token: string): Promise<{
+  users: import('../types/nexora').AccountCreditRecord[];
+  paymentRequests: import('../types/nexora').PaymentRequestRecord[];
+  stats: {
+    totalUsers: number;
+    pendingPayments: number;
+    bannedUsers: number;
+    totalCreditsInSystem: number;
+  };
+}> {
+  const resp = await fetch('/api/admin/overview', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    error?: string;
+    users?: import('../types/nexora').AccountCreditRecord[];
+    paymentRequests?: import('../types/nexora').PaymentRequestRecord[];
+    stats?: {
+      totalUsers: number;
+      pendingPayments: number;
+      bannedUsers: number;
+      totalCreditsInSystem: number;
+    };
+  };
+  if (!resp.ok) {
+    throw new Error(data.error || 'Admin session expired. Please sign in again.');
+  }
+  return {
+    users: data.users || [],
+    paymentRequests: data.paymentRequests || [],
+    stats: data.stats || {
+      totalUsers: 0,
+      pendingPayments: 0,
+      bannedUsers: 0,
+      totalCreditsInSystem: 0,
+    },
+  };
+}
+
+export async function adminSendCreditsOnServer(
+  token: string,
+  params: { uid: string; credits: number }
+): Promise<{ ok: boolean; account: import('../types/nexora').AccountCreditRecord }> {
+  const resp = await fetch('/api/admin/send-credits', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    error?: string;
+    ok?: boolean;
+    account?: import('../types/nexora').AccountCreditRecord;
+  };
+  if (!resp.ok || !data.account) {
+    throw new Error(data.error || 'Failed to send credits.');
+  }
+  if (data.account.uid === getActiveAccountUid()) {
+    emitAccountUpdate(data.account);
+  }
+  return { ok: true, account: data.account };
+}
+
+export async function adminResolvePaymentOnServer(
+  token: string,
+  paymentId: string,
+  params: { action: 'approve' | 'reject'; creditsOverride?: number; adminNote?: string }
+): Promise<{
+  ok: boolean;
+  request: import('../types/nexora').PaymentRequestRecord;
+  account: import('../types/nexora').AccountCreditRecord | null;
+}> {
+  const resp = await fetch(`/api/admin/payments/${encodeURIComponent(paymentId)}/resolve`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    error?: string;
+    ok?: boolean;
+    request?: import('../types/nexora').PaymentRequestRecord;
+    account?: import('../types/nexora').AccountCreditRecord | null;
+  };
+  if (!resp.ok || !data.request) {
+    throw new Error(data.error || 'Failed to resolve payment request.');
+  }
+  if (data.account && data.account.uid === getActiveAccountUid()) {
+    emitAccountUpdate(data.account);
+  }
+  return { ok: true, request: data.request, account: data.account || null };
+}
+
+export async function adminSetUserBanOnServer(
+  token: string,
+  uid: string,
+  params: { unban?: boolean; permanent?: boolean; banUntil?: number | null; reason?: string }
+): Promise<{
+  ok: boolean;
+  account: import('../types/nexora').AccountCreditRecord;
+}> {
+  const resp = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/ban`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    error?: string;
+    ok?: boolean;
+    account?: import('../types/nexora').AccountCreditRecord;
+  };
+  if (!resp.ok || !data.account) {
+    throw new Error(data.error || 'Failed to update suspension status.');
+  }
+  if (data.account.uid === getActiveAccountUid()) {
+    emitAccountUpdate(data.account);
+  }
+  return { ok: true, account: data.account };
+}
+

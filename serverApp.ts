@@ -7,6 +7,7 @@ import {
   buildShowcaseIndexHtml,
   extractMultiFileProject,
   getEngineSpec,
+  getModelSpec,
   inferAutoGameCamera,
   sanitizeDeployFilePath,
   sanitizeGithubRepoName,
@@ -28,6 +29,7 @@ import {
   type AssetSlotKey,
   type FreeAssetItem,
 } from './src/utils/assetLibraryLogic.ts';
+import { registerCreditAndAdminRoutes } from './serverLedger.ts';
 import type {
   AiProviderId,
   GameTargetEngine,
@@ -150,19 +152,232 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, model: TEXT_MODEL, configured: hasKey });
 });
 
-app.get('/api/providers', (_req, res) => {
-  const isSet = (name: string, placeholder?: string) => {
-    const val = (process.env[name] || '').trim();
-    return Boolean(val && val !== placeholder);
+function isEnvConfigured(name: string, placeholder?: string): boolean {
+  const val = (process.env[name] || '').trim();
+  return Boolean(val && val !== placeholder);
+}
+
+interface ModelExecutionProfile {
+  modelId: string;
+  provider: AiProviderId;
+  label: string;
+  thinkingLevel: ThinkingLevel;
+  geminiCandidates: string[];
+  systemDirective: string;
+  openRouterModel?: string;
+}
+
+function resolveModelExecutionProfile(
+  rawProvider?: string,
+  rawModelId?: string
+): ModelExecutionProfile {
+  const spec = getModelSpec(rawModelId);
+  const effectiveProvider =
+    rawProvider && rawProvider !== 'auto'
+      ? (rawProvider as AiProviderId)
+      : spec.provider;
+  const id = spec.id;
+
+  const fastModels = new Set([
+    'muranyi-fast',
+    'gemini-3.1-flash-lite',
+    'gpt-4o-mini',
+    'claude-3-5-haiku-latest',
+  ]);
+  const deepReasoningModels = new Set([
+    'atomos-flagship',
+    'fable-5',
+    'deepseek-reasoner',
+  ]);
+
+  const isFast = fastModels.has(id);
+  const isDeep = deepReasoningModels.has(id);
+
+  const directiveMap: Record<string, string> = {
+    'atomos-flagship':
+      'Model Profile — Atomos (Tesana Flagship): Deliver flagship-depth architectural precision, cohesive system design, crisp engineering trade-offs, and thorough multi-step accuracy.',
+    'muranyi-3.2':
+      'Model Profile — Muranyi 3.2 (Balanced Game Generation): Prioritize balanced 60 FPS gameplay loops, tactile physics, responsive controls, cohesive procedural visuals, and complete playable structure.',
+    'muranyi-fast':
+      'Model Profile — Muranyi Fast (Fast Edits): Apply clean, surgical, low-latency edits and preserve existing working logic while executing the exact requested modification concisely.',
+    'gpt-4o':
+      'Model Profile — GPT-4o (Language/Code Generation): Deliver crisp, well-structured language and production code with clear modular boundaries and complete working logic.',
+    'gpt-5-mini':
+      'Model Profile — GPT-5 Mini (Language/Code Generation): Deliver concise, accurate STEM, scripting, and full-stack code generation.',
+    'claude-sonnet-4-20250514':
+      'Model Profile — Claude Sonnet 4 (AI Coding): Prioritize disciplined software craftsmanship, clean separation of concerns, strict type/syntax safety, and zero stub implementations.',
+    'claude-3-5-haiku-latest':
+      'Model Profile — Claude 3.5 Haiku (Fast AI Coding): Deliver rapid, clean code edits and clear developer explanations.',
+    'kimi-k2':
+      'Model Profile — Kimi (Long-Context Synthesis): Maintain holistic cross-file consistency across long specifications, schemas, and multi-module codebases.',
+    'fable-5':
+      'Model Profile — Fable 5 (AI Reasoning): Perform rigorous, step-by-step causal technical decomposition, verify edge cases before outputting, and deliver logically airtight solutions.',
   };
+
+  const openRouterMap: Record<string, string> = {
+    'gpt-4o': 'openai/gpt-4o',
+    'gpt-4o-mini': 'openai/gpt-4o-mini',
+    'gpt-5-mini': 'openai/gpt-5-mini',
+    'claude-sonnet-4-20250514': 'anthropic/claude-sonnet-4',
+    'claude-3-5-haiku-latest': 'anthropic/claude-3.5-haiku',
+    'kimi-k2': 'moonshotai/kimi-k2',
+    'deepseek-chat': 'deepseek/deepseek-chat',
+    'deepseek-reasoner': 'deepseek/deepseek-r1',
+  };
+
+  return {
+    modelId: id,
+    provider: effectiveProvider,
+    label: spec.label,
+    thinkingLevel: isFast
+      ? ThinkingLevel.LOW
+      : isDeep
+        ? ThinkingLevel.HIGH
+        : ThinkingLevel.MEDIUM,
+    geminiCandidates: isFast
+      ? ['gemini-3.1-flash-lite', TEXT_MODEL]
+      : [TEXT_MODEL, 'gemini-3.1-flash-lite'],
+    systemDirective: directiveMap[id] || '',
+    openRouterModel:
+      effectiveProvider === 'openrouter' ? id : openRouterMap[id],
+  };
+}
+
+function getNativeEndpointConfig(profile: ModelExecutionProfile): {
+  kind: 'openai-compat' | 'anthropic';
+  url: string;
+  apiKey: string;
+  model: string;
+  extraHeaders?: Record<string, string>;
+} | null {
+  if (profile.provider === 'tesana') {
+    const key = (process.env.TESANA_API_KEY || '').trim();
+    const baseUrl = (process.env.TESANA_BASE_URL || '').trim().replace(/\/+$/, '');
+    if (key && baseUrl) {
+      return {
+        kind: 'openai-compat',
+        url: `${baseUrl}/chat/completions`,
+        apiKey: key,
+        model: profile.modelId,
+      };
+    }
+  }
+  if (profile.provider === 'muranyi') {
+    const key = (process.env.MURANYI_API_KEY || '').trim();
+    const baseUrl = (process.env.MURANYI_BASE_URL || '').trim().replace(/\/+$/, '');
+    if (key && baseUrl) {
+      return {
+        kind: 'openai-compat',
+        url: `${baseUrl}/chat/completions`,
+        apiKey: key,
+        model: profile.modelId,
+      };
+    }
+  }
+  if (profile.provider === 'moonshot') {
+    const key = (process.env.MOONSHOT_API_KEY || '').trim();
+    if (key) {
+      return {
+        kind: 'openai-compat',
+        url: 'https://api.moonshot.ai/v1/chat/completions',
+        apiKey: key,
+        model: 'kimi-k2-0711-preview',
+      };
+    }
+  }
+  if (profile.provider === 'fable') {
+    const key = (process.env.FABLE_API_KEY || '').trim();
+    const baseUrl = (process.env.FABLE_BASE_URL || '').trim().replace(/\/+$/, '');
+    if (key && baseUrl) {
+      return {
+        kind: 'openai-compat',
+        url: `${baseUrl}/chat/completions`,
+        apiKey: key,
+        model: profile.modelId,
+      };
+    }
+  }
+  if (profile.provider === 'openai') {
+    const key = (process.env.OPENAI_API_KEY || '').trim();
+    if (key) {
+      const deprecatedOpenAiMap: Record<string, string> = {
+        'o3-mini': 'gpt-5-mini',
+        'o4-mini': 'gpt-5-mini',
+      };
+      return {
+        kind: 'openai-compat',
+        url: 'https://api.openai.com/v1/chat/completions',
+        apiKey: key,
+        model: deprecatedOpenAiMap[profile.modelId] || profile.modelId || 'gpt-4o',
+      };
+    }
+  }
+  if (profile.provider === 'anthropic') {
+    const key = (process.env.ANTHROPIC_API_KEY || '').trim();
+    if (key) {
+      return {
+        kind: 'anthropic',
+        url: 'https://api.anthropic.com/v1/messages',
+        apiKey: key,
+        model: profile.modelId || 'claude-sonnet-4-20250514',
+      };
+    }
+  }
+  if (profile.provider === 'deepseek') {
+    const key = (process.env.DEEPSEEK_API_KEY || '').trim();
+    if (key) {
+      return {
+        kind: 'openai-compat',
+        url: 'https://api.deepseek.com/chat/completions',
+        apiKey: key,
+        model: profile.modelId || 'deepseek-chat',
+      };
+    }
+  }
+  if (profile.provider === 'openrouter') {
+    const key = (process.env.OPENROUTER_API_KEY || '').trim();
+    if (key) {
+      return {
+        kind: 'openai-compat',
+        url: 'https://openrouter.ai/api/v1/chat/completions',
+        apiKey: key,
+        model: profile.openRouterModel || profile.modelId || 'meta-llama/llama-3.3-70b-instruct',
+        extraHeaders: { 'X-Title': 'NEXORA AI' },
+      };
+    }
+  }
+  return null;
+}
+
+app.get('/api/providers', (_req, res) => {
+  const hasGemini = isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY');
+  const hasOpenRouter = isEnvConfigured('OPENROUTER_API_KEY');
+  const makeStatus = (
+    id: string,
+    name: string,
+    envVar: string,
+    nativeConfigured: boolean,
+    allowAdaptiveFallback = true
+  ) => ({
+    id,
+    name,
+    envVar,
+    configured: nativeConfigured || (allowAdaptiveFallback && (hasGemini || hasOpenRouter)),
+    routedFallback: !nativeConfigured && allowAdaptiveFallback && (hasGemini || hasOpenRouter),
+  });
+
   res.json({
     providers: [
-      { id: 'gemini', name: 'Google Gemini', envVar: 'GEMINI_API_KEY', configured: isSet('GEMINI_API_KEY', 'MY_GEMINI_API_KEY') },
-      { id: 'openai', name: 'OpenAI ChatGPT', envVar: 'OPENAI_API_KEY', configured: isSet('OPENAI_API_KEY') },
-      { id: 'anthropic', name: 'Anthropic Claude', envVar: 'ANTHROPIC_API_KEY', configured: isSet('ANTHROPIC_API_KEY') },
-      { id: 'deepseek', name: 'DeepSeek', envVar: 'DEEPSEEK_API_KEY', configured: isSet('DEEPSEEK_API_KEY') },
-      { id: 'openrouter', name: 'OpenRouter (Grok · Llama · Mistral · Qwen)', envVar: 'OPENROUTER_API_KEY', configured: isSet('OPENROUTER_API_KEY') },
-      { id: 'elevenlabs', name: 'ElevenLabs Voice AI', envVar: 'ELEVENLABS_API_KEY', configured: isSet('ELEVENLABS_API_KEY') },
+      makeStatus('gemini', 'Google Gemini', 'GEMINI_API_KEY', hasGemini, false),
+      makeStatus('tesana', 'Tesana (Atomos)', 'TESANA_API_KEY', isEnvConfigured('TESANA_API_KEY')),
+      makeStatus('muranyi', 'Muranyi (3.2 & Fast)', 'MURANYI_API_KEY', isEnvConfigured('MURANYI_API_KEY')),
+      makeStatus('openai', 'OpenAI ChatGPT (GPT)', 'OPENAI_API_KEY', isEnvConfigured('OPENAI_API_KEY')),
+      makeStatus('anthropic', 'Anthropic Claude', 'ANTHROPIC_API_KEY', isEnvConfigured('ANTHROPIC_API_KEY')),
+      makeStatus('moonshot', 'Moonshot Kimi', 'MOONSHOT_API_KEY', isEnvConfigured('MOONSHOT_API_KEY')),
+      makeStatus('fable', 'Fable (Fable 5)', 'FABLE_API_KEY', isEnvConfigured('FABLE_API_KEY')),
+      makeStatus('deepseek', 'DeepSeek', 'DEEPSEEK_API_KEY', isEnvConfigured('DEEPSEEK_API_KEY')),
+      makeStatus('openrouter', 'OpenRouter (Grok · Llama · Mistral · Qwen)', 'OPENROUTER_API_KEY', hasOpenRouter, hasGemini),
+      makeStatus('elevenlabs', 'ElevenLabs Voice AI', 'ELEVENLABS_API_KEY', isEnvConfigured('ELEVENLABS_API_KEY'), false),
     ],
   });
 });
@@ -374,14 +589,16 @@ app.post('/api/chat', async (req, res) => {
       return;
     }
 
-    const safeSystem =
+    const profile = resolveModelExecutionProfile(provider, modelId);
+    const safeSystemBase =
       systemInstruction ||
       'You are NEXORA AI, an intelligent, helpful, friendly AI assistant capable of understanding English, Hindi, and Hinglish. Always answer the user question directly and accurately with concrete facts, steps, or code — never give generic filler like "great question" without answering.';
+    const safeSystem = profile.systemDirective
+      ? `${safeSystemBase}\n\n${profile.systemDirective}`
+      : safeSystemBase;
 
-    const hasGeminiConfigured = Boolean(
-      (process.env.GEMINI_API_KEY || '').trim() &&
-        process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-    );
+    const hasGeminiConfigured = isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY');
+    const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
     const isCreditOrBillingFailure = (status: number, msg: string) =>
       status === 402 ||
       status === 429 ||
@@ -447,137 +664,43 @@ app.post('/api/chat', async (req, res) => {
     if (provider !== 'gemini' && provider !== 'nexora') {
       let providerSent = false;
       try {
-        if (provider === 'openai') {
-          const key = (process.env.OPENAI_API_KEY || '').trim();
-          if (!key) {
-            res.write(
-              `data: ${JSON.stringify({
-                status: 403,
-                error:
-                  'OPENAI_API_KEY is not configured in Settings > Secrets. Switch to Google Gemini (Ready) or add OPENAI_API_KEY to use ChatGPT models.',
-              })}\n\n`
-            );
-            res.end();
-            return;
+        const nativeCfg = getNativeEndpointConfig(profile);
+        if (nativeCfg) {
+          if (nativeCfg.kind === 'anthropic') {
+            await streamAnthropicChat({
+              apiKey: nativeCfg.apiKey,
+              model: nativeCfg.model,
+              systemInstruction: safeSystem,
+              messages,
+              onToken: (text) => {
+                providerSent = true;
+                res.write(`data: ${JSON.stringify({ text })}\n\n`);
+              },
+            });
+          } else {
+            await streamOpenAICompatibleChat({
+              url: nativeCfg.url,
+              apiKey: nativeCfg.apiKey,
+              model: nativeCfg.model,
+              systemInstruction: safeSystem,
+              messages,
+              extraHeaders: nativeCfg.extraHeaders,
+              onToken: (text) => {
+                providerSent = true;
+                res.write(`data: ${JSON.stringify({ text })}\n\n`);
+              },
+            });
           }
-          const deprecatedOpenAiMap: Record<string, string> = {
-            'o3-mini': 'gpt-5-mini',
-            'o4-mini': 'gpt-5-mini',
-          };
-          const primaryOpenAiModel = deprecatedOpenAiMap[modelId || ''] || modelId || 'gpt-4o';
-          const openAiCandidates =
-            primaryOpenAiModel === 'gpt-4o-mini'
-              ? ['gpt-4o-mini']
-              : [primaryOpenAiModel, 'gpt-4o-mini'];
-
-          let lastOpenAiErr: unknown = null;
-          for (const oaModel of openAiCandidates) {
-            try {
-              await streamOpenAICompatibleChat({
-                url: 'https://api.openai.com/v1/chat/completions',
-                apiKey: key,
-                model: oaModel,
-                systemInstruction: safeSystem,
-                messages,
-                onToken: (text) => {
-                  providerSent = true;
-                  res.write(`data: ${JSON.stringify({ text })}\n\n`);
-                },
-              });
-              lastOpenAiErr = null;
-              break;
-            } catch (oaErr) {
-              lastOpenAiErr = oaErr;
-              const { status, message } = extractErrorInfo(oaErr);
-              const isModelError =
-                status === 404 ||
-                (status === 400 && /deprecated|not found|does not exist/i.test(message));
-              if (providerSent || status === 401 || status === 403 || !isModelError) {
-                throw oaErr;
-              }
-            }
-          }
-          if (lastOpenAiErr) throw lastOpenAiErr;
-
           res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
           res.end();
           return;
         }
 
-        if (provider === 'anthropic') {
-          const key = (process.env.ANTHROPIC_API_KEY || '').trim();
-          if (!key) {
-            res.write(
-              `data: ${JSON.stringify({
-                status: 403,
-                error:
-                  'ANTHROPIC_API_KEY is not configured in Settings > Secrets. Switch to Google Gemini (Ready) or add ANTHROPIC_API_KEY to use Claude models.',
-              })}\n\n`
-            );
-            res.end();
-            return;
-          }
-          await streamAnthropicChat({
-            apiKey: key,
-            model: modelId || 'claude-sonnet-4-20250514',
-            systemInstruction: safeSystem,
-            messages,
-            onToken: (text) => {
-              providerSent = true;
-              res.write(`data: ${JSON.stringify({ text })}\n\n`);
-            },
-          });
-          res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
-          res.end();
-          return;
-        }
-
-        if (provider === 'deepseek') {
-          const key = (process.env.DEEPSEEK_API_KEY || '').trim();
-          if (!key) {
-            res.write(
-              `data: ${JSON.stringify({
-                status: 403,
-                error:
-                  'DEEPSEEK_API_KEY is not configured in Settings > Secrets. Switch to Google Gemini (Ready) or add DEEPSEEK_API_KEY to use DeepSeek models.',
-              })}\n\n`
-            );
-            res.end();
-            return;
-          }
-          await streamOpenAICompatibleChat({
-            url: 'https://api.deepseek.com/chat/completions',
-            apiKey: key,
-            model: modelId || 'deepseek-chat',
-            systemInstruction: safeSystem,
-            messages,
-            onToken: (text) => {
-              providerSent = true;
-              res.write(`data: ${JSON.stringify({ text })}\n\n`);
-            },
-          });
-          res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
-          res.end();
-          return;
-        }
-
-        if (provider === 'openrouter') {
-          const key = (process.env.OPENROUTER_API_KEY || '').trim();
-          if (!key) {
-            res.write(
-              `data: ${JSON.stringify({
-                status: 403,
-                error:
-                  'OPENROUTER_API_KEY is not configured in Settings > Secrets. Switch to Google Gemini (Ready) or add OPENROUTER_API_KEY to use Grok, Llama, Mistral & Qwen.',
-              })}\n\n`
-            );
-            res.end();
-            return;
-          }
+        if (openRouterKey && profile.openRouterModel) {
           await streamOpenAICompatibleChat({
             url: 'https://openrouter.ai/api/v1/chat/completions',
-            apiKey: key,
-            model: modelId || 'meta-llama/llama-3.3-70b-instruct',
+            apiKey: openRouterKey,
+            model: profile.openRouterModel,
             systemInstruction: safeSystem,
             messages,
             extraHeaders: { 'X-Title': 'NEXORA AI' },
@@ -590,6 +713,18 @@ app.post('/api/chat', async (req, res) => {
           res.end();
           return;
         }
+
+        if (!hasGeminiConfigured) {
+          res.write(
+            `data: ${JSON.stringify({
+              status: 403,
+              error: `Add GEMINI_API_KEY or ${profile.label}'s provider key in Settings > Secrets.`,
+            })}\n\n`
+          );
+          res.end();
+          return;
+        }
+        // Adaptive routing to Gemini engine with model specialization profile below
       } catch (providerErr) {
         const { status, message } = extractErrorInfo(providerErr);
         if (
@@ -603,14 +738,14 @@ app.post('/api/chat', async (req, res) => {
       }
     }
 
-    // Default (or credit-exhausted fallback): Google Gemini (gemini-4-hydrogen <-> gemini-3.1-flash-lite)
+    // Default (or adaptive routed / credit fallback): Google Gemini with model profile
     const ai = getGeminiClient();
-    const geminiModel =
-      modelId === 'gemini-3.1-flash-lite' ? 'gemini-3.1-flash-lite' : TEXT_MODEL;
     const geminiCandidates =
-      geminiModel === 'gemini-3.1-flash-lite'
-        ? ['gemini-3.1-flash-lite', TEXT_MODEL]
-        : [TEXT_MODEL, 'gemini-3.1-flash-lite'];
+      provider === 'gemini'
+        ? modelId === 'gemini-3.1-flash-lite'
+          ? ['gemini-3.1-flash-lite', TEXT_MODEL]
+          : [TEXT_MODEL, 'gemini-3.1-flash-lite']
+        : profile.geminiCandidates;
 
     const contents = messages.map((msg) => {
       const parts: Array<
@@ -659,7 +794,14 @@ app.post('/api/chat', async (req, res) => {
               config: {
                 systemInstruction: safeSystem,
                 ...(candidateModel === TEXT_MODEL
-                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                  ? {
+                      thinkingConfig: {
+                        thinkingLevel:
+                          provider !== 'gemini' && provider !== 'nexora'
+                            ? profile.thinkingLevel
+                            : ThinkingLevel.LOW,
+                      },
+                    }
                   : {}),
               },
             }),
@@ -862,25 +1004,36 @@ app.post('/api/youtube', async (req, res) => {
 // 4. Coding Assistant
 app.post('/api/coding', async (req, res) => {
   try {
-    const ai = getGeminiClient();
     const {
       language = 'Python',
       mode = 'Generate Code',
       prompt = '',
       code = '',
       outputLanguage = 'English',
+      modelId = 'claude-sonnet-4-20250514',
+      provider = 'anthropic',
     } = req.body as {
       language: string;
       mode: string;
       prompt: string;
       code?: string;
       outputLanguage?: string;
+      modelId?: string;
+      provider?: AiProviderId;
     };
 
     if (!prompt.trim() && !code.trim()) {
       res.status(400).json({ error: 'Please describe what to build or paste code to inspect.' });
       return;
     }
+
+    const profile = resolveModelExecutionProfile(provider, modelId);
+    const systemInstruction = [
+      'You are NEXORA AI Principal Software & Game Engineer. Write complete, bug-free, production-quality multi-file code (never stubs, never HTML/CSS-only when JS logic is needed) with clear fenced Markdown code blocks.',
+      profile.systemDirective,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     const fullPrompt = [
       `Target Language / Stack: ${language}`,
@@ -895,21 +1048,83 @@ app.post('/api/coding', async (req, res) => {
       .filter(Boolean)
       .join('\n\n');
 
-    const response = await generateContentWithFallback((modelName) =>
-      ai.models.generateContent({
-        model: modelName,
-        contents: fullPrompt,
-        config: {
-          systemInstruction:
-            'You are NEXORA AI Principal Software & Game Engineer. Write complete, bug-free, production-quality multi-file code (never stubs, never HTML/CSS-only when JS logic is needed) with clear fenced Markdown code blocks.',
-          ...(modelName === TEXT_MODEL
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
-            : {}),
-        },
-      })
+    const nativeCfg = getNativeEndpointConfig(profile);
+    const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
+    if (nativeCfg) {
+      try {
+        let collected = '';
+        if (nativeCfg.kind === 'anthropic') {
+          await streamAnthropicChat({
+            apiKey: nativeCfg.apiKey,
+            model: nativeCfg.model,
+            systemInstruction,
+            messages: [{ role: 'user', content: fullPrompt }],
+            onToken: (t) => {
+              collected += t;
+            },
+          });
+        } else {
+          await streamOpenAICompatibleChat({
+            url: nativeCfg.url,
+            apiKey: nativeCfg.apiKey,
+            model: nativeCfg.model,
+            systemInstruction,
+            messages: [{ role: 'user', content: fullPrompt }],
+            extraHeaders: nativeCfg.extraHeaders,
+            onToken: (t) => {
+              collected += t;
+            },
+          });
+        }
+        if (collected.trim()) {
+          res.json({ result: collected, model: profile.label });
+          return;
+        }
+      } catch {
+        // Fall through to OpenRouter / Gemini adaptive engine
+      }
+    }
+
+    if (openRouterKey && profile.openRouterModel) {
+      try {
+        let collected = '';
+        await streamOpenAICompatibleChat({
+          url: 'https://openrouter.ai/api/v1/chat/completions',
+          apiKey: openRouterKey,
+          model: profile.openRouterModel,
+          systemInstruction,
+          messages: [{ role: 'user', content: fullPrompt }],
+          extraHeaders: { 'X-Title': 'NEXORA AI' },
+          onToken: (t) => {
+            collected += t;
+          },
+        });
+        if (collected.trim()) {
+          res.json({ result: collected, model: profile.label });
+          return;
+        }
+      } catch {
+        // Fall through to Gemini adaptive engine
+      }
+    }
+
+    const ai = getGeminiClient();
+    const response = await generateContentWithFallback(
+      (modelName) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents: fullPrompt,
+          config: {
+            systemInstruction,
+            ...(modelName === TEXT_MODEL
+              ? { thinkingConfig: { thinkingLevel: profile.thinkingLevel } }
+              : {}),
+          },
+        }),
+      profile.geminiCandidates[0]
     );
 
-    res.json({ result: response.text || '' });
+    res.json({ result: response.text || '', model: profile.label });
   } catch (err) {
     const info = extractErrorInfo(err);
     res.status(info.status).json({ error: info.message });
@@ -2556,11 +2771,15 @@ app.post('/api/game-director', async (req, res) => {
     cameraView = 'Auto',
     difficulty = 'Balanced',
     previousState = null,
+    modelId = 'muranyi-3.2',
+    provider = 'muranyi',
   } = req.body as {
     prompt?: string;
     cameraView?: string;
     difficulty?: string;
     previousState?: Record<string, unknown> | null;
+    modelId?: string;
+    provider?: AiProviderId;
   };
 
   const cleanPrompt = (prompt || '').trim();
@@ -2572,10 +2791,12 @@ app.post('/api/game-director', async (req, res) => {
   const normalizedDiff: 'Relaxed' | 'Balanced' | 'Hardcore' =
     difficulty === 'Relaxed' || difficulty === 'Hardcore' ? difficulty : 'Balanced';
   const baseParsed = parseUniversalPrompt(cleanPrompt, 'threejs', 'game', normalizedDiff);
+  const profile = resolveModelExecutionProfile(provider, modelId);
 
   try {
     const ai = getGeminiClient();
     const systemPrompt = `You are the Lead 3D Game & World Director for an ultra-realistic, 100% procedural Three.js PBR engine.
+${profile.systemDirective}
 Interpret the user's prompt in ANY language (English, Hindi, Hinglish, Spanish, French, Arabic, Japanese, etc.) and output ONLY a compact JSON blueprint choosing the ideal AAA 3D world configuration.
 
 ALLOWED ENUMS:
@@ -2600,7 +2821,7 @@ RULES:
         })}\nUser Request (${cameraView}, ${normalizedDiff}): ${cleanPrompt}`
       : `New 3D Request (${cameraView}, ${normalizedDiff}): ${cleanPrompt}`;
 
-    const candidates = [TEXT_MODEL, 'gemini-3.1-flash-lite'];
+    const candidates = profile.geminiCandidates;
     let rawJsonText = '';
 
     for (const model of candidates) {
@@ -2614,7 +2835,7 @@ RULES:
             abortSignal: AbortSignal.timeout(14000),
             maxOutputTokens: 1024,
             ...(model === TEXT_MODEL
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              ? { thinkingConfig: { thinkingLevel: profile.thinkingLevel === ThinkingLevel.HIGH ? ThinkingLevel.MEDIUM : profile.thinkingLevel } }
               : {}),
           },
         });
@@ -2718,6 +2939,8 @@ app.post('/api/game', async (req, res) => {
     engine: rawEngine = 'auto',
     creationKind: rawCreationKind = 'auto',
     speedMode = 'quality',
+    modelId = 'muranyi-3.2',
+    provider = 'muranyi',
     stream = false,
   } = req.body as {
     prompt?: string;
@@ -2729,6 +2952,8 @@ app.post('/api/game', async (req, res) => {
     engine?: GameTargetEngine | 'auto';
     creationKind?: StudioCreationMode | 'auto';
     speedMode?: 'fast' | 'quality';
+    modelId?: string;
+    provider?: AiProviderId;
     stream?: boolean;
   };
 
@@ -2761,7 +2986,8 @@ app.post('/api/game', async (req, res) => {
 
   try {
     const ai = getGeminiClient();
-    const isFastMode = speedMode === 'fast';
+    const profile = resolveModelExecutionProfile(provider, modelId);
+    const isFastMode = speedMode === 'fast' || profile.modelId === 'muranyi-fast';
     const hasCustomAtmosphere = Boolean(atmosphere && atmosphere !== 'Auto');
     const fallbackTitle =
       parsedIntent.title ||
@@ -2774,11 +3000,14 @@ app.post('/api/game', async (req, res) => {
             ? '3D Cinematic Scene'
             : '3D Arena Game');
 
-    const modelCandidates = [TEXT_MODEL, 'gemini-3.1-flash-lite'];
-    const thinkingLevel = ThinkingLevel.LOW;
+    const modelCandidates = isFastMode
+      ? ['gemini-3.1-flash-lite', TEXT_MODEL]
+      : profile.geminiCandidates;
+    const thinkingLevel = isFastMode ? ThinkingLevel.LOW : profile.thinkingLevel;
     const timeoutMs = isFastMode ? 28000 : 38000;
     const maxOutputTokens = 16384;
     const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
+    const nativeStudioCfg = getNativeEndpointConfig(profile);
 
     /* ---------- NON-WEB ENGINES: UNITY C# | ROBLOX LUAU | BLENDER PYTHON ---------- */
     if (targetEngine === 'unity' || targetEngine === 'roblox' || targetEngine === 'blender') {
@@ -3010,6 +3239,17 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
     let systemInstruction = '';
     let userPrompt = '';
 
+    const wants3dShowcaseWeb =
+      targetEngine === 'webapp' &&
+      !(parsedIntent.isFullStack || parsedIntent.subArchetype === 'fullstack_app') &&
+      (parsedIntent.subArchetype === 'portfolio_site' ||
+        /\b(3d|sketchfab|showcase|configurator|supercar|hypercar|automotive|luxury|watch|sneaker|shoe|headphone|furniture|architecture|vehicle|car|showroom)\b/i.test(
+          cleanPrompt
+        )) &&
+      !/\b(calculator|timer|stopwatch|bmi|emi|loan|todo|kanban|password|converter|clock|weather|typing|quiz|tic tac|memory match)\b/i.test(
+        cleanPrompt
+      );
+
     if (targetEngine === 'webapp') {
       const isFullStackReq = Boolean(parsedIntent.isFullStack || parsedIntent.subArchetype === 'fullstack_app');
       /* ---------- BESPOKE MULTI-FILE WEBSITE / FULL-STACK EXPRESS+SQLITE WEB APP ---------- */
@@ -3052,8 +3292,12 @@ STRICT OUTPUT CONTRACT:
 (COMPLETE, rich working JavaScript logic powering every button, mobile drawer, theme toggle, category tabs, cart/drawer state, search filter, toast notifications, calculations, Canvas charts/art, Web Audio synth, and validated form submissions — NEVER leave HTML/CSS without real JavaScript!)
 Optional helper modules under src/*.js if helpful, linked via <script> or type="module".
 3. VISUAL & DESIGN DISCIPLINE (ZERO GENERIC PLACEHOLDERS):
-   - NEVER use external image URLs (unsplash/picsum/placeholder), generic metric box boilerplate, or banned fonts (Inter/Geist/Space Grotesk/Roboto). Generate all hero artwork, icons, and product illustrations directly as crisp inline SVGs, CSS gradients, or Canvas artwork.
-   - Zero unclickable dead buttons, zero System Logs, zero TODO comments.
+    - NEVER use external image URLs (unsplash/picsum/placeholder), blank square placeholder SVGs, generic metric box boilerplate, or banned fonts (Inter/Geist/Space Grotesk/Roboto). Generate all hero artwork, icons, and product illustrations directly as crisp inline SVGs, CSS gradients, or Canvas artwork.${
+        wants3dShowcaseWeb
+          ? `
+   - REQUIRED 3D SKETCHFAB SHOWCASE STAGE: Include an interactive Three.js 3D turntable hero viewer with <canvas id="nx-showcase-canvas" class="nx-inline-3d"> inside the hero panel, importmap for three@0.160.0 + OrbitControls + RoomEnvironment + GLTFLoader + DRACOLoader, procedural PBR fallback hero sculpture/vehicle, and window.addEventListener('message', ...) listening for NEXORA_INJECT_GLB_ASSETS / NEXORA_INJECT_GLB_SLOT (plus window.parent.postMessage({ type: 'NEXORA_REQUEST_GLB_ASSETS' }, '*')) so downloaded Sketchfab .GLB models render live.`
+          : ''
+      }
 4. REAL INTERACTIVITY:
    - Guard all DOM queries and wrap localStorage/sessionStorage reads/writes in try/catch, and NEVER use inline onclick="..." attributes in template strings (attach listeners via addEventListener in src/app.js) so there are ZERO runtime console errors.`;
 
@@ -3076,7 +3320,7 @@ Remember: Emit === FILE: index.html ===, === FILE: styles/main.css ===, === FILE
           : `Design and build a complete, bespoke, deeply interactive multi-file website / web application for:
 USER REQUEST: "${cleanPrompt}"
 DETECTED INTENT: ${parsedIntent.subArchetype} (${parsedIntent.title})
-ATMOSPHERE: ${atmosphereInstruction}
+ATMOSPHERE: ${atmosphereInstruction}${wants3dShowcaseWeb ? '\nIMPORTANT: Embed <canvas id="nx-showcase-canvas" class="nx-inline-3d"> with Three.js GLTFLoader/DRACOLoader + NEXORA_INJECT_GLB_ASSETS support for live Sketchfab 3D model mounting.' : ''}
 Remember: Emit === FILE: index.html ===, === FILE: styles/main.css ===, and complete interactive JavaScript in === FILE: src/app.js === (plus optional src/*.js modules). Never omit working JS logic.`;
     } else if (targetEngine === 'canvas2d') {
       /* ---------- BESPOKE MULTI-FILE HTML5 2D ARCADE GAME ---------- */
@@ -3117,7 +3361,7 @@ Remember: Emit === FILE: index.html ===, === FILE: styles/arcade.css ===, and co
 STRICT OUTPUT CONTRACT:
 1. Output ONLY a single complete runnable HTML5 document starting with <!DOCTYPE html> and ending with </html>. Zero prose or markdown fences.
 2. Include <title>Short Project Name</title> and <!-- SUMMARY: 1 concise sentence describing ${targetMode === 'video3d' ? '3D animation scene/camera' : 'gameplay, characters, and world'} --> inside <head>.
-3. Load Three.js strictly via this importmap in <head> (100% unified procedural assets — ZERO external image, audio, Sketchfab, or GLTF/GLB URLs!):
+3. Load Three.js via this importmap in <head> (supports both procedural PBR geometry and Sketchfab GLTF/DRACO .GLB slot injection via postMessage):
 <script type="importmap">
 {
   "imports": {
@@ -3127,14 +3371,16 @@ STRICT OUTPUT CONTRACT:
 }
 </script>
 Place your script at the VERY END of <body> inside <script type="module"> ... </script> (CRITICAL: always type="module"!).
-Import ONLY valid r170 modules:
+Import valid r170 modules:
   import * as THREE from 'three';
   import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+  import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+  import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
   import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
   import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
   import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
   import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-(NEVER import GLTFLoader, DRACOLoader, or three/addons/audio/AudioContext.js; use window.AudioContext || window.webkitAudioContext.)
+(NEVER import three/addons/audio/AudioContext.js; use window.AudioContext || window.webkitAudioContext.)
 NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).appendChild — ALWAYS mount the renderer canvas directly via:
   document.body.appendChild(renderer.domElement);
 
@@ -3176,7 +3422,7 @@ NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).
 
       userPrompt = isRefinement
         ? `Modify the existing ultra-realistic Three.js 3D HTML ${targetMode === 'video3d' ? 'animation' : 'game'} below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}). ${atmosphereInstruction}
-Ensure <script type="module">, 100% procedural PBR assets (zero external/Sketchfab URLs), document.body.appendChild(renderer.domElement), articulated hierarchical THREE.Group rigs (pelvis/shoulder/elbow/thigh/knee), grounded radial contact shadows, seamless fBm CanvasTexture ground, EffectComposer + UnrealBloomPass + OutputPass, right-half touch-drag camera orbit, hit-stop frames, icon-only top-right HUD SVG buttons, non-overlapping bottom-right action arc & prompt-toast, zero backdrop-filter, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
+Ensure <script type="module">, GLTFLoader/DRACOLoader + procedural PBR fallbacks, document.body.appendChild(renderer.domElement), articulated hierarchical THREE.Group rigs (pelvis/shoulder/elbow/thigh/knee), grounded radial contact shadows, seamless fBm CanvasTexture ground, EffectComposer + UnrealBloomPass + OutputPass, right-half touch-drag camera orbit, hit-stop frames, icon-only top-right HUD SVG buttons, non-overlapping bottom-right action arc & prompt-toast, zero backdrop-filter, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
 
 EXISTING HTML:
 ${previousHtml.slice(0, 42000)}`
@@ -3186,7 +3432,7 @@ CAMERA: ${cameraView} | ${atmosphereInstruction} | TUNING: ${difficulty}
 
 Mandatory checklist:
 - <script type="module"> at end of <body>, renderer.setSize(innerWidth, innerHeight), document.body.appendChild(renderer.domElement)
-- 100% procedural PBR geometry & CanvasTextures (ZERO Sketchfab/GLTF/external URLs!)
+- Support GLTFLoader + DRACOLoader Sketchfab GLB slot swap via window.addEventListener('message', ...) NEXORA_INJECT_GLB_ASSETS alongside procedural PBR geometry fallbacks
 - Articulated hero/actors/vehicles in root THREE.Group at y=0 (pelvis/shoulder/elbow/thigh/knee joints, animated limbs/wheels, grounded soft contact shadow discs)
 - Rich thematic environment matching "${cleanPrompt}" (trimmed stepped buildings, foliage, mountain horizon, roads/arenas, practical lights, collectibles, interactive mechanics)
 - Seamless fBm CanvasTexture ground + RoomEnvironment PMREM + EffectComposer/UnrealBloomPass/OutputPass + ACESFilmicToneMapping (exposure 0.92)
@@ -3255,6 +3501,10 @@ Start immediately with <!DOCTYPE html>.`;
           if (!hasSql || !hasServer || !/<canvas/i.test(repairedHtml) || !/data-theme/i.test(repairedHtml)) {
             return null;
           }
+        } else if (wants3dShowcaseWeb) {
+          if (!repairedHtml.includes('nx-inline-3d') || !repairedHtml.includes('NEXORA_INJECT_GLB_ASSETS')) {
+            return null;
+          }
         }
 
         const modular = ensureModularProjectFiles(
@@ -3300,6 +3550,9 @@ Start immediately with <!DOCTYPE html>.`;
           }
         }
         if (candidateHtml.length < 600 || totalInlineJs < 120) return null;
+        if (wants3dShowcaseWeb && (!candidateHtml.includes('nx-inline-3d') || !candidateHtml.includes('NEXORA_INJECT_GLB_ASSETS'))) {
+          return null;
+        }
       }
 
       const meta = extractServerGameMeta(candidateHtml, fallbackTitle);
@@ -3325,46 +3578,87 @@ Start immediately with <!DOCTYPE html>.`;
       res.flushHeaders?.();
       sseStarted = true;
 
+      if (profile.systemDirective) {
+        systemInstruction = `${systemInstruction}\n\n${profile.systemDirective}`;
+      }
+
       let parsedWebOutput: ReturnType<typeof parseAndValidateWebProject> = null;
       let lastErr: unknown = null;
 
-      for (const candidateModel of modelCandidates) {
+      if (nativeStudioCfg) {
         let rawBuffer = '';
-        let sentAny = false;
         try {
-          const genStream = await ai.models.generateContentStream({
-            model: candidateModel,
-            contents: userPrompt,
-            config: {
-              abortSignal: AbortSignal.timeout(timeoutMs),
-              maxOutputTokens,
+          if (nativeStudioCfg.kind === 'anthropic') {
+            await streamAnthropicChat({
+              apiKey: nativeStudioCfg.apiKey,
+              model: nativeStudioCfg.model,
               systemInstruction,
-              ...(candidateModel === TEXT_MODEL
-                ? { thinkingConfig: { thinkingLevel } }
-                : {}),
-            },
-          });
-
-          for await (const chunk of genStream) {
-            const text = chunk.text;
-            if (text) {
-              sentAny = true;
-              rawBuffer += text;
-              sendSse({ text });
-            }
+              messages: [{ role: 'user', content: userPrompt }],
+              onToken: (text) => {
+                rawBuffer += text;
+                sendSse({ text });
+              },
+            });
+          } else {
+            await streamOpenAICompatibleChat({
+              url: nativeStudioCfg.url,
+              apiKey: nativeStudioCfg.apiKey,
+              model: nativeStudioCfg.model,
+              systemInstruction,
+              messages: [{ role: 'user', content: userPrompt }],
+              extraHeaders: nativeStudioCfg.extraHeaders,
+              onToken: (text) => {
+                rawBuffer += text;
+                sendSse({ text });
+              },
+            });
           }
-
           const candidate = parseAndValidateWebProject(rawBuffer);
-          if (candidate) {
-            parsedWebOutput = candidate;
-            break;
-          }
-          if (!sentAny) continue;
-        } catch (err) {
-          lastErr = err;
-          const { status } = extractErrorInfo(err);
-          if (status === 401 || status === 403) {
-            throw err;
+          if (candidate) parsedWebOutput = candidate;
+        } catch (nativeErr) {
+          lastErr = nativeErr;
+        }
+      }
+
+      if (!parsedWebOutput) {
+        for (const candidateModel of modelCandidates) {
+          let rawBuffer = '';
+          let sentAny = false;
+          try {
+            const genStream = await ai.models.generateContentStream({
+              model: candidateModel,
+              contents: userPrompt,
+              config: {
+                abortSignal: AbortSignal.timeout(timeoutMs),
+                maxOutputTokens,
+                systemInstruction,
+                ...(candidateModel === TEXT_MODEL
+                  ? { thinkingConfig: { thinkingLevel } }
+                  : {}),
+              },
+            });
+
+            for await (const chunk of genStream) {
+              const text = chunk.text;
+              if (text) {
+                sentAny = true;
+                rawBuffer += text;
+                sendSse({ text });
+              }
+            }
+
+            const candidate = parseAndValidateWebProject(rawBuffer);
+            if (candidate) {
+              parsedWebOutput = candidate;
+              break;
+            }
+            if (!sentAny) continue;
+          } catch (err) {
+            lastErr = err;
+            const { status } = extractErrorInfo(err);
+            if (status === 401 || status === 403) {
+              throw err;
+            }
           }
         }
       }
@@ -3375,7 +3669,7 @@ Start immediately with <!DOCTYPE html>.`;
           await streamOpenAICompatibleChat({
             url: 'https://openrouter.ai/api/v1/chat/completions',
             apiKey: openRouterKey,
-            model: 'meta-llama/llama-3.3-70b-instruct',
+            model: profile.openRouterModel || 'meta-llama/llama-3.3-70b-instruct',
             systemInstruction,
             messages: [{ role: 'user', content: userPrompt }],
             extraHeaders: { 'X-Title': 'NEXORA AI' },
@@ -4175,7 +4469,9 @@ async function resolveBestFreeSketchfabModel(
     .filter((entry) => entry.score > -100)
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
-      return (a.item.vertexCount || 40_000) - (b.item.vertexCount || 40_000);
+      const distA = Math.abs((a.item.vertexCount || 15_000) - 15_000);
+      const distB = Math.abs((b.item.vertexCount || 15_000) - 15_000);
+      return distA - distB;
     })
     .map((entry) => entry.item);
 
@@ -4446,6 +4742,7 @@ app.get('/api/assets/sketchfab/:uid/download', async (req, res) => {
     cacheGlbBinary(uid, buffer);
     res.setHeader('Content-Type', 'model/gltf-binary');
     res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('Access-Control-Allow-Origin', '*');
     res.send(buffer);
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -4585,6 +4882,8 @@ app.get('/api/assets/proxy-model', async (req, res) => {
     res.status(info.status).json({ error: info.message });
   }
 });
+
+registerCreditAndAdminRoutes(app);
 
 app.use('/api', (req, res) => {
   res.status(404).json({

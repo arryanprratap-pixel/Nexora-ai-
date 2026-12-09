@@ -1,0 +1,115 @@
+import type { GameTargetEngine, ToolId } from '../types/nexora';
+
+/**
+ * Credits are stored in integer tenths so fractional chat costs (0.1 credit per chat =
+ * 10 credits for 100 chats) never suffer IEEE-754 floating-point drift.
+ */
+export const STARTER_CREDIT_TENTHS = 150; // 15.0 starter credits
+export const CHAT_COST_TENTHS = 1; // 0.1 credit per chat/text AI request -> 10 credits = 100 chats
+export const APP_GEN_COST_TENTHS = 50; // 5.0 credits per app/game/website/3D generation or upgrade
+export const IMAGE_GEN_COST_TENTHS = 20; // 2.0 credits per AI image generation
+export const VIDEO_GEN_COST_TENTHS = 50; // 5.0 credits per AI video generation
+
+export interface CreditPack {
+  id: string;
+  credits: number;
+  priceInr: number;
+  label: string;
+  highlight: string;
+}
+
+export const CREDIT_PACKS: CreditPack[] = [
+  {
+    id: 'pack_10',
+    credits: 10,
+    priceInr: 2,
+    label: '10 Credits',
+    highlight: '₹2 · 100 Chats or 2 App Builds',
+  },
+  {
+    id: 'pack_25',
+    credits: 25,
+    priceInr: 5,
+    label: '25 Credits',
+    highlight: '₹5 · 250 Chats or 5 App Builds',
+  },
+  {
+    id: 'pack_50',
+    credits: 50,
+    priceInr: 10,
+    label: '50 Credits',
+    highlight: '₹10 · 500 Chats or 10 App Builds',
+  },
+  {
+    id: 'pack_100',
+    credits: 100,
+    priceInr: 20,
+    label: '100 Credits',
+    highlight: '₹20 · 1,000 Chats or 20 App Builds',
+  },
+];
+
+export const EXEMPT_TOOLS = new Set<ToolId>(['editor', 'prisma3d', 'history', 'admin']);
+
+export function getToolCreditCostTenths(
+  tool: ToolId,
+  options?: { engine?: GameTargetEngine | 'auto' }
+): number {
+  if (EXEMPT_TOOLS.has(tool)) {
+    return 0;
+  }
+  if (tool === 'game') {
+    // Blender 3D scripts inside Game Studio are exempt along with Prisma / Blender 3D & Editing Studio
+    if (options?.engine === 'blender') {
+      return 0;
+    }
+    return APP_GEN_COST_TENTHS;
+  }
+  if (tool === 'video') {
+    return VIDEO_GEN_COST_TENTHS;
+  }
+  if (tool === 'image') {
+    return IMAGE_GEN_COST_TENTHS;
+  }
+  // Chat + Coding + Homework + Story + YouTube + Translator + Summarizer + TTS + Voice + Brainstorming
+  return CHAT_COST_TENTHS;
+}
+
+export function formatCredits(creditTenths: number): string {
+  const safe = Math.max(0, Math.round(Number(creditTenths) || 0));
+  if (safe % 10 === 0) {
+    return String(safe / 10);
+  }
+  return (safe / 10).toFixed(1);
+}
+
+export function isAccountCurrentlyBanned(
+  banUntil: number | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (banUntil === -1) return true;
+  if (typeof banUntil === 'number' && banUntil > nowMs) return true;
+  return false;
+}
+
+export function formatBanStatusLabel(
+  banUntil: number | null | undefined,
+  banReason?: string,
+  nowMs = Date.now()
+): string {
+  if (banUntil === -1) {
+    return banReason
+      ? `Account permanently suspended (${banReason}).`
+      : 'Account permanently suspended by Admin.';
+  }
+  if (typeof banUntil === 'number' && banUntil > nowMs) {
+    const formatted = new Date(banUntil).toLocaleString(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+    return banReason
+      ? `Account suspended until ${formatted} (${banReason}).`
+      : `Account suspended until ${formatted}.`;
+  }
+  return '';
+}

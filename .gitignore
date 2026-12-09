@@ -6,3 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
+.nexora-store.json
+.nexora-store.json.tmp
