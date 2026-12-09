@@ -810,12 +810,12 @@ Student: "Sir, jahan kal tha wahin hoga, itna bhaari building kaun utha kar le j
     hinglish: `**Elon Musk** ek famous tech entrepreneur hain jo **SpaceX** (reusable Falcon 9 & Starship rockets), **Tesla** (electric cars aur battery tech), **Neuralink**, aur **xAI** ke CEO/founder hain.`,
   },
   {
-    keywords: ['gta', 'gta 6', 'rockstar', 'open world', 'sketchfab', 'game studio'],
-    match: /\bgta\b|gta\s*6|rockstar games|sketchfab/i,
+    keywords: ['gta', 'gta 6', 'rockstar', 'open world', '3d game', 'game studio'],
+    match: /\bgta\b|gta\s*6|rockstar games/i,
     english: `**Grand Theft Auto (GTA)** is Rockstar Games' open-world action series — **GTA VI** takes players back to Leonida (inspired by Vice City / Florida) with dual protagonists Lucia & Jason.
 
-Right inside **AI 3D Game Studio**, you can type prompts like \`GTA 6 neon vice city police chase\` or \`Ferrari highway racing\` to generate playable 3D worlds with automatic free Sketchfab \`.GLB\` models!`,
-    hinglish: `**GTA 6** Rockstar Games ka upcoming open-world game hai jo Leonida (Vice City / Florida) me set hai! Aur aap **AI 3D Game Studio** tab me \`GTA 6 city\` ya koi bhi 3D game prompt likh kar turant playable 3D game + automatic Sketchfab 3D models chala sakte ho.`,
+Right inside **AI 3D Game Studio**, you can type prompts like \`GTA 6 neon vice city police chase\` or \`Ferrari highway racing\` to generate playable 3D worlds with unified procedural PBR vehicles, articulated character rigs, and responsive mobile controls!`,
+    hinglish: `**GTA 6** Rockstar Games ka upcoming open-world game hai jo Leonida (Vice City / Florida) me set hai! Aur aap **AI 3D Game Studio** tab me \`GTA 6 city\` ya koi bhi 3D game prompt likh kar turant playable 3D game aur procedural PBR 3D world chala sakte ho.`,
   },
   {
     keywords: ['money', 'finance', 'invest', 'investing', 'saving', 'budget', 'rich'],

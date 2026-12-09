@@ -53,11 +53,8 @@ import {
   parseUniversalPrompt,
   synthesizeUniversalProject,
 } from '../utils/universalProjectEngine';
-import { deriveAssetQueriesForState } from '../utils/assetLibraryLogic';
 import {
-  autoResolveFreeSketchfabAssets,
   directThreeJsGame,
-  fetchCachedAssetGlbBuffer,
   streamThreeJsGame,
 } from '../utils/apiClient';
 import { PublishGithubModal } from './PublishGithubModal';
@@ -278,11 +275,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const [isListening, setIsListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [autoAssetInfo, setAutoAssetInfo] = useState<{
-    projectId: string;
-    status: 'idle' | 'resolving' | 'ready' | 'procedural';
-    labels: string[];
-  }>({ projectId: '', status: 'idle', labels: [] });
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const handledLaunchRef = useRef<number>(0);
@@ -290,12 +282,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
   const buildAbortRef = useRef<AbortController | null>(null);
   const buildTimerRef = useRef<number | null>(null);
-  const autoAssetsRef = useRef<{
-    projectId: string;
-    items: Array<{ slot: string; name: string; buffer: ArrayBuffer }>;
-  }>({ projectId: '', items: [] });
-  const ackedSlotsRef = useRef<Set<string>>(new Set());
-  const autoAssetReqRef = useRef<number>(0);
 
   // Sync when opening a specific project from Creation History
   useEffect(() => {
@@ -415,54 +401,8 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [isFullscreen, showStylePopover]);
 
-  const pushSingleGlbToIframe = (
-    expectedProjectId: string,
-    item: { slot: string; name: string; buffer: ArrayBuffer }
-  ) => {
-    const win = previewIframeRef.current?.contentWindow;
-    if (!win || autoAssetsRef.current.projectId !== expectedProjectId) return;
-    if (ackedSlotsRef.current.has(item.slot)) return;
-    try {
-      const copy = item.buffer.slice(0);
-      win.postMessage(
-        { type: 'NEXORA_LOAD_GLB', slot: item.slot, name: item.name, buffer: copy },
-        '*',
-        [copy]
-      );
-    } catch {
-      // Ignore while iframe script initializes; NEXORA_GAME_READY retries cleanly
-    }
-  };
-
-  const pushAutoGlbsToIframe = (expectedProjectId?: string) => {
-    const win = previewIframeRef.current?.contentWindow;
-    const bundle = autoAssetsRef.current;
-    if (!win || !bundle.projectId) return;
-    if (expectedProjectId && bundle.projectId !== expectedProjectId) return;
-    if (bundle.items.length > 0) {
-      for (const item of bundle.items) {
-        pushSingleGlbToIframe(bundle.projectId, item);
-      }
-      try {
-        win.postMessage({ type: 'NEXORA_ASSETS_ACK' }, '*');
-      } catch {}
-    }
-  };
-
   useEffect(() => {
-    const onMessage = (ev: MessageEvent) => {
-      if (!ev.data) return;
-      if (ev.data.type === 'NEXORA_GAME_READY') {
-        pushAutoGlbsToIframe();
-      } else if (ev.data.type === 'NEXORA_GLB_RESULT' && typeof ev.data.slot === 'string') {
-        if (ev.data.ok) {
-          ackedSlotsRef.current.add(ev.data.slot);
-        }
-      }
-    };
-    window.addEventListener('message', onMessage);
     return () => {
-      window.removeEventListener('message', onMessage);
       recognitionRef.current?.stop();
       buildAbortRef.current?.abort();
       if (buildTimerRef.current !== null) {
@@ -471,94 +411,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       }
     };
   }, []);
-
-  const triggerAutoSketchfabForProject = async (proj: GeneratedGameProject) => {
-    const eng = proj.engine || 'threejs';
-    if (
-      (eng !== 'threejs' && eng !== 'blender') ||
-      !proj.projectState ||
-      !proj.html.includes('NEXORA_LOAD_GLB')
-    ) {
-      autoAssetsRef.current = { projectId: proj.id, items: [] };
-      ackedSlotsRef.current.clear();
-      setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
-      return;
-    }
-
-    const slots = deriveAssetQueriesForState(proj.projectState);
-    if (slots.length === 0) {
-      autoAssetsRef.current = { projectId: proj.id, items: [] };
-      ackedSlotsRef.current.clear();
-      setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
-      return;
-    }
-
-    const reqId = ++autoAssetReqRef.current;
-    autoAssetsRef.current = { projectId: proj.id, items: [] };
-    ackedSlotsRef.current.clear();
-    setAutoAssetInfo({ projectId: proj.id, status: 'resolving', labels: [] });
-
-    try {
-      const res = await autoResolveFreeSketchfabAssets(slots);
-      if (autoAssetReqRef.current !== reqId) return;
-      if (!res.configured) {
-        setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
-        return;
-      }
-
-      const entries = Object.entries(res.resolved || {}).filter(
-        (pair): pair is [string, NonNullable<(typeof res.resolved)[keyof typeof res.resolved]>] =>
-          Boolean(pair[1])
-      );
-      if (entries.length === 0) {
-        setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
-        return;
-      }
-
-      const loadedItems: Array<{ slot: string; name: string; buffer: ArrayBuffer }> = [];
-      await Promise.all(
-        entries.map(async ([slot, asset]) => {
-          try {
-            const buffer = await fetchCachedAssetGlbBuffer(asset);
-            if (autoAssetReqRef.current !== reqId) return;
-            const entry = { slot, name: asset.name, buffer };
-            loadedItems.push(entry);
-            autoAssetsRef.current = { projectId: proj.id, items: [...loadedItems] };
-            setAutoAssetInfo({
-              projectId: proj.id,
-              status: 'ready',
-              labels: loadedItems.map((v) => v.name),
-            });
-            pushSingleGlbToIframe(proj.id, entry);
-          } catch {
-            // Skip failed single slot without blocking remaining slots
-          }
-        })
-      );
-
-      if (autoAssetReqRef.current !== reqId) return;
-      if (loadedItems.length === 0) {
-        setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
-        return;
-      }
-      pushAutoGlbsToIframe(proj.id);
-    } catch {
-      if (autoAssetReqRef.current === reqId) {
-        setAutoAssetInfo({ projectId: proj.id, status: 'procedural', labels: [] });
-      }
-    }
-  };
-
-  useEffect(() => {
-    if (!activeProject) return;
-    if (autoAssetsRef.current.projectId !== activeProject.id) {
-      void triggerAutoSketchfabForProject(activeProject);
-    }
-  }, [activeProject?.id]);
-
-  useEffect(() => {
-    ackedSlotsRef.current.clear();
-  }, [restartCounter, deviceMode]);
 
   const handleToggleVoiceInput = () => {
     if (isListening) {
@@ -751,6 +603,27 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         resolvedFiles = aaaRes.files;
         resolvedState = aaaRes.projectState;
         resolvedQuality = aaaRes.quality;
+      } else if (predictedIntent.isFullStack && !baseProject) {
+        const fsRes = synthesizeUniversalProject(
+          {
+            prompt: rawPrompt,
+            engine: chosenEngine,
+            creationKind: chosenMode,
+            difficulty: targetDiff,
+            cameraView: overrideSpec?.cam ?? 'Auto',
+            speedMode: 'quality',
+          },
+          null
+        );
+        resolvedEngine = fsRes.engine;
+        resolvedKind = fsRes.creationKind;
+        resolvedTitle = fsRes.title;
+        resolvedSummary = fsRes.summary;
+        resolvedSetupGuide = fsRes.setupGuide;
+        resolvedHtml = fsRes.html;
+        resolvedFiles = fsRes.files;
+        resolvedState = fsRes.projectState;
+        resolvedQuality = fsRes.quality;
       } else {
         try {
           const aiRes = await streamThreeJsGame(
@@ -786,6 +659,17 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             !validatePlayableGameHtml(candidateHtml).validHtml
           ) {
             throw new Error('AI returned incomplete web HTML.');
+          }
+
+          if (predictedIntent.isFullStack) {
+            const filesList = aiRes.files || [];
+            const hasSql = filesList.some((f) => f.path.toLowerCase().endsWith('.sql'));
+            const hasSrv = filesList.some((f) => /^server\/|^backend\//i.test(f.path));
+            const hasChart = /<canvas/i.test(candidateHtml);
+            const hasTheme = /data-theme/i.test(candidateHtml);
+            if (!hasSql || !hasSrv || !hasChart || !hasTheme) {
+              throw new Error('AI returned incomplete full-stack Express + SQLite build.');
+            }
           }
 
           resolvedTitle = aiRes.title || 'AI Studio Build';
@@ -889,7 +773,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         };
         setProjects((prev) => [updated, ...prev.filter((p) => p.id !== baseProject.id)]);
         setActiveProjectId(updated.id);
-        void triggerAutoSketchfabForProject(updated);
       } else {
         const created: GeneratedGameProject = {
           id: `game_${now}_${Math.random().toString(36).slice(2, 7)}`,
@@ -912,7 +795,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         };
         setProjects((prev) => [created, ...prev]);
         setActiveProjectId(created.id);
-        void triggerAutoSketchfabForProject(created);
       }
 
       setSelectedFileIndex(0);
@@ -1388,25 +1270,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
         {/* Right Contextual Actions */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {studioPane === 'preview' &&
-            activeProject &&
-            (currentEngine === 'threejs' || currentEngine === 'blender') &&
-            autoAssetInfo.projectId === activeProject.id &&
-            (autoAssetInfo.status === 'resolving' ||
-              (autoAssetInfo.status === 'ready' && autoAssetInfo.labels.length > 0)) && (
-              <span
-                title={
-                  autoAssetInfo.status === 'resolving'
-                    ? 'Fetching free Sketchfab 3D models...'
-                    : `Auto-imported Sketchfab 3D: ${autoAssetInfo.labels.join(', ')}`
-                }
-                className="hidden md:inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 max-w-[200px] truncate"
-              >
-                {autoAssetInfo.status === 'resolving'
-                  ? 'Sketchfab 3D...'
-                  : `3D: ${autoAssetInfo.labels[0]}`}
-              </span>
-            )}
           {activeProject && (
             <button
               type="button"
@@ -1770,17 +1633,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                           {projectFiles.length} {projectFiles.length === 1 ? 'file' : 'files'} ·{' '}
                           {activeProject.quality.lineCount} lines
                         </p>
-                        {(currentEngine === 'threejs' || currentEngine === 'blender') &&
-                          autoAssetInfo.projectId === activeProject.id &&
-                          autoAssetInfo.status !== 'idle' && (
-                            <p className="mt-0.5 text-[11px] text-emerald-600 dark:text-emerald-400 truncate">
-                              {autoAssetInfo.status === 'resolving'
-                                ? 'Resolving free 3D assets automatically...'
-                                : autoAssetInfo.status === 'ready' && autoAssetInfo.labels.length > 0
-                                  ? `Auto-imported free 3D assets: ${autoAssetInfo.labels.join(', ')}`
-                                  : 'Procedural PBR 3D meshes active (zero-credit)'}
-                            </p>
-                          )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -1872,7 +1724,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                     key={`${activeProject.id}-mobile-${restartCounter}-${activeProject.updatedAt}`}
                     title={`${activeProject.title} Mobile Preview`}
                     srcDoc={safePreviewHtml}
-                    onLoad={() => window.setTimeout(() => pushAutoGlbsToIframe(activeProject.id), 90)}
                     sandbox="allow-scripts allow-pointer-lock allow-forms"
                     allow="fullscreen; gamepad"
                     className="h-full w-full border-0 bg-[#09111f]"
@@ -1885,7 +1736,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 key={`${activeProject.id}-desktop-${restartCounter}-${activeProject.updatedAt}`}
                 title={activeProject.title}
                 srcDoc={safePreviewHtml}
-                onLoad={() => window.setTimeout(() => pushAutoGlbsToIframe(activeProject.id), 90)}
                 sandbox="allow-scripts allow-pointer-lock allow-forms"
                 allow="fullscreen; gamepad"
                 className="h-full w-full border-0 bg-[#09111f]"

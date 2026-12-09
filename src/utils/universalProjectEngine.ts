@@ -483,17 +483,20 @@ function detectColorPreference(
   if (/\b(red|crimson|ferrari|scarlet|flame|spider)\b/.test(lower)) {
     return { primaryColor: '#dc2626', accentColor: '#f59e0b' };
   }
-  if (/\b(gold|golden|royal|amber|luxury)\b/.test(lower)) {
-    return { primaryColor: '#d97706', accentColor: '#fde047' };
+  if (/\b(gold|golden|royal|amber|luxury|watch|jewelry|fragrance|couture)\b/.test(lower)) {
+    return { primaryColor: '#b45309', accentColor: '#eab308' };
   }
-  if (/\b(emerald|green|forest|nature|jade|zombie|football|soccer)\b/.test(lower)) {
-    return { primaryColor: '#10b981', accentColor: '#22d3ee' };
+  if (/\b(emerald|green|forest|nature|jade|zombie|football|soccer|botanical|spa|wellness|organic|yoga|tea)\b/.test(lower)) {
+    return { primaryColor: '#15803d', accentColor: '#84cc16' };
   }
-  if (/\b(purple|violet|magenta|synthwave|cyber)\b/.test(lower)) {
-    return { primaryColor: '#7c3aed', accentColor: '#f472b6' };
+  if (/\b(purple|violet|magenta|synthwave|cyber|music|audio|studio)\b/.test(lower)) {
+    return { primaryColor: '#7c3aed', accentColor: '#22d3ee' };
   }
-  if (/\b(orange|sunset|tangerine|desert|mars|basketball)\b/.test(lower)) {
-    return { primaryColor: '#ea580c', accentColor: '#fbbf24' };
+  if (/\b(orange|sunset|tangerine|desert|mars|basketball|restaurant|cafe|coffee|bakery|bistro|pizza|food|kitchen|dining)\b/.test(lower)) {
+    return { primaryColor: '#c2410c', accentColor: '#f59e0b' };
+  }
+  if (/\b(architect|brutalist|editorial|gallery|real estate|minimal|portfolio|agency)\b/.test(lower)) {
+    return { primaryColor: '#e11d48', accentColor: '#fb7185' };
   }
   if (/\b(cyan|blue|cobalt|ice|ocean)\b/.test(lower)) {
     return { primaryColor: '#0284c7', accentColor: '#38bdf8' };
@@ -511,6 +514,12 @@ function detectThemeMode(
   subArchetype: UniversalSubArchetype,
   prevTheme?: UniversalThemeMode
 ): UniversalThemeMode {
+  if (/\b(light theme|light mode|white ui|clean light|paper|minimal|swiss|bakery|cafe|bistro|spa|wellness|yoga|organic)\b/.test(lower)) {
+    return 'studio_light';
+  }
+  if (/\b(dark mode|dark theme|obsidian|studio dark|luxury|watch|fragrance)\b/.test(lower)) {
+    return 'studio_dark';
+  }
   if (/\b(neon|night|midnight|dark cyberpunk|cyberpunk|cyber|horror|zombie|space|galaxy|mars|synthwave|sci-?fi|futuristic)\b/.test(lower)) {
     return /\b(cyber|space|galaxy|sci-?fi|futuristic|fps|shooter)\b/.test(lower) ? 'cyber' : 'neon_night';
   }
@@ -519,12 +528,6 @@ function detectThemeMode(
   }
   if (/\b(daylight|sunny|bright|outdoor|beach|island|tropical|stadium|soccer|football|park|cricket)\b/.test(lower)) {
     return 'daylight';
-  }
-  if (/\b(light theme|light mode|white ui|clean light|paper)\b/.test(lower)) {
-    return 'studio_light';
-  }
-  if (/\b(dark mode|dark theme|obsidian|studio dark)\b/.test(lower)) {
-    return 'studio_dark';
   }
   if (/\b(emerald|forest|jungle|dino|dragon|survival|minecraft|voxel)\b/.test(lower)) {
     return 'emerald';
@@ -549,6 +552,12 @@ function detectThemeMode(
       subArchetype === 'fitness'
     ) {
       return 'studio_dark';
+    }
+    if (subArchetype === 'portfolio_site') {
+      if (/\b(tech|saas|cyber|gaming|audio|fintech|store|shop|sneaker|boutique)\b/.test(lower)) {
+        return 'studio_dark';
+      }
+      return 'studio_light';
     }
     return 'studio_light';
   }
@@ -581,11 +590,11 @@ function detectWorldBiome(
   if (/\b(stadium|pitch|field|soccer|football|basketball|court|match|cricket)\b/.test(lower) || category === 'sports') {
     return 'stadium';
   }
-  if (/\b(forest|jungle|woods|park|nature|trees|dino|dinosaur|dragon)\b/.test(lower)) {
-    return 'forest';
-  }
   if (/\b(colosseum|arena|gladiator|dojo|knight|medieval|castle|samurai|ninja)\b/.test(lower) || category === 'fighting') {
     return 'colosseum';
+  }
+  if (/\b(forest|jungle|woods|park|nature|trees|dino|dinosaur|dragon)\b/.test(lower)) {
+    return 'forest';
   }
   if (/\b(cyber|neon grid|matrix|synthwave|tron|sci-?fi|futuristic|fps|sniper|valorant|halo)\b/.test(lower)) {
     return 'cyber_grid';

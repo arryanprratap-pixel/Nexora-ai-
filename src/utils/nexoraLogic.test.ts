@@ -1541,7 +1541,7 @@ test('CapCut / VN NLE Studio supports vhs & teal_orange filter presets and 4.0x 
   assert.ok(buildFilterCss({ ...clip, filterPreset: 'teal_orange' }).includes('contrast(116%)'));
 });
 
-test('Distinct game prompts switch cleanly without sticky previous state and embed GLB auto-import hooks', () => {
+test('Distinct game prompts switch cleanly without sticky previous state and use 100% procedural PBR assets', () => {
   const gta = synthesizeUniversalProject({
     prompt: 'GTA 6 open world gangster city',
     engine: 'threejs',
@@ -1549,8 +1549,10 @@ test('Distinct game prompts switch cleanly without sticky previous state and emb
     difficulty: 'Balanced',
   });
   assert.equal(gta.projectState.subArchetype, 'open_world_gta');
-  assert.ok(gta.html.includes('NEXORA_LOAD_GLB'));
-  assert.ok(gta.html.includes('GLTFLoader'));
+  assert.equal(gta.html.includes('NEXORA_LOAD_GLB'), false);
+  assert.equal(gta.html.includes('GLTFLoader'), false);
+  assert.ok(gta.html.includes('buildArticulatedHumanoid'));
+  assert.ok(gta.html.includes('pelvis'));
 
   // Passing a completely different short prompt while prevState is GTA must NOT stick to GTA!
   const minecraft = synthesizeUniversalProject(
@@ -1725,10 +1727,10 @@ test('Prompt switching never sticks to GTA when asking for dragon, bike, spiderm
   );
   assert.equal(bikeProject.projectState.subArchetype, 'supercar');
   assert.notEqual(bikeProject.projectState.subArchetype, 'open_world_gta');
-  assert.ok(bikeProject.html.includes('MeshoptDecoder'));
-  assert.ok(bikeProject.html.includes("setDecoderConfig({ type: 'js' })"));
-  assert.ok(bikeProject.html.includes('NEXORA_GLB_RESULT'));
-  assert.ok(bikeProject.html.includes('NEXORA_ASSETS_ACK'));
+  assert.equal(bikeProject.html.includes('GLTFLoader'), false);
+  assert.equal(bikeProject.html.includes('MeshoptDecoder'), false);
+  assert.ok(bikeProject.html.includes('camOrbitYaw'));
+  assert.ok(bikeProject.html.includes('hitStopTimer'));
   assert.ok(bikeProject.html.includes('isBikeTheme'));
 
   const dragonProject = synthesizeUniversalProject(
@@ -1866,7 +1868,7 @@ test('Zero-settings auto-detection switches cleanly across 3D, 2D, and Web Apps 
     assert.equal(res.html.includes('backdrop-filter'), false);
 
     if (res.engine === 'webapp') {
-      const bgMatch = res.html.match(/body\s*\{[\s\S]*?background:\s*([^;]+);/);
+      const bgMatch = res.html.match(/--nx-body-bg:\s*([^;]+);/) || res.html.match(/body\s*\{[\s\S]*?background:\s*([^;]+);/);
       assert.ok(bgMatch && bgMatch[1], `Missing body background for "${step.prompt}"`);
       webAppBgs.add(bgMatch[1].trim());
       // Verify inline scripts parse cleanly
@@ -1904,7 +1906,7 @@ test('Zero-settings auto-detection switches cleanly across 3D, 2D, and Web Apps 
   assert.notEqual(coastalSky, samuraiSky);
 });
 
-test('3D generator prevents duck boxes, buried plaza shadows, duplicate JUMP buttons, overlapping toasts, and frozen static character swaps', () => {
+test('3D generator prevents duck boxes, buried plaza shadows, duplicate JUMP buttons, overlapping toasts, and external GLB dependencies', () => {
   const gtaProj = synthesizeUniversalProject({
     prompt: 'GTA 6 open world vice city',
     engine: 'threejs',
@@ -1912,18 +1914,22 @@ test('3D generator prevents duck boxes, buried plaza shadows, duplicate JUMP but
   });
   const html = gtaProj.html;
 
-  // Articulated deltoid shoulders + radial contact shadow + flush center plaza
+  // Articulated joints (pelvis, shoulderL, elbowL, kneeL) + radial contact shadow + flush center plaza
   assert.ok(html.includes('deltoid'));
+  assert.ok(html.includes('elbowL'));
+  assert.ok(html.includes('kneeL'));
   assert.ok(html.includes('contactShadowTex'));
   assert.ok(html.includes('centerPlaza.position.set(0, 0.015, 0)'));
 
-  // Toast positioned cleanly above thumbstick & aim button (desktop bottom: 196px, mobile top: 68px)
-  assert.ok(html.includes('bottom: 196px'));
+  // Safe-area prompt-toast positioned cleanly above thumbstick & ergonomic bottom-right arc
+  assert.ok(html.includes('bottom: calc(150px + env(safe-area-inset-bottom, 0px))'));
   assert.ok(html.includes('@media (max-width: 560px)'));
-  assert.ok(html.includes('top: 68px'));
+  assert.ok(html.includes('bottom: calc(134px + env(safe-area-inset-bottom, 0px))'));
+  assert.ok(html.includes('aria-label="Toggle Sound"'));
 
-  // Sketchfab static non-animated mannequin guard for humanoid character slots
-  assert.ok(html.includes('if (!isVeh && !hasClips)'));
+  // Zero external GLTF/Sketchfab URLs or loaders
+  assert.equal(html.includes('GLTFLoader'), false);
+  assert.equal(/sketchfab\.com/i.test(html), false);
 
   // Survival/parkour runner with JUMP primary action never renders two JUMP buttons in HTML
   const runnerProj = synthesizeUniversalProject({
@@ -2079,6 +2085,11 @@ test('Full-stack Express + SQLite generator emits complete server/db/frontend ar
   // Preview HTML bundles the live /api/ SQLite bridge, while splitHtmlIntoModularFiles strips the preview shim cleanly
   assert.ok(fsRes.html.includes('id="nx-api-bridge"'));
   assert.ok(fsRes.html.includes('sqlite-preview'));
+  assert.ok(fsRes.html.includes('theme-toggle'));
+  assert.ok(fsRes.html.includes('mobile-filter-toggle'));
+  assert.ok(fsRes.html.includes('skeleton-row'));
+  assert.ok(fsRes.html.includes('toast-stack'));
+  assert.equal(/\bonclick\s*=/i.test(fsRes.html), false);
   const splitBack = splitHtmlIntoModularFiles(fsRes.html, {
     engine: 'webapp',
     creationKind: 'webapp',
@@ -2099,7 +2110,7 @@ test('Full-stack Express + SQLite generator emits complete server/db/frontend ar
   assert.ok(publicAssembled.includes('id="nx-api-bridge"'));
 });
 
-test('Photorealistic showcase website renders 3-zone navbar, inline SVG artwork, and domain palette', () => {
+test('Photorealistic showcase website renders 3-zone navbar, light/dark theme toggle, mobile drawer, inline SVG artwork, and zero inline onclick', () => {
   const site = synthesizeUniversalProject({
     prompt: 'Create a fine dining restaurant website with tasting menu, chef showcase, and reservation drawer',
     engine: 'webapp',
@@ -2107,8 +2118,145 @@ test('Photorealistic showcase website renders 3-zone navbar, inline SVG artwork,
     difficulty: 'Balanced',
   });
   assert.equal(site.engine, 'webapp');
+  assert.ok(site.html.includes('Outfit'));
   assert.ok(site.html.includes('Plus Jakarta Sans'));
   assert.ok(site.html.includes('tabular-nums'));
+  assert.ok(site.html.includes('nav-toggle'));
+  assert.ok(site.html.includes('mobile-drawer'));
+  assert.ok(site.html.includes('theme-toggle-desktop'));
+  assert.ok(site.html.includes('__nxToast'));
   assert.ok(site.html.includes('<svg'));
+  assert.equal(/\bonclick\s*=/i.test(site.html), false);
   assert.ok(!/https?:\/\/images\.unsplash\.com/i.test(site.html));
 });
+
+test('Canvas 2D engine includes safe-area icon HUD, Pause overlay, Dash control, hit-stop, and popups without backdrop-filter', () => {
+  const shooter2d = synthesizeUniversalProject({
+    prompt: '2D neon arcade space shooter',
+    engine: 'canvas2d',
+    creationKind: 'game2d',
+  });
+  assert.ok(shooter2d.html.includes('pause-btn'));
+  assert.ok(shooter2d.html.includes('dash-btn'));
+  assert.ok(shooter2d.html.includes('hitStop'));
+  assert.ok(shooter2d.html.includes('popups'));
+  assert.ok(shooter2d.html.includes('env(safe-area-inset-'));
+  assert.equal(shooter2d.html.includes('backdrop-filter'), false);
+});
+
+test('3D games use sculpted procedural geometry, winding S-curve roads, water shaders, particle fields, and distinct world maps', () => {
+  // 1. Supercar racing uses S-curve roadCenterX + makeStreetCar rivals (zero 2-box rival) + shaders/particles
+  const racing = synthesizeUniversalProject({
+    prompt: 'Cyberpunk supercar highway racing with rain',
+    engine: 'threejs',
+    creationKind: 'game',
+  });
+  assert.ok(racing.html.includes('roadCenterX'));
+  assert.ok(racing.html.includes('applyWaterWaveShader'));
+  assert.ok(racing.html.includes('atmoPoints'));
+  assert.ok(racing.html.includes('godRays'));
+  assert.ok(racing.html.includes('makeStreetCar'));
+  assert.equal(racing.html.includes('BoxGeometry(1.75, 0.54, 3.7)'), false);
+
+  // 2. GTA layout variants + buildDistrictLandmark + curved gateway archways
+  const gtaA = synthesizeUniversalProject({
+    prompt: 'GTA 6 Coastal Harbor City open world',
+    engine: 'threejs',
+    creationKind: 'game',
+  });
+  const gtaB = synthesizeUniversalProject({
+    prompt: 'Neon Monorail Vice Metro open world heist',
+    engine: 'threejs',
+    creationKind: 'game',
+  });
+  assert.ok(gtaA.html.includes('buildDistrictLandmark'));
+  assert.ok(gtaA.html.includes('gtaLayoutStyle'));
+  assert.notEqual(gtaA.html, gtaB.html);
+
+  // 3. Dragon colosseum uses fluted circular arena & sculpted Lathe/Tube/Extrude dragon
+  const dragon = synthesizeUniversalProject({
+    prompt: 'Medieval knight dragon colosseum battle 3D',
+    engine: 'threejs',
+    creationKind: 'game',
+  });
+  assert.ok(dragon.html.includes('LatheGeometry'));
+  assert.ok(dragon.html.includes('TubeGeometry'));
+  assert.ok(dragon.html.includes('ExtrudeGeometry'));
+  assert.ok(dragon.html.includes('isDragonEnemy'));
+  assert.ok(dragon.html.includes('colosseum'));
+
+  // 4. Survival forest spawns winding water stream + multi-trunk trees
+  const forest = synthesizeUniversalProject({
+    prompt: 'Wilderness forest zombie survival quest',
+    engine: 'threejs',
+    creationKind: 'game',
+  });
+  assert.ok(forest.html.includes('waterTimeUniform'));
+  assert.ok(forest.html.includes('groundHeightAt'));
+});
+
+test('Website builder creates genuinely distinct themes, palettes, light/dark modes, and full-bleed layouts per domain', () => {
+  const bistro = synthesizeUniversalProject({
+    prompt: 'Saffron Bistro Michelin fine dining restaurant menu & reservation website',
+    engine: 'webapp',
+    creationKind: 'webapp',
+  });
+  const watch = synthesizeUniversalProject({
+    prompt: 'Obsidian Titanium Luxury Watchmaker Boutique website',
+    engine: 'webapp',
+    creationKind: 'webapp',
+  });
+  const arch = synthesizeUniversalProject({
+    prompt: 'Swiss Minimal Architecture & Interior Design Studio portfolio website',
+    engine: 'webapp',
+    creationKind: 'webapp',
+  });
+  const spa = synthesizeUniversalProject({
+    prompt: 'Verbena Botanical Skincare & Organic Wellness Spa website',
+    engine: 'webapp',
+    creationKind: 'webapp',
+  });
+  const saas = synthesizeUniversalProject({
+    prompt: 'Vortex Cloud AI Developer API SaaS Landing Page',
+    engine: 'webapp',
+    creationKind: 'webapp',
+  });
+
+  assert.ok(bistro.html.includes('site-editorial_culinary'));
+  assert.ok(bistro.html.includes('data-theme="light"'));
+  assert.ok(bistro.html.includes('Fraunces'));
+
+  assert.ok(watch.html.includes('site-obsidian_luxe'));
+  assert.ok(watch.html.includes('data-theme="dark"'));
+  assert.ok(watch.html.includes('Cormorant Garamond'));
+
+  assert.ok(arch.html.includes('site-swiss_brutalist'));
+  assert.ok(arch.html.includes('data-theme="light"'));
+  assert.ok(arch.html.includes('Syne'));
+
+  assert.ok(spa.html.includes('site-botanical_organic'));
+  assert.ok(spa.html.includes('data-theme="light"'));
+
+  assert.ok(saas.html.includes('site-cyber_bento'));
+
+  // No two distinct sites share the exact same hero body & initial background variable
+  const getActiveBg = (html: string) => {
+    const mode = html.match(/data-theme="(light|dark)"/)?.[1] || 'dark';
+    const block =
+      mode === 'light'
+        ? html.split('html[data-theme="light"]')[1] || ''
+        : html.split('html[data-theme="light"]')[0] || '';
+    return block.match(/--nx-body-bg:\s*([^;]+);/)?.[1]?.trim();
+  };
+  const bgs = new Set([getActiveBg(bistro.html), getActiveBg(watch.html), getActiveBg(arch.html), getActiveBg(spa.html), getActiveBg(saas.html)].filter(Boolean));
+  assert.ok(bgs.size >= 4, `Expected at least 4 distinct base backgrounds, got ${bgs.size}`);
+
+  // All 5 use zero external raster image links, zero inline onclick, and zero legacy .shell card
+  for (const res of [bistro, watch, arch, spa, saas]) {
+    assert.equal(/\bonclick\s*=/i.test(res.html), false);
+    assert.equal(res.html.includes('<div class="shell">'), false);
+    assert.ok(res.html.includes('nav-toggle'));
+    assert.ok(res.html.includes('theme-toggle-desktop'));
+  }
+});
+

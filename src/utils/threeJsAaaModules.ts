@@ -363,6 +363,34 @@ export function createWorldEnvironment({
   makePbrTextureSet,
   maxAniso,
 }) {
+  const mapSeed = (() => {
+    const s = String(CFG.title || '') + '|' + String(CFG.rawPrompt || '');
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  })();
+
+  function makeRng(salt = 1) {
+    let s = (mapSeed ^ (salt * 2654435761)) >>> 0 || 1;
+    return () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+  const seededRand = makeRng(7);
+
+  const racePhase = ((mapSeed % 100) / 100) * Math.PI * 2;
+  const raceAmp = 10 + (mapSeed % 9);
+  const raceFreq = (mapSeed % 2) + 1;
+  function roadCenterX(z) {
+    if (CFG.category !== 'racing' || isGtaCity || isParkour || isVoxel) return 0;
+    const t = (z / 240) * Math.PI * 2;
+    return Math.sin(t * raceFreq + racePhase) * raceAmp + Math.cos(t * 2 - racePhase) * 4.5;
+  }
+
   function smoothstep(edge0, edge1, x) {
     const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0 || 1)));
     return t * t * (3 - 2 * t);
@@ -374,7 +402,7 @@ export function createWorldEnvironment({
     if (isVoxel || isBoatTheme || CFG.worldBiome === 'stadium') return 0;
     const dist = Math.hypot(x, z);
     const wave =
-      Math.sin(x * 0.038) * Math.cos(z * 0.036) * 2.4 +
+      Math.sin(x * 0.038 + racePhase * 0.4) * Math.cos(z * 0.036) * 2.4 +
       Math.sin(x * 0.082 + z * 0.065) * 1.15 +
       Math.cos(z * 0.022 - x * 0.019) * 3.1;
 
@@ -383,7 +411,8 @@ export function createWorldEnvironment({
       return innerFlat * (4.0 + Math.abs(wave) * 1.9);
     }
     if (CFG.category === 'racing') {
-      const roadMargin = smoothstep(14.5, 28, Math.abs(x));
+      const rx = roadCenterX(z);
+      const roadMargin = smoothstep(14.5, 30, Math.abs(x - rx));
       return roadMargin * (2.2 + Math.abs(wave) * 1.6);
     }
     if (isMaze || isHorror) {
@@ -524,54 +553,186 @@ export function createWorldEnvironment({
     return ground;
   }
 
-  function buildSteppedTower({ bx, bz, width, height, depth, wallMat, podiumMat, trimMat, beaconColor, isSoftwareGl: soft }) {
+  function buildDistrictLandmark({ bx, bz, width, height, depth, wallMat, podiumMat, trimMat, beaconColor, variant = 0, isSoftwareGl: soft }) {
     const grp = new THREE.Group();
     const baseY = groundHeightAt(bx, bz);
     grp.position.set(bx, baseY, bz);
 
-    // 1. Concrete / Stone Ground Podium Lobby
-    const podH = Math.min(4.2, height * 0.28);
-    const podium = new THREE.Mesh(new THREE.BoxGeometry(width + 0.9, podH, depth + 0.9), podiumMat);
-    podium.position.y = podH * 0.5;
-    podium.castShadow = !soft;
-    podium.receiveShadow = !soft;
-    grp.add(podium);
-
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(width * 0.58, 0.24, 1.5), trimMat);
-    canopy.position.set(0, podH * 0.72, depth * 0.5 + 0.85);
-    grp.add(canopy);
-
-    // 2. Main Recessed Curtain-Wall Shaft + Corner Structural Pilasters
-    const shaftH = height - podH;
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(width, shaftH, depth), wallMat);
-    shaft.position.y = podH + shaftH * 0.5;
-    shaft.castShadow = !soft;
-    shaft.receiveShadow = !soft;
-    grp.add(shaft);
-
-    const pilasterGeo = new THREE.BoxGeometry(0.45, shaftH, 0.45);
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
-      const col = new THREE.Mesh(pilasterGeo, podiumMat);
-      col.position.set(sx * (width * 0.5 - 0.1), podH + shaftH * 0.5, sz * (depth * 0.5 - 0.1));
-      grp.add(col);
+    const style = variant % 4;
+    const accentGlowMat = new THREE.MeshStandardMaterial({
+      color: beaconColor || '#38bdf8',
+      emissive: beaconColor || '#38bdf8',
+      emissiveIntensity: 0.95,
+      metalness: 0.6,
+      roughness: 0.25,
     });
 
-    // 3. Upper Setback Penthouse + Parapet + Spire
-    const pentW = width * 0.72, pentD = depth * 0.72, pentH = Math.max(2.2, height * 0.18);
-    const pent = new THREE.Mesh(new THREE.BoxGeometry(pentW, pentH, pentD), wallMat);
-    pent.position.y = height + pentH * 0.5;
-    pent.castShadow = !soft;
-    const crown = new THREE.Mesh(new THREE.BoxGeometry(pentW + 0.35, 0.38, pentD + 0.35), trimMat);
-    crown.position.y = height + pentH + 0.19;
-    const hvac = new THREE.Mesh(new THREE.BoxGeometry(pentW * 0.42, 0.85, pentD * 0.36), podiumMat);
-    hvac.position.set(-pentW * 0.18, height + pentH + 0.8, pentD * 0.1);
-    const spire = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.12, 3.0, 8),
-      new THREE.MeshStandardMaterial({ color: beaconColor || '#e2e8f0', emissive: beaconColor || '#000000', emissiveIntensity: 0.65, metalness: 0.7 })
-    );
-    spire.position.set(pentW * 0.2, height + pentH + 1.85, -pentD * 0.15);
-    grp.add(pent, crown, hvac, spire);
-    return { group: grp, topY: baseY + height + pentH + 0.4 };
+    if (style === 0) {
+      // Cylindrical Glass Skyscraper with Colonnade Podium & Helipad Ring
+      const rad = Math.min(width, depth) * 0.48;
+      const podH = Math.min(4.0, height * 0.24);
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(rad * 1.18, rad * 1.24, podH, 20), podiumMat);
+      pod.position.y = podH * 0.5;
+      pod.castShadow = !soft; pod.receiveShadow = !soft;
+      grp.add(pod);
+
+      for (let c = 0; c < 8; c++) {
+        const ang = (c / 8) * Math.PI * 2;
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, podH + 0.3, 10), trimMat);
+        col.position.set(Math.cos(ang) * rad * 1.14, podH * 0.5, Math.sin(ang) * rad * 1.14);
+        grp.add(col);
+      }
+
+      const shaftH = height - podH;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.86, rad * 1.0, shaftH, 24), wallMat);
+      shaft.position.y = podH + shaftH * 0.5;
+      shaft.castShadow = !soft; shaft.receiveShadow = !soft;
+      grp.add(shaft);
+
+      const bandCount = 3;
+      for (let b = 1; b <= bandCount; b++) {
+        const frac = b / (bandCount + 1);
+        const rAt = rad * (1.0 - frac * 0.14) + 0.12;
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(rAt, 0.14, 8, 28), trimMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = podH + shaftH * frac;
+        grp.add(ring);
+      }
+
+      const crownH = Math.max(2.2, height * 0.15);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.62, rad * 0.84, crownH, 20), wallMat);
+      crown.position.y = height + crownH * 0.5;
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(rad * 0.68, 0.14, 8, 24), accentGlowMat);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.y = height + crownH + 0.12;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.14, 3.4, 10), accentGlowMat);
+      spire.position.y = height + crownH + 1.7;
+      grp.add(crown, halo, spire);
+      return { group: grp, topY: baseY + height + crownH + 0.3 };
+    }
+
+    if (style === 1) {
+      // Chamfered Octagonal Art-Deco Setback Tower with Illuminated Fin Ribs
+      const rad = Math.min(width, depth) * 0.54;
+      const tiers = [
+        { rBot: rad * 1.15, rTop: rad * 1.08, h: height * 0.28, mat: podiumMat },
+        { rBot: rad * 0.96, rTop: rad * 0.92, h: height * 0.44, mat: wallMat },
+        { rBot: rad * 0.74, rTop: rad * 0.68, h: height * 0.28, mat: wallMat },
+      ];
+      let curY = 0;
+      tiers.forEach((t, ti) => {
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(t.rTop, t.rBot, t.h, 8), t.mat);
+        mesh.rotation.y = Math.PI / 8;
+        mesh.position.y = curY + t.h * 0.5;
+        mesh.castShadow = !soft; mesh.receiveShadow = !soft;
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(t.rTop + 0.16, t.rTop + 0.16, 0.28, 8), ti === 2 ? accentGlowMat : trimMat);
+        collar.rotation.y = Math.PI / 8;
+        collar.position.y = curY + t.h;
+        grp.add(mesh, collar);
+        curY += t.h;
+      });
+      for (let f = 0; f < 4; f++) {
+        const a = (f / 4) * Math.PI * 2;
+        const fin = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, height * 0.72, 6), trimMat);
+        fin.position.set(Math.cos(a) * rad * 0.96, height * 0.44, Math.sin(a) * rad * 0.96);
+        grp.add(fin);
+      }
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(rad * 0.48, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), trimMat);
+      dome.position.y = curY;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.12, 3.2, 8), accentGlowMat);
+      mast.position.y = curY + rad * 0.45 + 1.4;
+      grp.add(dome, mast);
+      return { group: grp, topY: baseY + curY + 0.5 };
+    }
+
+    if (style === 2) {
+      // Cantilevered Modern Terrace Tower with Diagonal Struts & Skybridge
+      const podH = Math.min(3.8, height * 0.25);
+      const baseShape = new THREE.Shape();
+      const hw = width * 0.48, hd = depth * 0.48, r = Math.min(1.6, hw * 0.28);
+      baseShape.moveTo(-hw + r, -hd);
+      baseShape.lineTo(hw - r, -hd); baseShape.quadraticCurveTo(hw, -hd, hw, -hd + r);
+      baseShape.lineTo(hw, hd - r); baseShape.quadraticCurveTo(hw, hd, hw - r, hd);
+      baseShape.lineTo(-hw + r, hd); baseShape.quadraticCurveTo(-hw, hd, -hw, hd - r);
+      baseShape.lineTo(-hw, -hd + r); baseShape.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
+
+      const podGeo = new THREE.ExtrudeGeometry(baseShape, { depth: podH, bevelEnabled: true, bevelThickness: 0.22, bevelSize: 0.18, bevelSegments: 2 });
+      podGeo.rotateX(-Math.PI / 2);
+      const podium = new THREE.Mesh(podGeo, podiumMat);
+      podium.castShadow = !soft; podium.receiveShadow = !soft;
+      grp.add(podium);
+
+      const midH = height * 0.46;
+      const coreGeo = new THREE.CylinderGeometry(width * 0.34, width * 0.38, midH, 12);
+      const core = new THREE.Mesh(coreGeo, wallMat);
+      core.position.set(-width * 0.1, podH + midH * 0.5, 0);
+      core.castShadow = !soft;
+      grp.add(core);
+
+      const topH = height * 0.32;
+      const topGeo = new THREE.ExtrudeGeometry(baseShape, { depth: topH, bevelEnabled: true, bevelThickness: 0.24, bevelSize: 0.2, bevelSegments: 2 });
+      topGeo.rotateX(-Math.PI / 2);
+      const topDeck = new THREE.Mesh(topGeo, wallMat);
+      topDeck.scale.set(0.84, 1, 0.78);
+      topDeck.position.set(width * 0.12, podH + midH, 0);
+      topDeck.castShadow = !soft;
+      grp.add(topDeck);
+
+      [-depth * 0.26, depth * 0.26].forEach((sz) => {
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, midH * 1.12, 8), trimMat);
+        strut.position.set(width * 0.24, podH + midH * 0.5, sz);
+        strut.rotation.z = -0.32;
+        grp.add(strut);
+      });
+      const neonRim = new THREE.Mesh(new THREE.TorusGeometry(width * 0.4, 0.12, 8, 24), accentGlowMat);
+      neonRim.rotation.x = Math.PI / 2;
+      neonRim.position.set(width * 0.12, podH + midH + topH + 0.18, 0);
+      grp.add(neonRim);
+      return { group: grp, topY: baseY + podH + midH + topH + 0.35 };
+    }
+
+    // Style 3: Low-Rise Pitched Pavilion / Market Hall with Curved Awning & Arched Colonnade
+    const hallH = Math.max(5.5, height * 0.52);
+    const hallShape = new THREE.Shape();
+    const hw = width * 0.5, hd = depth * 0.5, cr = 1.4;
+    hallShape.moveTo(-hw + cr, -hd);
+    hallShape.lineTo(hw - cr, -hd); hallShape.quadraticCurveTo(hw, -hd, hw, -hd + cr);
+    hallShape.lineTo(hw, hd - cr); hallShape.quadraticCurveTo(hw, hd, hw - cr, hd);
+    hallShape.lineTo(-hw + cr, hd); hallShape.quadraticCurveTo(-hw, hd, -hw, hd - cr);
+    hallShape.lineTo(-hw, -hd + cr); hallShape.quadraticCurveTo(-hw, -hd, -hw + cr, -hd);
+    const hallGeo = new THREE.ExtrudeGeometry(hallShape, { depth: hallH, bevelEnabled: true, bevelThickness: 0.22, bevelSize: 0.18, bevelSegments: 2 });
+    hallGeo.rotateX(-Math.PI / 2);
+    const hall = new THREE.Mesh(hallGeo, wallMat);
+    hall.castShadow = !soft; hall.receiveShadow = !soft;
+    grp.add(hall);
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(width, depth) * 0.78, Math.max(2.6, hallH * 0.42), 4), podiumMat);
+    roof.rotation.y = Math.PI / 4;
+    roof.position.y = hallH + Math.max(2.6, hallH * 0.42) * 0.5;
+    roof.castShadow = !soft;
+    const trimRing = new THREE.Mesh(new THREE.TorusGeometry(width * 0.46, 0.14, 8, 20), accentGlowMat);
+    trimRing.rotation.x = Math.PI / 2;
+    trimRing.position.y = hallH + 0.12;
+    const canopy = new THREE.Mesh(new THREE.CylinderGeometry(width * 0.36, width * 0.42, 0.25, 16, 1, false, 0, Math.PI), accentGlowMat);
+    canopy.rotation.z = Math.PI / 2;
+    canopy.position.set(0, 3.1, depth * 0.5 + 0.45);
+    grp.add(roof, trimRing, canopy);
+    return { group: grp, topY: baseY + hallH + 1.8 };
+  }
+
+  function makeOrganicFoliageGeo(radius, seedOffset = 0) {
+    const geo = new THREE.IcosahedronGeometry(radius, 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+      const n =
+        1.0 +
+        0.18 * Math.sin(vx * 3.1 + seedOffset) * Math.cos(vz * 2.9 - seedOffset) +
+        0.11 * Math.cos(vy * 4.2 + vx * 2.1);
+      pos.setXYZ(i, vx * n, vy * (0.86 + (n - 1) * 0.6), vz * n);
+    }
+    geo.computeVertexNormals();
+    return geo;
   }
 
   function buildSculptedTree({ x, z, scale = 1, variant = 'pine', barkMat, leafMat, isSoftwareGl: soft }) {
@@ -580,44 +741,71 @@ export function createWorldEnvironment({
     grp.scale.setScalar(scale);
 
     if (variant === 'palm') {
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.28, 4.4, 8), barkMat);
-      trunk.position.y = 2.2;
-      trunk.rotation.z = 0.08;
+      const curve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0.45, 2.3, 0.18),
+        new THREE.Vector3(0.72, 4.5, 0.25)
+      );
+      const trunkGeo = new THREE.TubeGeometry(curve, 12, 0.19, 8, false);
+      const trunk = new THREE.Mesh(trunkGeo, barkMat);
       trunk.castShadow = !soft;
       grp.add(trunk);
-      for (let f = 0; f < 6; f++) {
-        const ang = (f / 6) * Math.PI * 2;
-        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.55, 2.5, 5), leafMat);
-        frond.scale.set(0.75, 1.0, 0.28);
-        frond.position.set(Math.cos(ang) * 0.9, 4.35, Math.sin(ang) * 0.9);
-        frond.rotation.z = -Math.cos(ang) * 1.15;
-        frond.rotation.x = Math.sin(ang) * 1.15;
+
+      const frondShape = new THREE.Shape();
+      frondShape.moveTo(0, 0);
+      frondShape.quadraticCurveTo(0.32, 0.9, 0.08, 2.4);
+      frondShape.quadraticCurveTo(-0.24, 0.9, 0, 0);
+      const frondGeo = new THREE.ExtrudeGeometry(frondShape, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02 });
+
+      for (let f = 0; f < 8; f++) {
+        const ang = (f / 8) * Math.PI * 2;
+        const frond = new THREE.Mesh(frondGeo, leafMat);
+        frond.position.set(0.72, 4.42, 0.25);
+        frond.rotation.order = 'YXZ';
+        frond.rotation.y = ang;
+        frond.rotation.x = 1.05 + (f % 2) * 0.22;
         frond.castShadow = !soft;
         grp.add(frond);
       }
       return grp;
     }
 
-    // Organic deciduous / conifer multi-tier canopy
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 2.8, 8), barkMat);
-    trunk.position.y = 1.4;
+    // Curved Multi-Segment Organic Trunk & Flared Root Base
+    const trunkCurve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(variant === 'oak' ? 0.18 : 0.06, 1.55, -0.08),
+      new THREE.Vector3(variant === 'oak' ? -0.06 : 0.02, 3.1, 0.05)
+    );
+    const trunk = new THREE.Mesh(new THREE.TubeGeometry(trunkCurve, 10, 0.22, 8, false), barkMat);
     trunk.castShadow = !soft;
-    grp.add(trunk);
+    const rootFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.44, 0.85, 8), barkMat);
+    rootFlare.position.y = 0.42;
+    grp.add(trunk, rootFlare);
 
-    const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 1.4, 6), barkMat);
-    b1.position.set(0.32, 2.45, 0.1);
-    b1.rotation.z = -0.58;
-    grp.add(b1);
+    const b1Curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(0.05, 2.1, 0),
+      new THREE.Vector3(0.52, 2.65, 0.2),
+      new THREE.Vector3(0.95, 3.05, 0.35)
+    );
+    const b1 = new THREE.Mesh(new THREE.TubeGeometry(b1Curve, 6, 0.09, 6, false), barkMat);
+    const b2Curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(-0.04, 2.25, 0),
+      new THREE.Vector3(-0.5, 2.75, -0.22),
+      new THREE.Vector3(-0.88, 3.15, -0.32)
+    );
+    const b2 = new THREE.Mesh(new THREE.TubeGeometry(b2Curve, 6, 0.085, 6, false), barkMat);
+    grp.add(b1, b2);
 
     const clusters = variant === 'oak'
-      ? [[0, 3.7, 0, 1.55], [-0.85, 3.2, 0.55, 1.1], [0.85, 3.35, -0.45, 1.15], [0.1, 4.5, 0.2, 1.05]]
-      : [[0, 3.0, 0, 1.6], [0, 4.2, 0, 1.25], [0, 5.2, 0, 0.85]];
-    clusters.forEach(([cx, cy, cz, rad]) => {
+      ? [[0, 3.85, 0, 1.65], [-0.95, 3.3, 0.55, 1.18], [0.95, 3.4, -0.45, 1.22], [0.15, 4.75, 0.22, 1.1], [-0.45, 4.1, -0.65, 1.0]]
+      : [[0, 3.05, 0, 1.55], [0, 4.15, 0, 1.25], [0, 5.1, 0, 0.88]];
+    clusters.forEach(([cx, cy, cz, rad], ci) => {
       const geo = variant === 'oak'
-        ? new THREE.DodecahedronGeometry(rad, 1)
-        : new THREE.ConeGeometry(rad, rad * 1.65, 9);
+        ? makeOrganicFoliageGeo(rad, ci * 1.7 + x * 0.1)
+        : new THREE.DodecahedronGeometry(rad, 1);
       const canopy = new THREE.Mesh(geo, leafMat);
       canopy.position.set(cx, cy, cz);
+      if (variant !== 'oak') canopy.scale.set(1.0, 1.35, 1.0);
       canopy.castShadow = !soft;
       canopy.receiveShadow = !soft;
       grp.add(canopy);
@@ -629,25 +817,36 @@ export function createWorldEnvironment({
     const grp = new THREE.Group();
     grp.position.set(x, groundHeightAt(x, z), z);
     grp.rotation.y = yaw;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.12, 4.8, 8), postMat);
-    pole.position.y = 2.4;
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 0.1), postMat);
-    arm.position.set(0.5, 4.75, 0);
-    const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.24), bulbMat);
-    lantern.position.set(0.95, 4.65, 0);
-    grp.add(pole, arm, lantern);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 0.65, 10), postMat);
+    base.position.y = 0.325;
+    const neckCurve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(0, 0.5, 0),
+      new THREE.Vector3(0.02, 4.6, 0),
+      new THREE.Vector3(1.15, 4.9, 0)
+    );
+    const pole = new THREE.Mesh(new THREE.TubeGeometry(neckCurve, 14, 0.068, 8, false), postMat);
+    const cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.34, 0.16, 12), postMat);
+    cowl.position.set(1.15, 4.86, 0);
+    const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), bulbMat);
+    lantern.scale.set(1.1, 0.68, 1.1);
+    lantern.position.set(1.15, 4.74, 0);
+    grp.add(base, pole, cowl, lantern);
     return grp;
   }
 
   function scatterInstancedNature({ grassCount, rockCount, maxR, minR = 8, isClearFn, grassMat, rockMat }) {
     if (isParkour || isVoxel || isBoatTheme || CFG.worldBiome === 'stadium') return;
     const dummy = new THREE.Object3D();
+    const tint = new THREE.Color();
     let nSeed = 4242;
     const nRand = () => { nSeed = (nSeed * 1664525 + 1013904223) >>> 0; return nSeed / 4294967296; };
 
     if (grassCount > 0 && grassMat && CFG.worldBiome !== 'desert' && CFG.worldBiome !== 'space') {
-      const bladeGeo = new THREE.ConeGeometry(0.18, 0.72, 4);
-      bladeGeo.translate(0, 0.36, 0);
+      const bladeShape = new THREE.Shape();
+      bladeShape.moveTo(-0.07, 0);
+      bladeShape.quadraticCurveTo(-0.04, 0.42, 0.05, 0.78);
+      bladeShape.quadraticCurveTo(0.06, 0.38, 0.07, 0);
+      const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.015, bevelEnabled: false });
       const grassInst = new THREE.InstancedMesh(bladeGeo, grassMat, grassCount);
       grassInst.receiveShadow = !isSoftwareGl;
       let placed = 0;
@@ -659,19 +858,31 @@ export function createWorldEnvironment({
         if (isClearFn && isClearFn(gx, gz)) continue;
         const gy = groundHeightAt(gx, gz);
         dummy.position.set(gx, gy - 0.03, gz);
-        dummy.rotation.set((nRand() - 0.5) * 0.2, nRand() * Math.PI * 2, (nRand() - 0.5) * 0.2);
-        const s = 0.75 + nRand() * 0.95;
-        dummy.scale.set(s, s * (0.85 + nRand() * 0.6), s);
+        dummy.rotation.set((nRand() - 0.5) * 0.24, nRand() * Math.PI * 2, (nRand() - 0.5) * 0.24);
+        const s = 0.8 + nRand() * 1.1;
+        dummy.scale.set(s, s * (0.85 + nRand() * 0.65), s);
         dummy.updateMatrix();
-        grassInst.setMatrixAt(placed++, dummy.matrix);
+        grassInst.setMatrixAt(placed, dummy.matrix);
+        tint.setHSL(0.28 + (nRand() - 0.5) * 0.07, 0.52, 0.42 + nRand() * 0.2);
+        grassInst.setColorAt(placed, tint);
+        placed++;
       }
       grassInst.count = placed;
       grassInst.instanceMatrix.needsUpdate = true;
+      if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+      grassInst.computeBoundingSphere();
       scene.add(grassInst);
     }
 
     if (rockCount > 0 && rockMat) {
-      const rockGeo = new THREE.DodecahedronGeometry(0.65, 1);
+      const rockGeo = new THREE.IcosahedronGeometry(0.68, 2);
+      const rPos = rockGeo.attributes.position;
+      for (let i = 0; i < rPos.count; i++) {
+        const vx = rPos.getX(i), vy = rPos.getY(i), vz = rPos.getZ(i);
+        const n = 0.82 + 0.34 * Math.abs(Math.sin(vx * 3.4 + vz * 2.8) * Math.cos(vy * 3.1));
+        rPos.setXYZ(i, vx * n, vy * (0.78 + (n - 0.8) * 0.5), vz * n);
+      }
+      rockGeo.computeVertexNormals();
       const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
       rockInst.castShadow = !isSoftwareGl;
       rockInst.receiveShadow = !isSoftwareGl;
@@ -683,29 +894,39 @@ export function createWorldEnvironment({
         const rz = Math.sin(ang) * rad;
         if (isClearFn && isClearFn(rx, rz)) continue;
         const ry = groundHeightAt(rx, rz);
-        const sx = 0.7 + nRand() * 1.4;
-        const sy = 0.45 + nRand() * 0.85;
-        const sz = 0.7 + nRand() * 1.4;
-        dummy.position.set(rx, ry + sy * 0.22, rz);
+        const sx = 0.72 + nRand() * 1.5;
+        const sy = 0.48 + nRand() * 0.88;
+        const sz = 0.72 + nRand() * 1.5;
+        dummy.position.set(rx, ry + sy * 0.2, rz);
         dummy.rotation.set(nRand() * 0.5, nRand() * Math.PI * 2, nRand() * 0.5);
         dummy.scale.set(sx, sy, sz);
         dummy.updateMatrix();
-        rockInst.setMatrixAt(placed++, dummy.matrix);
+        rockInst.setMatrixAt(placed, dummy.matrix);
+        tint.setScalar(0.78 + nRand() * 0.38);
+        rockInst.setColorAt(placed, tint);
+        placed++;
       }
       rockInst.count = placed;
       rockInst.instanceMatrix.needsUpdate = true;
+      if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
+      rockInst.computeBoundingSphere();
       scene.add(rockInst);
     }
   }
 
   return {
+    mapSeed,
+    makeRng,
+    seededRand,
+    roadCenterX,
     groundHeightAt,
     skyDome,
     sunDisc,
     mountainMat,
     renderSkyTexture,
     buildContouredGround,
-    buildSteppedTower,
+    buildDistrictLandmark,
+    buildSteppedTower: buildDistrictLandmark,
     buildSculptedTree,
     buildStreetLamp,
     scatterInstancedNature,
@@ -719,7 +940,7 @@ export function buildArticulatedRigEngineJs(): string {
     // === HIERARCHICAL ARTICULATED HUMANOID SKELETON & PROCEDURAL BLENDED ANIMATION ENGINE ===
     function createAnimState() {
       return {
-        wIdle: 1, wWalk: 0, wRun: 0, wAir: 0, wAim: 0, wDrive: 0,
+        wIdle: 1, wWalk: 0, wRun: 0, wDash: 0, wAir: 0, wAim: 0, wDrive: 0,
         walkPhase: Math.random() * Math.PI * 2,
         idlePhase: Math.random() * Math.PI * 2,
         jumpAntic: 0,
@@ -810,40 +1031,54 @@ export function buildArticulatedRigEngineJs(): string {
       chest.position.y = 0.24;
       spine.add(chest);
 
+      const torsoPts = [
+        new THREE.Vector2(0.18, 0.0),
+        new THREE.Vector2(0.21, 0.14),
+        new THREE.Vector2(0.27, 0.34),
+        new THREE.Vector2(0.26, 0.44),
+        new THREE.Vector2(0.15, 0.48)
+      ];
       const chestMesh = new THREE.Mesh(
-        opts.isVoxel ? new THREE.BoxGeometry(0.6, 0.44, 0.34) : new THREE.CylinderGeometry(0.28, 0.22, 0.44, 12),
+        opts.isVoxel ? new THREE.BoxGeometry(0.6, 0.44, 0.34) : new THREE.LatheGeometry(torsoPts, 14),
         primaryMat
       );
-      if (!opts.isVoxel) chestMesh.scale.set(1.16, 1.0, 0.76);
-      chestMesh.position.y = 0.22;
+      if (!opts.isVoxel) chestMesh.scale.set(1.16, 1.0, 0.74);
+      else chestMesh.position.y = 0.22;
       chestMesh.castShadow = !isSoftwareGl;
       chest.add(chestMesh);
 
       // Character style accessories attached to chest
       if (opts.style === 'gta_hero') {
         const lapel = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.13, 0.1, 0.42, 10),
+          new THREE.CylinderGeometry(0.14, 0.1, 0.42, 10),
           new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.56 })
         );
         lapel.scale.set(1.0, 1.0, 0.72);
         lapel.position.set(0, 0.22, -0.05);
         chest.add(lapel);
       } else if (opts.style === 'knight') {
-        const cape = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.92, 0.04), new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.78 }));
-        cape.position.set(0, -0.04, 0.21);
-        cape.rotation.x = 0.14;
-        const trim = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.24, 0.22, 12), accentMat);
-        trim.scale.set(1.18, 1.0, 0.78);
-        trim.position.set(0, 0.3, 0);
-        chest.add(cape, trim);
+        const capeShape = new THREE.Shape();
+        capeShape.moveTo(-0.22, 0.38); capeShape.lineTo(0.22, 0.38);
+        capeShape.quadraticCurveTo(0.32, -0.1, 0.38, -0.56);
+        capeShape.lineTo(-0.38, -0.56); capeShape.quadraticCurveTo(-0.32, -0.1, -0.22, 0.38);
+        const cape = new THREE.Mesh(
+          new THREE.ExtrudeGeometry(capeShape, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01 }),
+          new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.78 })
+        );
+        cape.position.set(0, 0.02, 0.2);
+        cape.rotation.x = 0.16;
+        const pauldron = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.075, 8, 16, Math.PI * 1.4), accentMat);
+        pauldron.rotation.x = Math.PI / 2;
+        pauldron.position.set(0, 0.4, 0);
+        chest.add(cape, pauldron);
       } else if (opts.style === 'hero_suit') {
         const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), new THREE.MeshBasicMaterial({ color: '#0f172a' }));
         emblem.scale.set(1.05, 1.25, 0.28);
         emblem.position.set(0, 0.26, -0.21);
         chest.add(emblem);
       } else if (opts.style === 'survival') {
-        const pack = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.2, 0.42, 10), new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.8 }));
-        pack.scale.set(1.0, 1.0, 0.68);
+        const pack = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.24, 6, 10), new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.8 }));
+        pack.scale.set(1.1, 1.0, 0.72);
         pack.position.set(0, 0.22, 0.22);
         chest.add(pack);
       }
@@ -959,46 +1194,56 @@ export function buildArticulatedRigEngineJs(): string {
       let muzzleTip = null;
       if (opts.weapon === 'sword') {
         weaponPivot = new THREE.Group();
+        const bladeShape = new THREE.Shape();
+        bladeShape.moveTo(-0.045, 0); bladeShape.lineTo(0.045, 0);
+        bladeShape.lineTo(0.032, 0.92); bladeShape.lineTo(0, 1.15); bladeShape.lineTo(-0.032, 0.92);
+        const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.025, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.008 });
         const blade = new THREE.Mesh(
-          new THREE.BoxGeometry(0.06, 1.12, 0.1),
-          new THREE.MeshStandardMaterial({ color: '#e2e8f0', emissive: opts.accentColor || '#38bdf8', emissiveIntensity: 0.42, metalness: 0.9, roughness: 0.15 })
+          bladeGeo,
+          new THREE.MeshStandardMaterial({ color: '#e2e8f0', emissive: opts.accentColor || '#38bdf8', emissiveIntensity: 0.45, metalness: 0.92, roughness: 0.14 })
         );
-        blade.position.set(0, -0.05, -0.56);
-        blade.rotation.x = Math.PI / 2;
-        const guard = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.07, 0.09), new THREE.MeshStandardMaterial({ color: '#f59e0b', metalness: 0.85, roughness: 0.22 }));
-        guard.position.set(0, 0, -0.08);
+        blade.rotation.x = -Math.PI / 2;
+        blade.position.set(0, 0.02, -0.06);
+        const guard = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.28, 8), new THREE.MeshStandardMaterial({ color: '#f59e0b', metalness: 0.85, roughness: 0.22 }));
+        guard.rotation.z = Math.PI / 2;
+        guard.position.set(0, 0, -0.07);
         weaponPivot.add(blade, guard);
         armR.hand.add(weaponPivot);
-        const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.06, 12), primaryMat);
+        const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.32, 0.07, 16), primaryMat);
         shield.rotation.x = Math.PI / 2;
         shield.position.set(-0.1, 0.05, -0.14);
         armL.forearm.add(shield);
       } else if (opts.weapon === 'bat') {
         weaponPivot = new THREE.Group();
-        const bat = new THREE.Mesh(new THREE.BoxGeometry(0.13, 1.08, 0.055), new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.62 }));
-        bat.position.set(0, -0.12, -0.45);
-        bat.rotation.x = Math.PI / 2.6;
+        const batPts = [new THREE.Vector2(0.022, 0), new THREE.Vector2(0.03, 0.45), new THREE.Vector2(0.055, 1.02), new THREE.Vector2(0.015, 1.06)];
+        const bat = new THREE.Mesh(new THREE.LatheGeometry(batPts, 10), new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.52 }));
+        bat.rotation.x = -Math.PI / 2.2;
+        bat.position.set(0, -0.02, -0.06);
         weaponPivot.add(bat);
         armR.hand.add(weaponPivot);
       } else if (opts.weapon === 'rifle') {
         weaponPivot = new THREE.Group();
-        const gunMat = new THREE.MeshStandardMaterial({ color: '#18181b', metalness: 0.84, roughness: 0.28 });
-        const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.54), gunMat);
-        receiver.position.set(0, 0.02, -0.24);
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.34, 8), gunMat);
+        const gunMat = new THREE.MeshStandardMaterial({ color: '#18181b', metalness: 0.86, roughness: 0.24 });
+        const receiver = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.44, 4, 8), gunMat);
+        receiver.rotation.x = Math.PI / 2;
+        receiver.position.set(0, 0.02, -0.22);
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.03, 0.42, 10), gunMat);
         barrel.rotation.x = Math.PI / 2;
         barrel.position.set(0, 0.04, -0.56);
+        const optic = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.16, 8), new THREE.MeshStandardMaterial({ color: opts.accentColor || '#38bdf8', emissive: opts.accentColor || '#38bdf8', emissiveIntensity: 0.6 }));
+        optic.rotation.x = Math.PI / 2;
+        optic.position.set(0, 0.085, -0.22);
         muzzleTip = new THREE.Object3D();
-        muzzleTip.position.set(0, 0.04, -0.76);
+        muzzleTip.position.set(0, 0.04, -0.78);
         const muzzleFlash = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.13, 0),
+          new THREE.OctahedronGeometry(0.14, 0),
           new THREE.MeshBasicMaterial({ color: '#fef08a', transparent: true, opacity: 0.92 })
         );
         muzzleFlash.scale.set(1.0, 1.0, 2.2);
         muzzleFlash.visible = false;
         muzzleTip.add(muzzleFlash);
         muzzleTip.userData.flashMesh = muzzleFlash;
-        weaponPivot.add(receiver, barrel, muzzleTip);
+        weaponPivot.add(receiver, barrel, optic, muzzleTip);
         armR.hand.add(weaponPivot);
       } else if (opts.weapon === 'torch') {
         weaponPivot = new THREE.Group();
@@ -1052,11 +1297,13 @@ export function buildArticulatedRigEngineJs(): string {
       return {
         root,
         rig: {
-          hips, spine, chest, neck, head,
+          pelvis: hips, hips, spine, chest, neck, head,
+          shoulderL: armL.upperArm, shoulderR: armR.upperArm,
+          elbowL: armL.forearm, elbowR: armR.forearm,
           upperArmL: armL.upperArm, forearmL: armL.forearm, handL: armL.hand,
           upperArmR: armR.upperArm, forearmR: armR.forearm, handR: armR.hand,
-          thighL: legL.thigh, calfL: legL.calf, footL: legL.foot,
-          thighR: legR.thigh, calfR: legR.calf, footR: legR.foot,
+          thighL: legL.thigh, kneeL: legL.calf, calfL: legL.calf, footL: legL.foot,
+          thighR: legR.thigh, kneeR: legR.calf, calfR: legR.calf, footR: legR.foot,
           weaponPivot, muzzleTip,
           primaryMat
         },
@@ -1072,18 +1319,21 @@ export function buildArticulatedRigEngineJs(): string {
       const grounded = state.grounded !== false;
       const isAiming = Boolean(state.isAiming);
       const isDriving = Boolean(state.isDriving);
+      const isDashing = Boolean(state.isDashing);
       const isDead = Boolean(state.isDead);
       const blendRate = 1 - Math.exp(-12 * dt);
 
       // Smooth state weight transitions (never snapping)
       const tgtDrive = isDriving ? 1 : 0;
+      const tgtDash = isDashing && !isDriving ? 1 : 0;
       const tgtAir = !grounded && !isDriving ? 1 : 0;
-      const tgtRun = grounded && !isDriving && speedNorm > 0.58 ? 1 : 0;
-      const tgtWalk = grounded && !isDriving && speedNorm > 0.08 && speedNorm <= 0.58 ? 1 : 0;
-      const tgtIdle = grounded && !isDriving && speedNorm <= 0.08 ? 1 : 0;
+      const tgtRun = grounded && !isDriving && !isDashing && speedNorm > 0.58 ? 1 : 0;
+      const tgtWalk = grounded && !isDriving && !isDashing && speedNorm > 0.08 && speedNorm <= 0.58 ? 1 : 0;
+      const tgtIdle = grounded && !isDriving && !isDashing && speedNorm <= 0.08 ? 1 : 0;
       const tgtAim = isAiming && !isDriving ? 1 : 0;
 
       anim.wDrive = THREE.MathUtils.lerp(anim.wDrive, tgtDrive, blendRate);
+      anim.wDash = THREE.MathUtils.lerp(anim.wDash || 0, tgtDash, blendRate);
       anim.wAir = THREE.MathUtils.lerp(anim.wAir, tgtAir, blendRate);
       anim.wRun = THREE.MathUtils.lerp(anim.wRun, tgtRun, blendRate);
       anim.wWalk = THREE.MathUtils.lerp(anim.wWalk, tgtWalk, blendRate);
@@ -1152,9 +1402,9 @@ export function buildArticulatedRigEngineJs(): string {
       rig.hips.rotation.z = THREE.MathUtils.lerp(rig.hips.rotation.z, Math.sin(anim.walkPhase) * 0.045 * locoWeight + weightShift * 0.4, blendRate);
       rig.hips.rotation.x = THREE.MathUtils.lerp(rig.hips.rotation.x, 0, blendRate);
 
-      // Spine & Chest pitch (sprint lean + aim turn + hit flinch + breathing)
+      // Spine & Chest pitch (sprint/dash lean + aim turn + hit flinch + breathing)
       const hitFlinch = anim.hitTimer > 0 ? Math.sin(anim.hitTimer * 28) * 0.35 : 0;
-      const sprintLean = -(0.08 * anim.wWalk + 0.24 * anim.wRun) - crouchAmt * 0.55 + hitFlinch;
+      const sprintLean = -(0.08 * anim.wWalk + 0.24 * anim.wRun + 0.42 * (anim.wDash || 0)) - crouchAmt * 0.55 + hitFlinch;
       rig.spine.rotation.x = THREE.MathUtils.lerp(rig.spine.rotation.x, sprintLean * 0.6, blendRate);
       rig.chest.rotation.x = THREE.MathUtils.lerp(rig.chest.rotation.x, sprintLean * 0.4 - breath, blendRate);
       rig.chest.scale.y = 1 + breath * 0.45;
@@ -1167,16 +1417,18 @@ export function buildArticulatedRigEngineJs(): string {
       rig.head.rotation.y = THREE.MathUtils.lerp(rig.head.rotation.y, headScanYaw * 0.65, blendRate);
       rig.head.rotation.x = THREE.MathUtils.lerp(rig.head.rotation.x, anim.wAir * ((state.vy || 0) > 0 ? -0.18 : 0.22) + hitFlinch * 0.6, blendRate);
 
-      // Legs: Locomotion + Air Jump/Fall + Landing Crouch + Seated Driving
+      // Legs: Locomotion + Air Jump/Apex/Fall + Landing Crouch + Seated Driving
       const thighSwingL = sL * amp;
       const thighSwingR = sR * amp;
       const kneeFlexL = Math.max(0, Math.sin(anim.walkPhase + 0.85)) * (0.55 * anim.wWalk + 1.05 * anim.wRun);
       const kneeFlexR = Math.max(0, Math.sin(anim.walkPhase + Math.PI + 0.85)) * (0.55 * anim.wWalk + 1.05 * anim.wRun);
 
-      const airThighL = (state.vy || 0) > 0 ? 0.68 : 0.25;
-      const airThighR = (state.vy || 0) > 0 ? -0.25 : 0.42;
-      const airCalfL = (state.vy || 0) > 0 ? 0.95 : 0.55;
-      const airCalfR = (state.vy || 0) > 0 ? 0.45 : 0.65;
+      const vyNow = state.vy || 0;
+      const isJumpApex = !grounded && Math.abs(vyNow) < 2.8;
+      const airThighL = isJumpApex ? 0.82 : vyNow > 0 ? 0.68 : 0.25;
+      const airThighR = isJumpApex ? 0.56 : vyNow > 0 ? -0.25 : 0.42;
+      const airCalfL = isJumpApex ? 1.15 : vyNow > 0 ? 0.95 : 0.55;
+      const airCalfR = isJumpApex ? 0.95 : vyNow > 0 ? 0.45 : 0.65;
 
       const crouchLeg = crouchAmt * 2.1;
       const tgtThighL = anim.wDrive * 1.38 + (1 - anim.wDrive) * (thighSwingL * locoWeight + anim.wAir * airThighL + crouchLeg);
@@ -1191,15 +1443,16 @@ export function buildArticulatedRigEngineJs(): string {
       rig.footL.rotation.x = THREE.MathUtils.lerp(rig.footL.rotation.x, -sL * 0.28 * locoWeight, blendRate);
       rig.footR.rotation.x = THREE.MathUtils.lerp(rig.footR.rotation.x, -sR * 0.28 * locoWeight, blendRate);
 
-      // Arms: Idle subtle drape, Opposing Walk/Run swing, Aiming + Recoil, Reload, Melee Combo, Seated Driving wheel grip
+      // Arms: Idle subtle drape, Opposing Walk/Run swing, Dash Sweep, Aiming + Recoil, Reload, Melee Combo, Seated Driving wheel grip
       const armSwingL = -sL * amp * 0.88;
       const armSwingR = -sR * amp * 0.88;
       const elbowLocomotionL = 0.25 + Math.max(0, armSwingL) * 0.55;
       const elbowLocomotionR = 0.25 + Math.max(0, armSwingR) * 0.55;
 
       const steerHandTilt = (state.steerInput || 0) * 0.28;
-      let tgtArmLX = anim.wDrive * (1.05 + steerHandTilt) + (1 - anim.wDrive) * (armSwingL * locoWeight + anim.wAir * 0.72 + anim.wAim * 0.88);
-      let tgtArmRX = anim.wDrive * (1.05 - steerHandTilt) + (1 - anim.wDrive) * (armSwingR * locoWeight + anim.wAir * 0.72 + anim.wAim * (1.42 + anim.recoil * 0.42));
+      const dashSweep = (anim.wDash || 0) * -0.95;
+      let tgtArmLX = anim.wDrive * (1.05 + steerHandTilt) + (1 - anim.wDrive) * (armSwingL * locoWeight + dashSweep + anim.wAir * 0.72 + anim.wAim * 0.88);
+      let tgtArmRX = anim.wDrive * (1.05 - steerHandTilt) + (1 - anim.wDrive) * (armSwingR * locoWeight + dashSweep + anim.wAir * 0.72 + anim.wAim * (1.42 + anim.recoil * 0.42));
       let tgtForeL = anim.wDrive * 0.55 + (1 - anim.wDrive) * (elbowLocomotionL * locoWeight + anim.wAim * 0.55);
       let tgtForeR = anim.wDrive * 0.55 + (1 - anim.wDrive) * (elbowLocomotionR * locoWeight + anim.wAim * (0.28 + anim.recoil * 0.35));
       let tgtArmLZ = anim.wIdle * -0.07 + anim.wDrive * 0.26;

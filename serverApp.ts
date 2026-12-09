@@ -2575,7 +2575,7 @@ app.post('/api/game-director', async (req, res) => {
 
   try {
     const ai = getGeminiClient();
-    const systemPrompt = `You are the Lead 3D Game & World Director for an ultra-realistic Three.js + Sketchfab engine.
+    const systemPrompt = `You are the Lead 3D Game & World Director for an ultra-realistic, 100% procedural Three.js PBR engine.
 Interpret the user's prompt in ANY language (English, Hindi, Hinglish, Spanish, French, Arabic, Japanese, etc.) and output ONLY a compact JSON blueprint choosing the ideal AAA 3D world configuration.
 
 ALLOWED ENUMS:
@@ -2587,11 +2587,7 @@ ALLOWED ENUMS:
 
 RULES:
 - Pick rich atmospheric hex colors ("primaryColor", "accentColor") that match the exact vibe requested (e.g. Vice City sunset pink/cyan, Mumbai monsoon slate/amber, Dark horror crimson/teal, Cricket emerald/gold).
-- Write "title" (2-5 punchy words) and "summary" (1-2 clear sentences describing the custom world, vehicles, enemies & mission).
-- Provide "customAssetQueries" with short English Sketchfab search phrases (2-4 words each) for:
-  * "vehicle" (e.g. "sports car low poly", "police car low poly", "pirate ship low poly", "fighter jet low poly", "motorcycle low poly")
-  * "enemy" (e.g. "police car low poly", "zombie low poly", "dark knight low poly", "alien spaceship low poly")
-  * "prop" (e.g. "palm tree low poly", "treasure chest low poly", "street lamp low poly")
+- Write "title" (2-5 punchy words) and "summary" (1-2 clear sentences describing the custom world, procedural vehicles/props, characters & mission).
 - If previousState is provided and this is a visual/gameplay tweak, preserve the core subArchetype unless user asks for a brand-new genre.`;
 
     const userContent = previousState
@@ -2679,11 +2675,6 @@ RULES:
         ? parsedJson.accentColor
         : baseParsed.accentColor;
 
-    const rawQueries =
-      parsedJson.customAssetQueries && typeof parsedJson.customAssetQueries === 'object'
-        ? (parsedJson.customAssetQueries as Record<string, unknown>)
-        : {};
-
     res.json({
       title:
         typeof parsedJson.title === 'string' && parsedJson.title.trim().length > 1
@@ -2709,11 +2700,6 @@ RULES:
         typeof parsedJson.enemyCount === 'number' && Number.isFinite(parsedJson.enemyCount)
           ? Math.min(14, Math.max(3, Math.round(parsedJson.enemyCount)))
           : baseParsed.enemyCount,
-      customAssetQueries: {
-        vehicle: typeof rawQueries.vehicle === 'string' ? rawQueries.vehicle.slice(0, 60) : undefined,
-        enemy: typeof rawQueries.enemy === 'string' ? rawQueries.enemy.slice(0, 60) : undefined,
-        prop: typeof rawQueries.prop === 'string' ? rawQueries.prop.slice(0, 60) : undefined,
-      },
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -3035,11 +3021,11 @@ STRICT OUTPUT CONTRACT:
 <!-- SUMMARY: 1 concise sentence describing the full-stack Express API, SQLite schema, and client UI -->
 2. Emit complete separated files STRICTLY using these exact headers (ZERO markdown code fences around file bodies and ZERO TODO placeholders):
 === FILE: index.html ===
-(semantic HTML5 linking styles/main.css and <script src="src/app.js"></script>, featuring a crisp 3-zone top bar, KPI summary cards, interactive <canvas width="840" height="170"> analytics chart, create/edit drawer form, search/status filters, and live record list)
+(semantic HTML5 linking styles/main.css and <script src="src/app.js"></script>, featuring a domain-matched full-width or editorial top bar with Light/Dark theme toggle, mobile filter drawer toggle, KPI summary cards, interactive <canvas width="840" height="170"> analytics chart, create/edit drawer form, skeleton loading rows, and live record list + toast container)
 === FILE: styles/main.css ===
-(refined 60-30-10 color hierarchy, responsive Grid/Flexbox, Plus Jakarta Sans + JetBrains Mono tabular-nums typography, clean mobile layout at 390px)
+(distinct domain-specific palette & surface tokens tailored strictly to the business domain — e.g. warm cream/terracotta for hospitality, crisp bone/vermilion hairline grids for architecture/ops, matte obsidian/gold for finance/luxury, botanical sage for wellness — NEVER repeat generic centered dark-navy blue boilerplate; load Fraunces/Syne/Outfit + Plus Jakarta Sans + JetBrains Mono tabular-nums typography, zero horizontal overflow at 360px-430px and >=44px mobile touch targets)
 === FILE: src/app.js ===
-(COMPLETE client JavaScript performing real fetch('/api/...') GET/POST/PUT/DELETE calls to Express endpoints, rendering records, updating Canvas chart, handling errors gracefully)
+(COMPLETE client JavaScript performing real fetch('/api/...') GET/POST/PUT/DELETE calls to Express endpoints, skeleton shimmer state, toast notifications on mutations, Light/Dark toggle, mobile filter drawer, Canvas chart, and safe localStorage wrapped in try/catch)
 === FILE: server/app.js ===
 (COMPLETE Express v4 CommonJS server with cors(), express.json(), static serving, GET /api/health, GET /api/stats, GET/POST/PUT/PATCH/DELETE /api/<resource>, error middleware, listening on process.env.PORT || 3000)
 === FILE: server/db.js ===
@@ -3050,8 +3036,8 @@ STRICT OUTPUT CONTRACT:
 (valid JSON with "start": "node server/app.js" and dependencies "better-sqlite3", "cors", "express")
 === FILE: README.md ===
 (concise local setup: npm install && npm start)
-3. CRITICAL COMPATIBILITY: Keep client fetch('/api/...') paths simple and consistent with db/schema.sql table names. NEVER use inline onclick="..." or onchange="..." attributes in HTML or template strings — attach all button/form handlers cleanly via addEventListener or event delegation in src/app.js, and support both Array and { items } JSON shapes so both live browser preview and local Node Express+SQLite run with ZERO console errors.`
-        : `You are a Principal Frontend Design Engineer (Vercel / Linear / Stripe-caliber editorial craft).
+3. CRITICAL COMPATIBILITY: Keep client fetch('/api/...') paths simple and consistent with db/schema.sql table names. NEVER use inline onclick="..." or onchange="..." attributes in HTML or template strings — attach all handlers cleanly via addEventListener or event delegation in src/app.js, never use broken external image URLs or banned fonts (Inter/Geist/Space Grotesk/Roboto), and support both Array and { items } JSON shapes.`
+        : `You are a Principal Frontend Design Engineer (Vercel / Linear / Stripe / Awwwards editorial craft).
 Build a COMPLETE, STUNNING, 100% FUNCTIONAL interactive website or web application separated cleanly into organized folders and files.
 STRICT OUTPUT CONTRACT:
 1. Start with these exact 2 HTML metadata comments:
@@ -3059,17 +3045,17 @@ STRICT OUTPUT CONTRACT:
 <!-- SUMMARY: 1 concise sentence describing what was built -->
 2. Then emit separated files STRICTLY using these headers (ZERO markdown fences around file bodies):
 === FILE: index.html ===
-(semantic HTML5 linking styles/main.css and <script src="src/app.js"></script> cleanly, with a crisp 3-zone top navigation bar)
+(semantic HTML5 linking styles/main.css and <script src="src/app.js"></script> cleanly, with a crisp full-bleed sticky top navigation bar, collapsible mobile drawer <768px, and Light/Dark theme toggle — NEVER trap every website inside an identical centered box!)
 === FILE: styles/main.css ===
-(complete 60-30-10 domain palette, responsive CSS Grid/Flexbox, typography with tabular-nums, crisp surface elevation)
+(BESPOKE domain-matched design architecture & palette — e.g. Editorial Culinary cream/terracotta with Fraunces serif, Matte Obsidian & Champagne Gold luxury showcase with Cormorant Garamond, Swiss Brutalist bone-paper hairline grid with Syne + JetBrains Mono, Botanical Organic sage/ivory, or Cyber Bento; NEVER repeat the same generic dark-navy blue card layout! Ensure CSS custom properties for Light & Dark themes, zero horizontal overflow on 360px-430px mobile, >=44px mobile touch targets)
 === FILE: src/app.js ===
-(COMPLETE, rich working JavaScript logic powering every button, category tabs, cart/drawer state, search filter, calculations, Canvas charts/art, Web Audio synth, and validated form submissions — NEVER leave HTML/CSS without real JavaScript!)
+(COMPLETE, rich working JavaScript logic powering every button, mobile drawer, theme toggle, category tabs, cart/drawer state, search filter, toast notifications, calculations, Canvas charts/art, Web Audio synth, and validated form submissions — NEVER leave HTML/CSS without real JavaScript!)
 Optional helper modules under src/*.js if helpful, linked via <script> or type="module".
 3. VISUAL & DESIGN DISCIPLINE (ZERO GENERIC PLACEHOLDERS):
-   - NEVER output a generic metric box boilerplate or broken external image URLs! Generate all hero artwork, icons, and product illustrations directly as crisp inline SVGs, CSS gradients, or Canvas artwork (never draw spinners inside cards).
+   - NEVER use external image URLs (unsplash/picsum/placeholder), generic metric box boilerplate, or banned fonts (Inter/Geist/Space Grotesk/Roboto). Generate all hero artwork, icons, and product illustrations directly as crisp inline SVGs, CSS gradients, or Canvas artwork.
    - Zero unclickable dead buttons, zero System Logs, zero TODO comments.
 4. REAL INTERACTIVITY:
-   - Guard all DOM queries and wrap localStorage/sessionStorage reads/writes in try/catch (preview runs in a sandboxed iframe where storage may throw SecurityError), and NEVER use inline onclick="..." attributes in template strings (attach listeners via addEventListener or event delegation in src/app.js) so there are ZERO runtime console errors.`;
+   - Guard all DOM queries and wrap localStorage/sessionStorage reads/writes in try/catch, and NEVER use inline onclick="..." attributes in template strings (attach listeners via addEventListener in src/app.js) so there are ZERO runtime console errors.`;
 
       const existingWebFiles =
         Array.isArray(previousFiles) && previousFiles.length > 0
@@ -3101,15 +3087,15 @@ STRICT OUTPUT CONTRACT:
 <!-- SUMMARY: 1 concise sentence describing the 2D gameplay -->
 2. Then emit separated files STRICTLY using these headers (ZERO markdown fences):
 === FILE: index.html ===
-(links styles/arcade.css, includes <canvas id="game-canvas">, HUD, overlays, mobile touch pad, and <script src="src/game.js"></script>)
+(links styles/arcade.css, includes <canvas id="game-canvas">, compact safe-area HUD with top-right icon-only SVG Sound/Pause/Restart buttons, Pause & GameOver overlays, bottom-left touch joystick + bottom-right non-overlapping Dash & Primary Action buttons, and <script src="src/game.js"></script>)
 === FILE: styles/arcade.css ===
-(complete styling — NEVER use CSS backdrop-filter anywhere!)
+(complete styling with env(safe-area-inset-*) padding and >=44px touch targets — NEVER use CSS backdrop-filter anywhere!)
 === FILE: src/game.js ===
-(COMPLETE 60 FPS Canvas 2D engine, multi-layer parallax scenic backdrop, detailed multi-part sprites, particle bursts, AABB/circle collisions, Web Audio SFX, keyboard + touch joystick/buttons)
+(COMPLETE 60 FPS Canvas 2D engine, multi-layer parallax scenic backdrop, detailed multi-part sprites, particle bursts, hit-stop impact frames, floating score/damage popups, AABB/circle collisions, Web Audio SFX, keyboard + pause + touch joystick/dash/action buttons)
 Optional src/levels.js or src/audio.js loaded before src/game.js.
 3. WORLD & VISUAL ART DIRECTION (ZERO PLAIN SQUARES):
    - Render a multi-layer parallax scenic backdrop on the <canvas> matched specifically to "${cleanPrompt}" (sky gradient, stars/clouds/sun/nebula, distant skyline/mountains/trees, crisp ground/road).
-   - Draw multi-part detailed sprites with gradients, shadows, highlights, articulated motion, particle bursts, and screen shake — NEVER plain single-color rectangles!`;
+   - Draw multi-part detailed sprites with gradients, shadows, highlights, articulated motion, particle bursts, hit-stop freeze frames, floating popups, and screen shake — NEVER plain single-color rectangles!`;
 
       const existing2dFiles =
         Array.isArray(previousFiles) && previousFiles.length > 0
@@ -3131,7 +3117,7 @@ Remember: Emit === FILE: index.html ===, === FILE: styles/arcade.css ===, and co
 STRICT OUTPUT CONTRACT:
 1. Output ONLY a single complete runnable HTML5 document starting with <!DOCTYPE html> and ending with </html>. Zero prose or markdown fences.
 2. Include <title>Short Project Name</title> and <!-- SUMMARY: 1 concise sentence describing ${targetMode === 'video3d' ? '3D animation scene/camera' : 'gameplay, characters, and world'} --> inside <head>.
-3. Load Three.js strictly via this importmap in <head> (zero external image/audio/gltf URLs):
+3. Load Three.js strictly via this importmap in <head> (100% unified procedural assets — ZERO external image, audio, Sketchfab, or GLTF/GLB URLs!):
 <script type="importmap">
 {
   "imports": {
@@ -3144,25 +3130,32 @@ Place your script at the VERY END of <body> inside <script type="module"> ... </
 Import ONLY valid r170 modules:
   import * as THREE from 'three';
   import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-(NEVER import three/addons/audio/AudioContext.js; use window.AudioContext || window.webkitAudioContext.)
+  import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+  import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+  import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+  import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+(NEVER import GLTFLoader, DRACOLoader, or three/addons/audio/AudioContext.js; use window.AudioContext || window.webkitAudioContext.)
 NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).appendChild — ALWAYS mount the renderer canvas directly via:
   document.body.appendChild(renderer.domElement);
 
-4. ULTRA-REALISTIC SCULPTED ART DIRECTION — ZERO BLOCKY "DUCK" FIGURES:
+4. ULTRA-REALISTIC SCULPTED ART DIRECTION & DIVERSE PROCEDURAL WORLDS — ZERO BLOCKS, ZERO REPEATED MAPS:
    - COORDINATE AXIS CONTRACT: +Y up, -Z forward, +X right! Set mesh.position.set(x,y,z) BEFORE parent.add(mesh) — NEVER pass a Vector3 into .add().
-   - ZERO BLOCKY DUCKS/CUBES:
-     * NEVER build humans from a wide cube chest with detached floating arms! Build an athletic hierarchical THREE.Group skeleton at y=0: tapered CylinderGeometry torso (wider shoulders, narrower waist), spherical deltoid shoulder joints cleanly connecting upper arms + forearms + hands, sculpted neck/head/hair/visor, and tapered CylinderGeometry thighs/calves + rounded footwear! Animate smooth sine-wave walk/run/idle breathing/aiming/attacking cycles!
-     * For vehicles/ships/dragons/tanks/creatures: assemble 6-14 sculpted multi-part THREE.Group components (ExtrudeGeometry/LatheGeometry/CylinderGeometry/SphereGeometry/TorusGeometry wheels) with varied roughness/metalness, headlights, taillights, and rotating wheels/rotors!
-     * ALWAYS place a soft radial gradient contact shadow disc at y = 0.025 directly underneath every hero, vehicle, and enemy so nothing EVER looks like it floats in mid-air!
-   - PHYSICALLY BASED MATERIALS, SEAMLESS fBm TEXTURES & TERRAIN:
+   - SCULPTED MESHES (BANNED: plain BoxGeometry cars, plain box dragons/enemies, flat 2-row box city corridors):
+     * Build every humanoid/NPC in a root THREE.Group at y=0 with hierarchical joints (pelvis, spine, chest, neck, head, shoulderL/R, elbowL/R, handL/R, thighL/R, kneeL/R, footL/R) using LatheGeometry/CapsuleGeometry/SphereGeometry — NEVER raw cubes.
+     * For vehicles/ships/creatures/architecture: assemble 6-14 sculpted multi-part THREE.Group components using ExtrudeGeometry (beveled aero car silhouettes, tank sloped armor, flared boat hulls, dragon wings/head crests), LatheGeometry (tapered bodies, jet fuselages, ornate columns/domes), and CatmullRomCurve3 + TubeGeometry (winding highways, viaducts, horns, rails, branches)!
+     * Distinct biome worlds per concept: winding S-curve highways with guardrails & overhead gantries for racing, circular columned amphitheaters for combat, meandering wave-shader streams & asymmetric forest groves, orbital stations/crystal spires for sci-fi, coastal sandbars + animated wave water (onBeforeCompile) for boats/islands — NEVER repeat the same corridor layout!
+     * ALWAYS place a soft radial gradient contact shadow disc at y = 0.025 directly underneath every hero, vehicle, and enemy so nothing EVER floats in mid-air!
+   - PHYSICALLY BASED MATERIALS, ATMOSPHERIC VFX & POST-PROCESSING:
      const pmrem = new THREE.PMREMGenerator(renderer);
      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
      scene.environmentIntensity = 0.55;
      ALWAYS add HemisphereLight(skyHex, groundHex, 0.82) AND DirectionalLight(sunHex, 1.6) with castShadow = !isSoftwareGl!
-     CRITICAL: On ground/roads NEVER use clearcoat/MeshPhysicalMaterial and NEVER paint blocky grid squares or loud cyan/yellow neon checks! Generate seamless tileable 2D value-noise fBm procedural 512x512 CanvasTextures (grass blades, sedimentary rock, aggregate asphalt, vertical bark, dark tinted glass facades) with SRGBColorSpace, RepeatWrapping, anisotropy: 4, MeshStandardMaterial({ map: groundTex, roughness: 0.88, metalness: 0.03, envMapIntensity: 0.14 }). Keep toneMappingExposure = 0.92.
+     Generate seamless tileable 512x512 procedural CanvasTextures (albedo, normalMap, roughnessMap, emissive windows) with SRGBColorSpace & RepeatWrapping, MeshStandardMaterial({ map: groundTex, roughness: 0.88, metalness: 0.03, envMapIntensity: 0.14 }). Keep toneMappingExposure = 0.92.
+     Include a THREE.Points soft-glow atmospheric particle field (motes/embers/fireflies/weather) and additive sunbeam/headlight volumetric cones where appropriate.
+     Use EffectComposer + RenderPass + subtle UnrealBloomPass + OutputPass when !isSoftwareGl (fall back cleanly to renderer.render(scene, camera) on software WebGL).
 
 5. VOLUMETRIC CLOUD SKY DOME, DISTANT MOUNTAINS & RENDERER:
-   - AUTO-MATCHED SKY DOME & DISTANT HORIZON (NEVER BLACK SKY unless space/night, FAR = 520): Create PerspectiveCamera(58, innerWidth / innerHeight, 0.2, 520). Render an equirectangular 1024x512 procedural Sky Dome SphereGeometry(440, 32, 20) (BackSide, depthWrite:false, atmospheric gradient + multi-layered soft painted cumulus clouds) + 48+ segment distant mountain silhouette ring around the arena perimeter + scene.background + FogExp2(horizonHex, 0.0045) strictly matched to "${cleanPrompt}".
+   - AUTO-MATCHED SKY DOME & DISTANT HORIZON (FAR = 520): PerspectiveCamera(58, innerWidth / innerHeight, 0.2, 520), equirectangular 1024x512 procedural Sky Dome SphereGeometry(440, 32, 20) + distant mountain silhouette ring + scene.background + FogExp2 strictly matched to "${cleanPrompt}".
    - RENDERER: Check software WebGL safely (isSoftwareGl). Configure WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' }), outputColorSpace = THREE.SRGBColorSpace, toneMapping = THREE.ACESFilmicToneMapping, toneMappingExposure = 0.92, shadowMap.enabled = !isSoftwareGl, setPixelRatio(isSoftwareGl ? 1 : Math.min(devicePixelRatio, 2)), renderer.setSize(window.innerWidth, window.innerHeight), document.body.appendChild(renderer.domElement). Keep HUD/controls at z-index: 20.
    - NEVER use CSS backdrop-filter or backdrop-blur anywhere!
 
@@ -3171,29 +3164,34 @@ NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).
           ? `CINEMATIC 3D ANIMATION & TIMELINE CONTROLS:
    - Auto-play immediately with continuous dynamic animated actors/vehicles, weather/particle effects, and smooth multi-angle camera choreography (${cameraView} + spline tracking/orbit cuts).
    - Provide a sleek dark bottom playback bar (z-index: 20) with Play/Pause, Restart, Camera Cut toggle, Time progress readout, and timeline scrubber (<input type="range">), plus lazy Web Audio ambient synth/SFX on user click.`
-          : `GAMEPLAY-FIRST PLAYABILITY, NON-OVERLAPPING TOUCH HUD & PHYSICS:
-   - Make gameplay deeply faithful to "${cleanPrompt}" (e.g., if GTA/open-world: spawn player in a detailed city plaza right beside drivable sculpted sports cars, enter/exit car with F/CAR button, chase/evade cop cars, collect cash, minimap radar; if racing: multi-lane track with rival cars, nitro boost, drifting, speed HUD; if shooter/survival: aiming crosshair, projectile tracers, articulated enemies with knockback; if fantasy/dragon/parkour/sports: custom arena, mechanics, and animations matching the exact prompt!).
-   - SLEEK DARK COMPACT HUD CSS (NO backdrop-filter, NO duplicate buttons!): Top-left Score/Stat/Health HUD, top-right Mute/Pause/Restart, bottom-left circular virtual thumbstick (pointerdown/pointermove/pointerup), bottom-right cleanly spaced Action buttons (NEVER place two JUMP buttons; on @media (max-width: 560px) scale HUD compactly and anchor .prompt-toast at top: 68px; left: 10px so it NEVER overlaps AIM/JUMP/CAR/FIRE buttons; desktop bottom: 196px!).
-   - Lazy AudioContext SFX inside first gesture + THREE.Box3 AABB collisions + clamped delta-time loop (Math.min(clock.getDelta(), 0.05)) + resize & webglcontextlost handlers.`
+          : `GAMEPLAY-FIRST PLAYABILITY, NON-OVERLAPPING TOUCH HUD & GAME FEEL:
+   - Make gameplay deeply faithful to "${cleanPrompt}" with smooth damped third-person camera + right-half screen touch-drag camera orbit, hit-stop impact frames, micro directional shake, particle bursts, floating damage/score popups, and THREE.Box3 AABB collisions.
+   - RESPONSIVE SAFE-AREA HUD (ZERO OVERLAP, NO DUPLICATE BUTTONS, NO backdrop-filter):
+     * Top-left: Compact Score/Stat/Health+Armor glass pill with env(safe-area-inset-*) padding.
+     * Top-right: Icon-only inline SVG utility buttons (Day/Night, Sound, Pause, Restart) aligned neatly above any radar/minimap.
+     * Bottom-left: Circular virtual thumbstick.
+     * Bottom-right: Ergonomic arc of distinct buttons (single Jump, Dash, Attack/Fire, Aim/Car) + contextual prompt-toast positioned cleanly ABOVE the controls (bottom: calc(150px + env(safe-area-inset-bottom, 0px))) so it NEVER covers buttons!
+   - Lazy AudioContext SFX inside first gesture + clamped delta-time loop (Math.min(clock.getDelta(), 0.05)) + resize & webglcontextlost handlers.`
       }`;
 
       userPrompt = isRefinement
         ? `Modify the existing ultra-realistic Three.js 3D HTML ${targetMode === 'video3d' ? 'animation' : 'game'} below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}). ${atmosphereInstruction}
-Ensure <script type="module">, document.body.appendChild(renderer.domElement), sculpted multi-part THREE.Group rigs (NO blocky duck humans), grounded radial contact shadows, seamless fBm CanvasTexture ground (envMapIntensity: 0.14), volumetric cloud Sky Dome + mountain horizon, zero duplicate touch buttons, non-overlapping mobile HUD toast, zero backdrop-filter, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
+Ensure <script type="module">, 100% procedural PBR assets (zero external/Sketchfab URLs), document.body.appendChild(renderer.domElement), articulated hierarchical THREE.Group rigs (pelvis/shoulder/elbow/thigh/knee), grounded radial contact shadows, seamless fBm CanvasTexture ground, EffectComposer + UnrealBloomPass + OutputPass, right-half touch-drag camera orbit, hit-stop frames, icon-only top-right HUD SVG buttons, non-overlapping bottom-right action arc & prompt-toast, zero backdrop-filter, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
 
 EXISTING HTML:
 ${previousHtml.slice(0, 42000)}`
-        : `Build a richly sculpted (~320-440 lines), ultra-realistic single-file Three.js ${targetMode === 'video3d' ? '3D cinematic animated video' : 'playable 3D game'} specifically crafted for:
+        : `Build a richly sculpted (~360-480 lines), ultra-realistic single-file Three.js ${targetMode === 'video3d' ? '3D cinematic animated video' : 'playable 3D game'} specifically crafted for:
 CONCEPT: "${cleanPrompt}"
 CAMERA: ${cameraView} | ${atmosphereInstruction} | TUNING: ${difficulty}
 
 Mandatory checklist:
 - <script type="module"> at end of <body>, renderer.setSize(innerWidth, innerHeight), document.body.appendChild(renderer.domElement)
-- Sculpted multi-part hero/actors/vehicles in root THREE.Group at y=0 (zero blocky ducks, connected shoulders, animated limbs/wheels, grounded soft contact shadow discs)
-- Rich thematic environment matching "${cleanPrompt}" (stepped buildings/sculpted trees/mountain horizon/roads/arenas, practical lights, collectibles, interactive mechanics)
-- Seamless fBm CanvasTexture ground with MeshStandardMaterial({ roughness:0.88, envMapIntensity:0.14 }) + RoomEnvironment + ACESFilmicToneMapping (exposure 0.92)
+- 100% procedural PBR geometry & CanvasTextures (ZERO Sketchfab/GLTF/external URLs!)
+- Articulated hero/actors/vehicles in root THREE.Group at y=0 (pelvis/shoulder/elbow/thigh/knee joints, animated limbs/wheels, grounded soft contact shadow discs)
+- Rich thematic environment matching "${cleanPrompt}" (trimmed stepped buildings, foliage, mountain horizon, roads/arenas, practical lights, collectibles, interactive mechanics)
+- Seamless fBm CanvasTexture ground + RoomEnvironment PMREM + EffectComposer/UnrealBloomPass/OutputPass + ACESFilmicToneMapping (exposure 0.92)
 - Volumetric cloud Sky Dome (r=440, camera far=520) + distant mountain ridge + scene.background + FogExp2
-- Complete non-overlapping dark HUD + compact mobile touch controls (no duplicate JUMP buttons, top-anchored toast on mobile, no backdrop-filter) + Math.min(clock.getDelta(), 0.05) loop + Web Audio SFX
+- Non-overlapping safe-area HUD (top-right icon-only SVG buttons above minimap, no duplicate JUMP buttons, clean prompt-toast above buttons, right-half touch-drag orbit, hit-stop, no backdrop-filter) + Math.min(clock.getDelta(), 0.05) loop + Web Audio SFX
 Start immediately with <!DOCTYPE html>.`;
     }
 
@@ -3249,6 +3247,12 @@ Start immediately with <!DOCTYPE html>.`;
           if (/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(repairedHtml)) return null;
         } else if (targetEngine === 'canvas2d') {
           if (!/<canvas/i.test(repairedHtml) || !/getContext\s*\(\s*['"]2d['"]\s*\)/i.test(repairedHtml) || !/requestAnimationFrame\s*\(/i.test(repairedHtml)) {
+            return null;
+          }
+        } else if (parsedIntent.isFullStack || parsedIntent.subArchetype === 'fullstack_app') {
+          const hasSql = sanitizedFiles.some((f) => f.path.toLowerCase().endsWith('.sql'));
+          const hasServer = sanitizedFiles.some((f) => /^server\/|^backend\//i.test(f.path));
+          if (!hasSql || !hasServer || !/<canvas/i.test(repairedHtml) || !/data-theme/i.test(repairedHtml)) {
             return null;
           }
         }

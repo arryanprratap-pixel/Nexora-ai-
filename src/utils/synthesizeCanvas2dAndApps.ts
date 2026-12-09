@@ -134,53 +134,80 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
     }
     canvas { display: block; width: 100%; height: 100%; position: fixed; inset: 0; z-index: 0; }
     .hud {
-      position: fixed; top: 14px; left: 16px; right: 16px; z-index: 20;
-      display: none; align-items: center; justify-content: space-between; pointer-events: none;
+      position: fixed;
+      top: calc(12px + env(safe-area-inset-top, 0px));
+      left: calc(14px + env(safe-area-inset-left, 0px));
+      right: calc(14px + env(safe-area-inset-right, 0px));
+      z-index: 20;
+      display: none; align-items: flex-start; justify-content: space-between; gap: 10px; pointer-events: none;
     }
-    body[data-state="playing"] .hud { display: flex; }
+    body[data-state="playing"] .hud,
+    body[data-state="paused"] .hud { display: flex; }
     .hud-box {
-      display: flex; gap: 18px; align-items: center;
-      background: rgba(9, 13, 24, 0.84); border: 1px solid rgba(255,255,255,0.16);
-      border-radius: 12px; padding: 8px 14px; pointer-events: auto;
+      display: flex; gap: 14px; align-items: center;
+      background: rgba(9, 13, 24, 0.86); border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 12px; padding: 8px 13px; pointer-events: auto;
     }
+    .hud-tools { display: flex; gap: 7px; pointer-events: auto; }
     .kicker { font-size: 10px; font-weight: 700; letter-spacing: .08em; color: #94a3b8; text-transform: uppercase; }
-    .val { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .val { font-size: 19px; font-weight: 800; font-variant-numeric: tabular-nums; }
     .icon-btn {
-      width: 36px; height: 36px; border-radius: 10px; cursor: pointer;
-      background: rgba(9, 13, 24, 0.84); border: 1px solid rgba(255,255,255,0.22);
-      color: #fff; font-size: 11px; font-weight: 700;
+      width: 40px; height: 40px; border-radius: 10px; cursor: pointer;
+      background: rgba(9, 13, 24, 0.86); border: 1px solid rgba(255,255,255,0.22);
+      color: #f8fafc; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+      transition: transform 0.14s ease, border-color 0.15s ease;
     }
+    .icon-btn:hover { border-color: ${state.primaryColor}; }
+    .icon-btn:active { transform: scale(0.95); }
     .overlay {
       position: fixed; inset: 0; z-index: 30;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       padding: 24px; text-align: center;
-      background: linear-gradient(180deg, rgba(6,10,20,0.42), rgba(6,10,20,0.88));
+      background: linear-gradient(180deg, rgba(6,10,20,0.48), rgba(6,10,20,0.9));
     }
     body[data-state="playing"] #start-screen,
+    body[data-state="paused"] #start-screen,
     body[data-state="gameover"] #start-screen { display: none; }
-    #gameover-screen { display: none; }
+    #pause-screen, #gameover-screen { display: none; }
+    body[data-state="paused"] #pause-screen { display: flex; }
     body[data-state="gameover"] #gameover-screen { display: flex; }
-    h1 { margin: 8px 0; font-size: clamp(2rem, 5vw, 3.2rem); font-weight: 800; }
-    p { margin: 0 0 22px; color: #cbd5e1; max-width: 440px; font-size: 14px; }
+    h1 { margin: 8px 0; font-size: clamp(1.9rem, 5vw, 3.1rem); font-weight: 800; }
+    p { margin: 0 0 22px; color: #cbd5e1; max-width: 440px; font-size: 14px; line-height: 1.5; }
     .cta {
       border: 0; border-radius: 14px; padding: 14px 32px; cursor: pointer;
       background: ${state.primaryColor}; color: #fff; font-size: 15px; font-weight: 800;
+      min-height: 48px;
     }
     .touch-ui { position: fixed; inset: 0; z-index: 22; pointer-events: none; display: none; }
     body[data-state="playing"] .touch-ui { display: block; }
     .thumbstick {
-      position: fixed; left: 20px; bottom: 20px; width: 110px; height: 110px; border-radius: 50%;
-      background: rgba(15, 23, 42, 0.56); border: 2px solid rgba(255,255,255,0.26); pointer-events: auto;
+      position: fixed;
+      left: calc(16px + env(safe-area-inset-left, 0px));
+      bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+      width: 108px; height: 108px; border-radius: 50%;
+      background: rgba(15, 23, 42, 0.58); border: 2px solid rgba(255,255,255,0.26); pointer-events: auto;
     }
     .thumb-knob {
       position: absolute; left: 50%; top: 50%; width: 42px; height: 42px; margin: -21px 0 0 -21px;
       border-radius: 50%; background: #fff;
     }
+    .action-pad {
+      position: fixed;
+      right: calc(16px + env(safe-area-inset-right, 0px));
+      bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+      width: 150px; height: 108px; pointer-events: none;
+    }
     .action-button {
-      position: fixed; right: 24px; bottom: 28px; width: 72px; height: 72px; border-radius: 50%;
-      border: 2px solid rgba(255,255,255,0.32); background: ${state.primaryColor};
+      position: absolute; right: 0; bottom: 4px; width: 68px; height: 68px; border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.34); background: ${state.primaryColor};
       color: #fff; font-weight: 800; font-size: 12px; pointer-events: auto; cursor: pointer;
     }
+    .dash-button {
+      position: absolute; left: 6px; bottom: 10px; width: 52px; height: 52px; border-radius: 50%;
+      border: 1.5px solid rgba(255,255,255,0.28); background: rgba(15, 23, 42, 0.86);
+      color: #f8fafc; font-weight: 800; font-size: 11px; pointer-events: auto; cursor: pointer;
+    }
+    .action-button:active, .dash-button:active { transform: scale(0.94); }
   </style>
 </head>
 <body data-state="title">
@@ -191,17 +218,34 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
       <div><div class="kicker">${subArchetype === 'snake' ? 'Length' : subArchetype === 'brick_breaker' ? 'Lives' : 'Health'}</div><div class="val" id="hp-el">100</div></div>
       <div><div class="kicker">Combo</div><div class="val" id="combo-el">1x</div></div>
     </div>
-    <div style="display:flex;gap:8px;pointer-events:auto;">
-      <button type="button" class="icon-btn" id="mute-btn">SFX</button>
-      <button type="button" class="icon-btn" id="rst-btn">RST</button>
+    <div class="hud-tools">
+      <button type="button" class="icon-btn" id="mute-btn" aria-label="Toggle Sound" title="Toggle Sound">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="pause-btn" aria-label="Pause Game" title="Pause Game">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="rst-btn" aria-label="Restart Run" title="Restart Run">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      </button>
     </div>
   </div>
 
   <div id="start-screen" class="overlay">
     <div class="kicker" style="color:${state.accentColor};">${subArchetype.replace(/_/g, ' ')} · 2D ENGINE</div>
     <h1>${safeTitle}</h1>
-    <p>WASD or Arrow keys to steer, Space to ${actionLabel.toLowerCase()}, or use responsive touch controls on mobile.</p>
+    <p>WASD or Arrow keys to steer, Space to ${actionLabel.toLowerCase()}, Shift to dash, P to pause, or use touch controls on mobile.</p>
     <button type="button" id="start-btn" class="cta" data-start="true">Play Game</button>
+  </div>
+
+  <div id="pause-screen" class="overlay">
+    <div class="kicker" style="color:${state.accentColor};">PAUSED</div>
+    <h1>Run Paused</h1>
+    <p>Take a breather. Resume right where you left off or start fresh.</p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center;">
+      <button type="button" id="resume-btn" class="cta">Resume</button>
+      <button type="button" id="pause-rst-btn" class="cta" style="background:rgba(15,23,42,0.88);border:1px solid rgba(255,255,255,0.22);">Restart</button>
+    </div>
   </div>
 
   <div id="gameover-screen" class="overlay">
@@ -213,7 +257,10 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
 
   <div class="touch-ui">
     <div id="stick" class="thumbstick"><div id="knob" class="thumb-knob"></div></div>
-    <button type="button" id="act-btn" class="action-button">${actionLabel}</button>
+    <div class="action-pad">
+      <button type="button" id="dash-btn" class="dash-button" aria-label="Dash">DASH</button>
+      <button type="button" id="act-btn" class="action-button" aria-label="${actionLabel}">${actionLabel}</button>
+    </div>
   </div>
 
   <script>
@@ -259,8 +306,12 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
       if (k === 'd' || k === 'arrowright') { if (snakeDir.x === 0) nextSnakeDir = { x: 1, y: 0 }; }
       if (document.body.dataset.state === 'title' && (k === 'enter' || k === ' ')) {
         e.preventDefault(); startGame();
+      } else if (k === 'p' || k === 'escape') {
+        togglePause();
       } else if (document.body.dataset.state === 'playing' && k === ' ') {
         e.preventDefault(); fireAction();
+      } else if (document.body.dataset.state === 'playing' && (k === 'shift' || k === 'k')) {
+        e.preventDefault(); triggerDash();
       }
     });
     window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
@@ -310,11 +361,12 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
     let roadOffset = 0;
 
     const player = { x: 140, y: 200, w: 46, h: 32, vy: 0 };
-    let score = 0, bestScore = 0, hp = 100, combo = 1, boost = 0, shake = 0;
+    let score = 0, bestScore = 0, hp = 100, combo = 1, boost = 0, dashCd = 0, shake = 0, hitStop = 0;
     const hazards = [];
     const coins = [];
     const shots = [];
     const sparks = [];
+    const popups = [];
 
     const CELL = 24;
     let snakeBody = [];
@@ -442,8 +494,8 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
     }
 
     function spawnWorld() {
-      score = 0; hp = CFG.subArchetype === 'brick_breaker' ? 3 : 100; combo = 1; boost = 0;
-      hazards.length = 0; coins.length = 0; shots.length = 0; sparks.length = 0; pipes = []; bricks = [];
+      score = 0; hp = CFG.subArchetype === 'brick_breaker' ? 3 : 100; combo = 1; boost = 0; dashCd = 0; hitStop = 0;
+      hazards.length = 0; coins.length = 0; shots.length = 0; sparks.length = 0; popups.length = 0; pipes = []; bricks = [];
 
       if (CFG.subArchetype === 'snake') {
         const cols = Math.max(12, Math.floor(canvas.width / CELL));
@@ -517,6 +569,26 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
       }
     }
 
+    function addPopup(x, y, text, color) {
+      popups.push({ x, y, text, color: color || '#ffffff', life: 0.72, maxLife: 0.72 });
+      if (popups.length > 24) popups.shift();
+    }
+
+    function triggerDash() {
+      if (document.body.dataset.state !== 'playing' || dashCd > 0) return;
+      boost = 0.55;
+      dashCd = 1.1;
+      addBurst(player.x + player.w * 0.2, player.y + player.h * 0.5, CFG.accentColor, 10);
+      addPopup(player.x + player.w * 0.5, player.y - 10, 'DASH!', CFG.accentColor);
+      beep(660, 0.11, 'sine');
+    }
+
+    function togglePause() {
+      const st = document.body.dataset.state;
+      if (st === 'playing') document.body.dataset.state = 'paused';
+      else if (st === 'paused') document.body.dataset.state = 'playing';
+    }
+
     function fireAction() {
       if (document.body.dataset.state !== 'playing') return;
       if (CFG.subArchetype === 'flappy') {
@@ -524,11 +596,11 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
         addBurst(player.x, player.y + 18, CFG.accentColor, 5);
         beep(520, 0.1, 'triangle');
       } else if (CFG.subArchetype === 'snake') {
-        boost = 0.8; beep(620, 0.12);
+        triggerDash();
       } else if (CFG.category === 'platformer' || CFG.category === 'runner') {
-        if (player.y >= canvas.height - 135) { player.vy = -580; beep(460, 0.14); }
+        if (player.y >= canvas.height - 135) { player.vy = -580; addBurst(player.x + 18, player.y + 30, '#e2e8f0', 5); beep(460, 0.14); }
       } else if (CFG.category === 'racing') {
-        boost = 1.2; beep(520, 0.2, 'sawtooth');
+        triggerDash();
       } else {
         shots.push({ x: player.x + player.w, y: player.y + player.h / 2 - 4, w: 20, h: 6, vx: 660 });
         beep(740, 0.09, 'square');
@@ -542,13 +614,22 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
       beep(580, 0.16);
     }
 
+    const svgSoundOn = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+    const svgSoundOff = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+
     document.getElementById('start-btn').addEventListener('click', startGame);
     document.getElementById('retry-btn').addEventListener('click', startGame);
     document.getElementById('rst-btn').addEventListener('click', startGame);
+    document.getElementById('pause-btn').addEventListener('click', togglePause);
+    document.getElementById('resume-btn').addEventListener('click', togglePause);
+    document.getElementById('pause-rst-btn').addEventListener('click', startGame);
     document.getElementById('mute-btn').addEventListener('click', (e) => {
-      muted = !muted; e.currentTarget.textContent = muted ? 'OFF' : 'SFX';
+      muted = !muted;
+      e.currentTarget.innerHTML = muted ? svgSoundOff : svgSoundOn;
+      e.currentTarget.setAttribute('aria-label', muted ? 'Unmute Sound' : 'Mute Sound');
     });
     document.getElementById('act-btn').addEventListener('pointerdown', (e) => { e.preventDefault(); fireAction(); });
+    document.getElementById('dash-btn').addEventListener('pointerdown', (e) => { e.preventDefault(); triggerDash(); });
     if (new URLSearchParams(window.location.search).get('autostart') === '1') startGame();
 
     function drawStarfighter(x, y, w, h, col, accent) {
@@ -580,10 +661,15 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
     let last = performance.now();
     function loop(now) {
       requestAnimationFrame(loop);
-      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      const dtRaw = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
+      if (hitStop > 0) {
+        hitStop = Math.max(0, hitStop - dtRaw);
+      }
+      const dt = hitStop > 0 ? dtRaw * 0.06 : dtRaw;
+      if (dashCd > 0) dashCd = Math.max(0, dashCd - dtRaw);
 
-      drawSceneBackdrop(dt);
+      drawSceneBackdrop(document.body.dataset.state === 'paused' ? 0 : dt);
 
       if (document.body.dataset.state !== 'playing') return;
 
@@ -708,9 +794,11 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
           ctx.fillStyle = '#fbbf24';
           ctx.beginPath(); ctx.arc(c.x + c.w / 2, c.y + c.h / 2, c.w / 2, 0, Math.PI * 2); ctx.fill();
           if (aabb(player, c)) {
-            score += 50 * combo;
+            const pts = 50 * combo;
+            score += pts;
             if (CFG.hasComboMultiplier) combo = Math.min(8, combo + 1);
             addBurst(c.x, c.y, '#fbbf24', 6);
+            addPopup(c.x + c.w * 0.5, c.y - 6, '+' + pts, '#fde047');
             c.x = canvas.width + 80;
             beep(880, 0.14, 'sine');
           }
@@ -726,18 +814,24 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
 
           for (let si = shots.length - 1; si >= 0; si--) {
             if (aabb(shots[si], h)) {
-              score += 80 * combo;
+              const pts = 80 * combo;
+              score += pts;
+              hitStop = 0.036;
               addBurst(h.x + h.w / 2, h.y + h.h / 2, '#f97316', 10);
+              addPopup(h.x + h.w * 0.5, h.y - 6, '+' + pts, '#38bdf8');
               h.x = canvas.width + 120; shots.splice(si, 1);
               beep(320, 0.15, 'sawtooth');
             }
           }
 
           if (aabb(player, h)) {
-            hp -= CFG.difficulty === 'Hardcore' ? 35 : 22;
+            const dmg = CFG.difficulty === 'Hardcore' ? 35 : 22;
+            hp -= dmg;
             combo = 1;
+            hitStop = 0.05;
             if (CFG.hasCameraShake) shake = 0.25;
             addBurst(player.x, player.y, '#ef4444', 10);
+            addPopup(player.x + player.w * 0.5, player.y - 10, '-' + dmg, '#f87171');
             h.x = canvas.width + 140;
             beep(140, 0.22, 'sawtooth');
             if (hp <= 0) { hp = 0; endRun(); return; }
@@ -756,6 +850,20 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
         sp.life -= dt; sp.x += sp.vx * dt; sp.y += sp.vy * dt;
         if (sp.life <= 0) sparks.splice(i, 1);
         else { ctx.fillStyle = sp.color; ctx.fillRect(sp.x, sp.y, 4, 4); }
+      }
+
+      for (let i = popups.length - 1; i >= 0; i--) {
+        const pp = popups[i];
+        pp.life -= dtRaw;
+        pp.y -= 42 * dtRaw;
+        if (pp.life <= 0) { popups.splice(i, 1); continue; }
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, pp.life / pp.maxLife);
+        ctx.font = '800 15px Plus Jakarta Sans, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = pp.color;
+        ctx.fillText(pp.text, pp.x, pp.y);
+        ctx.restore();
       }
 
       document.getElementById('score-el').textContent = String(Math.round(score));
@@ -969,27 +1077,39 @@ function getWebAppVisualTheme(state: UniversalProjectState): WebAppVisualTheme {
   }
 
   if (sub === 'portfolio_site') {
-    const isFood = /\b(restaurant|cafe|coffee|bakery|food|pizza|kitchen|menu)\b/i.test(state.rawPrompt || '');
+    const rawP = state.rawPrompt || '';
+    const isFood = /\b(restaurant|cafe|coffee|bakery|food|pizza|kitchen|menu|bistro|dining)\b/i.test(rawP);
+    const isLuxe = /\b(luxury|watch|jewelry|fragrance|couture|boutique|fashion|sneaker|supercar)\b/i.test(rawP);
+    const isArchitect = /\b(architect|brutalist|editorial|gallery|real estate|minimal|design|agency)\b/i.test(rawP);
+    const isBotanical = /\b(botanical|spa|wellness|organic|yoga|tea|skincare|plant|floral)\b/i.test(rawP);
     if (isFood) {
-      return {
-        bodyBg: 'linear-gradient(155deg, #451a03 0%, #1c1917 55%, #0c0a09 100%)',
-        cardBg: '#231915',
-        inputBg: '#17110e',
-        btnBg: '#3b2820',
-        border: '#573c2e',
-        text: '#fef3c7',
-        muted: '#fdba74',
-        patternCss: '',
-      };
+      return forceDark
+        ? { bodyBg: '#16110e', cardBg: '#221915', inputBg: '#1a1310', btnBg: '#32241d', border: '#473329', text: '#faf3e6', muted: '#d6bfa9', patternCss: '' }
+        : { bodyBg: '#faf6ef', cardBg: '#fffdf9', inputBg: '#f4ede2', btnBg: '#efe5d6', border: '#e2d5c1', text: '#241a13', muted: '#785f4b', patternCss: '' };
+    }
+    if (isLuxe) {
+      return forceLight
+        ? { bodyBg: '#f6f3ed', cardBg: '#ffffff', inputBg: '#efebe2', btnBg: '#e5dfd3', border: '#d6ccb8', text: '#161412', muted: '#6b6254', patternCss: '' }
+        : { bodyBg: '#09090b', cardBg: '#121216', inputBg: '#18181d', btnBg: '#1f1f27', border: '#322b1b', text: '#faf8f2', muted: '#c2a764', patternCss: '' };
+    }
+    if (isArchitect) {
+      return forceDark
+        ? { bodyBg: '#111111', cardBg: '#181818', inputBg: '#141414', btnBg: '#242424', border: '#333333', text: '#f4f2ec', muted: '#a3a3a3', patternCss: '' }
+        : { bodyBg: '#f4f1ea', cardBg: '#fcfaf5', inputBg: '#ebe6dc', btnBg: '#e5dfd3', border: '#18181b', text: '#141414', muted: '#52525b', patternCss: '' };
+    }
+    if (isBotanical) {
+      return forceDark
+        ? { bodyBg: '#0b1712', cardBg: '#11221b', inputBg: '#0d1a14', btnBg: '#173025', border: '#244738', text: '#edf5ee', muted: '#9cc7a9', patternCss: '' }
+        : { bodyBg: '#f1f6f0', cardBg: '#ffffff', inputBg: '#e6efe5', btnBg: '#d8e7d6', border: '#c4d9c2', text: '#14291d', muted: '#466a54', patternCss: '' };
     }
     return {
       bodyBg: forceLight
-        ? 'linear-gradient(145deg, #fff7ed 0%, #f8fafc 55%, #eff6ff 100%)'
-        : `radial-gradient(circle at 18% 12%, ${state.primaryColor}33 0%, #0b1120 55%, #050811 100%)`,
-      cardBg: forceLight ? '#ffffff' : '#10182b',
-      inputBg: forceLight ? '#f8fafc' : '#090e1a',
-      btnBg: forceLight ? '#f1f5f9' : '#1c2944',
-      border: forceLight ? '#e2e8f0' : '#28385a',
+        ? 'linear-gradient(155deg, #f8fafc 0%, #eef2ff 55%, #f1f5f9 100%)'
+        : `radial-gradient(circle at 18% 12%, ${state.primaryColor}28 0%, #090d1a 55%, #04070e 100%)`,
+      cardBg: forceLight ? '#ffffff' : '#101627',
+      inputBg: forceLight ? '#f1f5f9' : '#0a0f1c',
+      btnBg: forceLight ? '#e2e8f0' : '#1b243d',
+      border: forceLight ? '#cbd5e1' : '#263455',
       text: forceLight ? '#0f172a' : '#f8fafc',
       muted: forceLight ? '#475569' : '#94a3b8',
       patternCss: '',
@@ -1030,53 +1150,101 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
   const safeTitle = state.title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const sub = state.subArchetype || state.category;
   const theme = getWebAppVisualTheme(state);
-  const bg = theme.inputBg;
-  const card = theme.cardBg;
-  const border = theme.border;
-  const text = theme.text;
-  const muted = theme.muted;
+  const defaultMode = /^#(fff|f[0-9a-f]|e[0-9a-f]|d[0-9a-f])/i.test(theme.cardBg) ? 'light' : 'dark';
+  const darkVars = defaultMode === 'dark'
+    ? { bodyBg: theme.bodyBg, card: theme.cardBg, input: theme.inputBg, btn: theme.btnBg, border: theme.border, text: theme.text, muted: theme.muted }
+    : { bodyBg: 'radial-gradient(circle at 20% 0%, #172554 0%, #0b1120 55%, #060913 100%)', card: '#111827', input: '#0b1220', btn: '#1e293b', border: '#273549', text: '#f8fafc', muted: '#94a3b8' };
+  const lightVars = defaultMode === 'light'
+    ? { bodyBg: theme.bodyBg, card: theme.cardBg, input: theme.inputBg, btn: theme.btnBg, border: theme.border, text: theme.text, muted: theme.muted }
+    : { bodyBg: 'linear-gradient(155deg, #f8fafc 0%, #eef2ff 55%, #e2e8f0 100%)', card: '#ffffff', input: '#f1f5f9', btn: '#e2e8f0', border: '#cbd5e1', text: '#0f172a', muted: '#475569' };
+  const bg = 'var(--nx-input)';
+  const card = 'var(--nx-card)';
+  const border = 'var(--nx-border)';
+  const text = 'var(--nx-text)';
+  const muted = 'var(--nx-muted)';
 
   const baseHead = `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="${defaultMode}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeTitle}</title>
-  <!-- SUMMARY: Zero-credit interactive ${sub} web app with tailored backdrop and persistent state -->
+  <!-- SUMMARY: Interactive ${sub} web app with light/dark theme tokens, mobile navigation, and persistent state -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@500;700&family=Outfit:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; }
-    :root { --accent: ${state.primaryColor}; --accent2: ${state.accentColor}; }
+    :root, html[data-theme="dark"] {
+      --accent: ${state.primaryColor};
+      --accent2: ${state.accentColor};
+      --nx-body-bg: ${darkVars.bodyBg};
+      --nx-card: ${darkVars.card};
+      --nx-input: ${darkVars.input};
+      --nx-btn: ${darkVars.btn};
+      --nx-border: ${darkVars.border};
+      --nx-text: ${darkVars.text};
+      --nx-muted: ${darkVars.muted};
+    }
+    html[data-theme="light"] {
+      --nx-body-bg: ${lightVars.bodyBg};
+      --nx-card: ${lightVars.card};
+      --nx-input: ${lightVars.input};
+      --nx-btn: ${lightVars.btn};
+      --nx-border: ${lightVars.border};
+      --nx-text: ${lightVars.text};
+      --nx-muted: ${lightVars.muted};
+    }
+    html, body { overflow-x: hidden; max-width: 100%; }
     body {
       margin: 0; min-height: 100vh; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-      background: ${theme.bodyBg}; color: ${text}; padding: 14px; display: flex; flex-direction: column; align-items: center;
-      overflow-x: hidden; font-variant-numeric: tabular-nums; ${theme.patternCss}
+      background: var(--nx-body-bg); color: var(--nx-text); padding: 14px; display: flex; flex-direction: column; align-items: center;
+      font-variant-numeric: tabular-nums; ${theme.patternCss}
+      transition: background-color 0.18s ease, color 0.18s ease;
     }
+    h1, h2, h3 { font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif; text-wrap: balance; }
     .shell {
-      width: 100%; max-width: 960px; background: ${card}; border: 1px solid ${border};
-      border-radius: 18px; padding: 18px; box-shadow: 0 20px 45px rgba(0,0,0,0.18);
+      width: 100%; max-width: 960px; min-width: 0; background: var(--nx-card); border: 1px solid var(--nx-border);
+      border-radius: 18px; padding: 18px; box-shadow: 0 20px 45px rgba(0,0,0,0.16);
       overflow-x: hidden;
     }
     .hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
-    h1 { margin: 0; font-size: clamp(1.1rem, 4vw, 1.42rem); font-weight: 800; letter-spacing: -0.02em; }
-    .sub { font-size: 0.82rem; color: ${muted}; }
+    h1 { margin: 0; font-size: clamp(1.1rem, 4vw, 1.48rem); font-weight: 800; letter-spacing: -0.02em; }
+    .sub { font-size: 0.82rem; color: var(--nx-muted); }
     .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; }
     .btn {
-      border: 1px solid ${border}; background: ${theme.btnBg}; color: ${text};
-      padding: 8px 14px; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer;
-      white-space: nowrap; transition: transform 0.12s ease, opacity 0.12s ease, border-color 0.15s ease;
+      border: 1px solid var(--nx-border); background: var(--nx-btn); color: var(--nx-text);
+      padding: 8px 16px; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer;
+      white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.14s ease, border-color 0.15s ease;
     }
     .btn:hover { border-color: ${state.primaryColor}; }
     .btn:active { transform: scale(0.97); }
+    .btn:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid ${state.primaryColor}; outline-offset: 2px; }
     .btn.primary { background: ${state.primaryColor}; color: #fff; border-color: transparent; }
     input, select, textarea {
-      background: ${bg}; color: ${text}; border: 1px solid ${border};
+      background: var(--nx-input); color: var(--nx-text); border: 1px solid var(--nx-border);
       border-radius: 10px; padding: 9px 12px; font-size: 14px; font-family: inherit;
       min-width: 0; max-width: 100%; transition: border-color 0.15s ease;
     }
     input:focus, select:focus, textarea:focus { outline: none; border-color: ${state.primaryColor}; }
+    .nx-toast-stack {
+      position: fixed; right: 16px; bottom: 16px; z-index: 90;
+      display: flex; flex-direction: column; gap: 8px; pointer-events: none; max-width: calc(100vw - 32px);
+    }
+    .nx-toast {
+      background: var(--nx-card); color: var(--nx-text); border: 1px solid var(--nx-border);
+      border-radius: 10px; padding: 10px 14px; font-size: 13px; font-weight: 600;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.22);
+      transform: translateY(8px); opacity: 0;
+      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
+    }
+    .nx-toast.show { transform: translateY(0); opacity: 1; }
+    @media (max-width: 768px) {
+      body { padding: 10px; }
+      .shell { padding: 14px; border-radius: 14px; }
+      .btn, input, select, textarea, a.btn { min-height: 44px; }
+    }
   </style>
   <script>
     (function(){
@@ -1094,6 +1262,36 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
           delete mem[k];
           try { window.localStorage.removeItem(k); } catch (e) {}
         }
+      };
+      var savedTheme = window.__nxStore.get('nx_theme_mode', '');
+      if (savedTheme === 'light' || savedTheme === 'dark') {
+        document.documentElement.setAttribute('data-theme', savedTheme);
+      }
+      window.__nxToggleTheme = function() {
+        var cur = document.documentElement.getAttribute('data-theme') || '${defaultMode}';
+        var next = cur === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        window.__nxStore.set('nx_theme_mode', next);
+        return next;
+      };
+      window.__nxToast = function(msg) {
+        var stack = document.getElementById('nx-toast-stack');
+        if (!stack) {
+          stack = document.createElement('div');
+          stack.id = 'nx-toast-stack';
+          stack.className = 'nx-toast-stack';
+          stack.setAttribute('aria-live', 'polite');
+          document.body.appendChild(stack);
+        }
+        var el = document.createElement('div');
+        el.className = 'nx-toast';
+        el.textContent = msg;
+        stack.appendChild(el);
+        requestAnimationFrame(function(){ el.classList.add('show'); });
+        setTimeout(function(){
+          el.classList.remove('show');
+          setTimeout(function(){ el.remove(); }, 200);
+        }, 2400);
       };
     })();
   </script>
@@ -1218,7 +1416,7 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
         const up = flipped.includes(i) || matched.has(i);
         const c = document.createElement('button');
         c.type = 'button'; c.className = 'btn';
-        c.style.cssText = 'height:78px;font-size:1.8rem;border-radius:12px;background:' + (matched.has(i) ? '${state.primaryColor}' : up ? '${theme.btnBg}' : '${bg}') + ';';
+        c.style.cssText = 'height:78px;font-size:1.8rem;border-radius:12px;background:' + (matched.has(i) ? '${state.primaryColor}' : up ? 'var(--nx-btn)' : '${bg}') + ';';
         c.textContent = up ? sym : '?';
         c.addEventListener('click', () => {
           if (lock || up) return;
@@ -1397,15 +1595,15 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
       document.getElementById('clk-zones').innerHTML = zones.map(([n, tz]) => '<div style="padding:10px;border-radius:10px;background:${bg};border:1px solid ${border};"><div class="sub">' + n + '</div><strong>' + now.toLocaleTimeString([], { timeZone: tz, hour: '2-digit', minute: '2-digit' }) + '</strong></div>').join('');
       ctx.clearRect(0, 0, 220, 220);
       ctx.save(); ctx.translate(110, 110);
-      ctx.fillStyle = '${bg}'; ctx.strokeStyle = '${state.primaryColor}'; ctx.lineWidth = 4;
+      ctx.fillStyle = '${theme.inputBg}'; ctx.strokeStyle = '${state.primaryColor}'; ctx.lineWidth = 4;
       ctx.beginPath(); ctx.arc(0, 0, 96, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       const s = now.getSeconds(), m = now.getMinutes() + s / 60, h = (now.getHours() % 12) + m / 60;
       const hand = (ang, len, w, col) => {
         ctx.save(); ctx.rotate(ang); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = 'round';
         ctx.beginPath(); ctx.moveTo(0, 8); ctx.lineTo(0, -len); ctx.stroke(); ctx.restore();
       };
-      hand((h / 12) * Math.PI * 2, 52, 5, '${text}');
-      hand((m / 60) * Math.PI * 2, 74, 3.5, '${text}');
+      hand((h / 12) * Math.PI * 2, 52, 5, '${theme.text}');
+      hand((m / 60) * Math.PI * 2, 74, 3.5, '${theme.text}');
       hand((s / 60) * Math.PI * 2, 84, 2, '${state.accentColor}');
       ctx.restore();
     }
@@ -1511,118 +1709,313 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
   }
 
   if (sub === 'portfolio_site') {
-    const isFood = /\b(restaurant|cafe|coffee|bakery|food|pizza|kitchen|menu|bistro|dining)\b/i.test(state.rawPrompt || '');
-    const isShop = /\b(e-?commerce|store|shop|product|fashion|shoe|watch|sneaker|boutique|gear)\b/i.test(state.rawPrompt || '');
-    const domainTag = isFood ? 'Artisan Kitchen & Roastery' : isShop ? 'Curated Flagship Store' : 'Digital Product Studio';
+    const rawP = state.rawPrompt || '';
+    const isFood = /\b(restaurant|cafe|coffee|bakery|food|pizza|kitchen|menu|bistro|dining)\b/i.test(rawP);
+    const isLuxe = !isFood && /\b(luxury|watch|jewelry|fragrance|couture|boutique|fashion|sneaker|supercar)\b/i.test(rawP);
+    const isArchitect = !isFood && !isLuxe && /\b(architect|brutalist|editorial|gallery|real estate|minimal|design|agency)\b/i.test(rawP);
+    const isBotanical = !isFood && !isLuxe && !isArchitect && /\b(botanical|spa|wellness|organic|yoga|tea|skincare|plant|floral)\b/i.test(rawP);
+    const isShop = isLuxe || /\b(e-?commerce|store|shop|product|gear)\b/i.test(rawP);
+
+    const siteVariant = isFood
+      ? 'editorial_culinary'
+      : isLuxe
+        ? 'obsidian_luxe'
+        : isArchitect
+          ? 'swiss_brutalist'
+          : isBotanical
+            ? 'botanical_organic'
+            : 'cyber_bento';
+
+    const displayFont = isFood || isBotanical
+      ? `'Fraunces', Georgia, serif`
+      : isLuxe
+        ? `'Cormorant Garamond', Georgia, serif`
+        : isArchitect
+          ? `'Syne', sans-serif`
+          : `'Outfit', 'Plus Jakarta Sans', sans-serif`;
+    const cardRadius = isArchitect ? '4px' : isBotanical ? '22px' : isLuxe ? '8px' : '16px';
+    const domainTag = isFood
+      ? 'WOOD-FIRED KITCHEN & ROASTERY'
+      : isLuxe
+        ? 'ATELIER HOROLOGY & OBJECTS'
+        : isArchitect
+          ? 'SPATIAL ARCHITECTURE / MONOGRAPH'
+          : isBotanical
+            ? 'BOTANICAL APOTHECARY & SANCTUARY'
+            : 'DIGITAL PRODUCT ARCHITECTURE';
+    const heroHeadline = isFood
+      ? `${safeTitle} — Seasonal Fire & Craft`
+      : isLuxe
+        ? `${safeTitle} · Precision in Form`
+        : isArchitect
+          ? `${safeTitle}: Built Structures`
+          : isBotanical
+            ? `${safeTitle} — Pure Botanical Ritual`
+            : safeTitle;
+    const heroBody = isFood
+      ? 'Seasonal wood-fired plates, fermented sourdough crusts, and single-origin espresso prepared daily in an intimate open dining room.'
+      : isLuxe
+        ? 'Brushed Grade-5 titanium, domed sapphire crystal, and hand-finished mechanisms crafted in numbered small runs.'
+        : isArchitect
+          ? 'Monolithic concrete, timber daylight atriums, and modular adaptive reuse studios designed with Swiss structural discipline.'
+          : isBotanical
+            ? 'Cold-pressed botanical distillations, mineral clay treatments, and serene breathwork suites framed by living greenery.'
+            : 'High-contrast modular systems, spatial frontend interfaces, and resilient full-stack engineering crafted for velocity.';
+
     const itemsJson = JSON.stringify(
       isFood
         ? [
-            { id: 1, name: 'Wood-Fired Ember Bowl', tag: 'Mains', price: 18, desc: 'Charred heirloom vegetables, saffron herb glaze, toasted sourdough.' },
-            { id: 2, name: 'Black Truffle Margherita', tag: 'Mains', price: 23, desc: '72-hour fermented crust, buffalo mozzarella, wild forest mushrooms.' },
+            { id: 1, name: 'Charred Saffron Focaccia', tag: 'Starters', price: 14, desc: 'Wood-fired rosemary dough, whipped ricotta, preserved lemon oil.' },
+            { id: 2, name: 'Black Truffle Margherita', tag: 'Mains', price: 24, desc: '72-hour fermented crust, buffalo mozzarella, roasted forest fungi.' },
             { id: 3, name: 'Cardamom Citrus Cold Brew', tag: 'Drinks', price: 7, desc: 'Single-origin Ethiopian roast steeped 18 hours over blood orange ice.' },
-            { id: 4, name: 'Burnt Basque Tart', tag: 'Dessert', price: 11, desc: 'Caramelized vanilla bean custard with sea-salt honeycomb.' },
+            { id: 4, name: 'Burnt Basque Tart', tag: 'Dessert', price: 12, desc: 'Caramelized vanilla bean custard with flaky sea-salt honeycomb.' },
           ]
-        : isShop
+        : isLuxe
           ? [
-              { id: 1, name: 'Aero Studio Acoustics', tag: 'Audio', price: 189, desc: 'Planar magnetic wireless headphones with 42-hour battery & spatial DAC.' },
-              { id: 2, name: 'Chrono Titanium 40mm', tag: 'Wearables', price: 249, desc: 'Grade-5 brushed titanium case with sapphire crystal and luminous dial.' },
-              { id: 3, name: 'Ballistic Transit Pack', tag: 'Carry', price: 125, desc: 'Weatherproof 22L cordura pack with suspended 16-inch sleeve.' },
-              { id: 4, name: 'Anodized Desk Dock', tag: 'Workspace', price: 79, desc: 'CNC aluminum magnetic charging stand with woven USB-C.' },
+              { id: 1, name: 'Chrono Titanium 40mm', tag: 'Timepieces', price: 1290, desc: 'Grade-5 brushed titanium case with sapphire exhibition caseback.' },
+              { id: 2, name: 'Noir Onyx Signet', tag: 'Jewelry', price: 340, desc: 'Hand-beveled 925 sterling silver set with matte cut onyx.' },
+              { id: 3, name: 'Monolith Leather Weekender', tag: 'Carry', price: 680, desc: 'Full-grain Italian vegetable-tanned leather with brass hardware.' },
+              { id: 4, name: 'Ambre Fumée Extrait 50ml', tag: 'Scent', price: 215, desc: 'Small-batch aged resin, smoked cedarwood, and dry Sicilian bergamot.' },
             ]
-          : [
-              { id: 1, name: 'Spatial Commerce Platform', tag: 'WebGL', price: 2026, desc: 'Real-time 3D product configurator delivering 60fps conversion lifts.' },
-              { id: 2, name: 'Modular Design Architecture', tag: 'Systems', price: 2026, desc: 'Multi-brand accessible token system with automated contrast checks.' },
-              { id: 3, name: 'Editorial Motion Engine', tag: 'Frontend', price: 2026, desc: 'Fluid page transitions and tactile micro-interactions at 60fps.' },
-              { id: 4, name: 'Edge Telemetry Console', tag: 'Product', price: 2026, desc: 'Sub-second streaming analytics dashboard for distributed teams.' },
-            ]
+          : isArchitect
+            ? [
+                { id: 1, name: '01 · Zurich Pavilion Grid', tag: 'Civic', price: 2026, desc: 'Exposed board-formed concrete cantilever overlooking terraced lawns.' },
+                { id: 2, name: '02 · Basalt Loft Adaptive', tag: 'Housing', price: 2026, desc: 'Double-height acoustic timber core inserted into a 1920s foundry.' },
+                { id: 3, name: '03 · Daylight Modular Wing', tag: 'Cultural', price: 2026, desc: 'Clerestory sawtooth roof lighting calibrated for sculpture galleries.' },
+                { id: 4, name: '04 · Alpine Thermal Bath', tag: 'Hospitality', price: 2026, desc: 'Quarried quartzite pools framing mist-covered pine ridges.' },
+              ]
+            : isBotanical
+              ? [
+                  { id: 1, name: 'Hinoki Cedar Elixir', tag: 'Apothecary', price: 48, desc: 'Steam-distilled cypress essence infused with wild camellia seed oil.' },
+                  { id: 2, name: 'Thermal Stone Ritual (90m)', tag: 'Treatments', price: 145, desc: 'Warm river basalt therapy paired with cold-pressed vetiver balm.' },
+                  { id: 3, name: 'Matcha Ceremonial Tin', tag: 'Botanicals', price: 36, desc: 'First-harvest Uji shade-grown leaves stone-milled to micro-fine velvet.' },
+                  { id: 4, name: 'Linen & Sage Reed Diffuser', tag: 'Sanctuary', price: 54, desc: 'Slow-release ceramic vessel blending white sage and crushed fig leaf.' },
+                ]
+              : isShop
+                ? [
+                    { id: 1, name: 'Aero Studio Acoustics', tag: 'Audio', price: 189, desc: 'Planar magnetic wireless headphones with 42-hour battery & spatial DAC.' },
+                    { id: 2, name: 'Chrono Titanium 40mm', tag: 'Wearables', price: 249, desc: 'Grade-5 brushed titanium case with sapphire crystal and luminous dial.' },
+                    { id: 3, name: 'Ballistic Transit Pack', tag: 'Carry', price: 125, desc: 'Weatherproof 22L cordura pack with suspended 16-inch sleeve.' },
+                    { id: 4, name: 'Anodized Desk Dock', tag: 'Workspace', price: 79, desc: 'CNC aluminum magnetic charging stand with woven USB-C.' },
+                  ]
+                : [
+                    { id: 1, name: 'Spatial Commerce Engine', tag: 'WebGL', price: 2026, desc: 'Real-time 3D configurator delivering sub-second interactive conversion.' },
+                    { id: 2, name: 'Modular Design Tokens', tag: 'Systems', price: 2026, desc: 'Multi-brand accessible token architecture with live contrast telemetry.' },
+                    { id: 3, name: 'Editorial Motion Core', tag: 'Frontend', price: 2026, desc: 'Fluid layout choreography engineered for responsive mobile fidelity.' },
+                    { id: 4, name: 'Edge Telemetry Suite', tag: 'Product', price: 2026, desc: 'Live streaming instrumentation built for distributed engineering teams.' },
+                  ]
     );
-    return `${baseHead}
-<body>
-  <div class="shell" style="max-width:1040px;padding:0;overflow:hidden;">
-    <header style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px;border-bottom:1px solid ${border};background:${bg};flex-wrap:wrap;">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-          <rect width="32" height="32" rx="8" fill="${state.primaryColor}"/>
-          <path d="M9 21L16 9L23 21H9Z" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/>
-          <circle cx="16" cy="17" r="2.2" fill="${state.accentColor}"/>
-        </svg>
-        <span style="font-weight:800;font-size:0.95rem;letter-spacing:-0.01em;">${safeTitle}</span>
-      </div>
-      <nav style="display:flex;gap:16px;font-size:13px;font-weight:600;color:${muted};">
-        <a href="#catalog" style="color:inherit;text-decoration:none;">${isFood ? 'Menu' : isShop ? 'Collection' : 'Selected Work'}</a>
-        <a href="#inquiry" style="color:inherit;text-decoration:none;">${isFood ? 'Reserve' : isShop ? 'Support' : 'Contact'}</a>
-      </nav>
-      <button type="button" id="bag-toggle" class="btn primary">${isShop || isFood ? 'Order Bag (0)' : 'Saved Briefs (0)'}</button>
-    </header>
 
-    <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px;align-items:center;padding:34px 24px;background:radial-gradient(circle at 85% 20%, ${state.primaryColor}28 0%, transparent 55%), linear-gradient(135deg, ${state.primaryColor}14, ${state.accentColor}10);border-bottom:1px solid ${border};">
+    const heroSvgArtwork = isFood
+      ? `<svg viewBox="0 0 420 240" width="100%" style="display:block;border-radius:${cardRadius};" role="img" aria-label="Culinary artisan composition">
+          <rect width="420" height="240" fill="#2b1810"/>
+          <circle cx="210" cy="120" r="96" fill="#3f2317"/>
+          <circle cx="210" cy="120" r="76" fill="#faf6ef" stroke="#c2410c" stroke-width="4"/>
+          <circle cx="210" cy="120" r="56" fill="#f59e0b" opacity="0.22"/>
+          <circle cx="192" cy="108" r="18" fill="#c2410c"/>
+          <circle cx="228" cy="126" r="14" fill="#15803d"/>
+          <circle cx="204" cy="140" r="11" fill="#eab308"/>
+          <path d="M96 64 C96 112, 96 144, 96 184" stroke="#d6bfa9" stroke-width="4" stroke-linecap="round"/>
+          <path d="M324 64 L324 184" stroke="#d6bfa9" stroke-width="4" stroke-linecap="round"/>
+        </svg>`
+      : isLuxe
+        ? `<svg viewBox="0 0 420 240" width="100%" style="display:block;border-radius:${cardRadius};" role="img" aria-label="Precision timepiece geometry">
+            <rect width="420" height="240" fill="#09090b"/>
+            <rect x="176" y="10" width="68" height="220" rx="10" fill="#18181f" stroke="#d4af37" stroke-opacity="0.4"/>
+            <circle cx="210" cy="120" r="76" fill="#121216" stroke="#d4af37" stroke-width="3.5"/>
+            <circle cx="210" cy="120" r="64" fill="none" stroke="#d4af37" stroke-opacity="0.35" stroke-dasharray="3 7" stroke-width="2"/>
+            <line x1="210" y1="120" x2="210" y2="74" stroke="#faf8f2" stroke-width="3.2" stroke-linecap="round"/>
+            <line x1="210" y1="120" x2="248" y2="132" stroke="#d4af37" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="210" cy="120" r="5" fill="#d4af37"/>
+          </svg>`
+        : isArchitect
+          ? `<svg viewBox="0 0 420 240" width="100%" style="display:block;border-radius:${cardRadius};" role="img" aria-label="Architectural elevation diagram">
+              <rect width="420" height="240" fill="#141414"/>
+              <path d="M40 190 H380 M60 60 H240 V190 H60 Z M200 95 H355 V190 H200 Z" stroke="#f4f1ea" stroke-width="2" fill="none"/>
+              <rect x="85" y="88" width="90" height="72" fill="#e11d48" fill-opacity="0.88"/>
+              <line x1="40" y1="38" x2="380" y2="38" stroke="#52525b" stroke-dasharray="4 4"/>
+              <circle cx="322" cy="64" r="14" stroke="#e11d48" stroke-width="2" fill="none"/>
+            </svg>`
+          : isBotanical
+            ? `<svg viewBox="0 0 420 240" width="100%" style="display:block;border-radius:${cardRadius};" role="img" aria-label="Botanical leaf emblem">
+                <rect width="420" height="240" fill="#11221b"/>
+                <circle cx="210" cy="120" r="82" fill="#173025" stroke="#84cc16" stroke-opacity="0.45" stroke-width="2"/>
+                <path d="M210 185 C155 150, 148 86, 210 48 C272 86, 265 150, 210 185 Z" fill="#15803d" opacity="0.86"/>
+                <path d="M210 56 V185 M210 112 L180 90 M210 138 L242 114" stroke="#edf5ee" stroke-width="2.5" stroke-linecap="round"/>
+              </svg>`
+            : `<svg viewBox="0 0 420 240" width="100%" style="display:block;border-radius:${cardRadius};" role="img" aria-label="Featured showcase artwork">
+                <defs>
+                  <linearGradient id="heroG" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="${state.primaryColor}" stop-opacity="0.92"/>
+                    <stop offset="100%" stop-color="${state.accentColor}" stop-opacity="0.78"/>
+                  </linearGradient>
+                </defs>
+                <rect width="420" height="240" fill="#090d1a"/>
+                <circle cx="320" cy="65" r="78" fill="url(#heroG)" opacity="0.28"/>
+                <rect x="44" y="42" width="204" height="154" rx="14" fill="#121a31" stroke="${state.primaryColor}" stroke-opacity="0.55"/>
+                <rect x="66" y="68" width="118" height="12" rx="6" fill="#e2e8f0" opacity="0.9"/>
+                <rect x="66" y="92" width="152" height="8" rx="4" fill="#64748b"/>
+                <rect x="66" y="140" width="88" height="32" rx="8" fill="url(#heroG)"/>
+                <circle cx="315" cy="130" r="52" fill="#121a31" stroke="${state.accentColor}" stroke-width="2.5"/>
+                <path d="M292 132L308 146L340 110" stroke="${state.accentColor}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              </svg>`;
+
+    return `${baseHead}
+<body class="fullbleed-site site-${siteVariant}">
+  <style>
+    body.fullbleed-site {
+      padding: 0;
+      display: block;
+    }
+    body.fullbleed-site h1, body.fullbleed-site h2, body.fullbleed-site h3 {
+      font-family: ${displayFont};
+    }
+    body.fullbleed-site .btn, body.fullbleed-site input, body.fullbleed-site article, body.fullbleed-site form, body.fullbleed-site .hero-art-box {
+      border-radius: ${cardRadius};
+    }
+    .site-topbar {
+      position: sticky; top: 0; z-index: 40;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 14px clamp(16px, 4vw, 48px); border-bottom: 1px solid ${border}; background: ${card};
+      width: 100%; min-width: 0;
+    }
+    .site-brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.04rem; font-family: ${displayFont}; letter-spacing: -0.01em; min-width: 0; flex: 1 1 auto; }
+    .site-brand svg { flex-shrink: 0; }
+    .site-brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .site-nav { display: flex; gap: 24px; font-size: 13.5px; font-weight: 600; color: ${muted}; flex-shrink: 0; }
+    .site-nav a { color: inherit; text-decoration: none; white-space: nowrap; flex-shrink: 0; border-bottom: 1px solid transparent; padding: 4px 0; transition: color 0.15s ease, border-color 0.15s ease; }
+    .site-nav a:hover { color: ${text}; border-bottom-color: ${state.primaryColor}; }
+    .site-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .mobile-menu-btn { display: none; padding: 8px 10px; }
+    .mobile-drawer {
+      padding: 12px 18px 16px; border-bottom: 1px solid ${border}; background: ${card};
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .mobile-drawer[hidden] { display: none; }
+    .mobile-drawer a {
+      color: ${text}; text-decoration: none; font-weight: 600; font-size: 14px;
+      padding: 10px 12px; border-radius: ${cardRadius}; border: 1px solid ${border}; min-height: 44px; display: flex; align-items: center;
+    }
+    .site-hero-band {
+      width: 100%; border-bottom: 1px solid ${border};
+      background: ${isArchitect ? 'transparent' : `radial-gradient(circle at 82% 20%, ${state.primaryColor}22 0%, transparent 56%)`};
+    }
+    .site-hero {
+      max-width: 1200px; margin: 0 auto;
+      display: grid; grid-template-columns: ${isLuxe || isArchitect ? 'minmax(0, 1.25fr) minmax(0, 0.9fr)' : 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))'};
+      gap: clamp(20px, 4vw, 44px); align-items: center; padding: clamp(28px, 5vw, 62px) clamp(16px, 4vw, 48px);
+    }
+    .site-main { max-width: 1200px; margin: 0 auto; padding: clamp(24px, 4vw, 48px) clamp(16px, 4vw, 48px); min-width: 0; }
+    .site-grid {
+      display: grid;
+      grid-template-columns: ${isArchitect ? 'repeat(auto-fit, minmax(min(250px, 100%), 1fr))' : 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))'};
+      gap: ${isArchitect ? '0px' : '18px'};
+      margin-bottom: 32px;
+      ${isArchitect ? `border-top: 1px solid ${border}; border-left: 1px solid ${border};` : ''}
+    }
+    .site-card {
+      padding: 20px; background: ${card};
+      border: 1px solid ${border};
+      ${isArchitect ? 'border-top: none; border-left: none; border-radius: 0 !important;' : `border-radius: ${cardRadius};`}
+      display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+    }
+    .site-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px; }
+    @media (max-width: 768px) {
+      .site-topbar { padding: 12px 14px; gap: 8px; }
+      .site-brand { font-size: 0.92rem; gap: 8px; }
+      #bag-toggle { padding: 8px 10px; font-size: 12px; }
+      .site-hero { grid-template-columns: 1fr; padding: 24px 16px; gap: 20px; }
+      .site-main { padding: 20px 16px; }
+      .site-nav { display: none; }
+      #theme-toggle-desktop { display: none; }
+      .mobile-menu-btn { display: inline-flex; }
+    }
+  </style>
+
+  <header class="site-topbar">
+    <div class="site-brand">
+      <svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <rect width="32" height="32" rx="${isArchitect ? '3' : '9'}" fill="${state.primaryColor}"/>
+        <path d="M9 21L16 9L23 21H9Z" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/>
+        <circle cx="16" cy="17" r="2.2" fill="${state.accentColor}"/>
+      </svg>
+      <span>${safeTitle}</span>
+    </div>
+    <nav class="site-nav" aria-label="Primary navigation">
+      <a href="#catalog">${isFood ? 'Tasting Menu' : isShop ? 'Collection' : isArchitect ? 'Monographs' : isBotanical ? 'Rituals' : 'Selected Work'}</a>
+      <a href="#catalog">Curated Index</a>
+      <a href="#inquiry">${isFood ? 'Reservations' : isShop ? 'Private Client' : isBotanical ? 'Book Suite' : 'Inquire'}</a>
+    </nav>
+    <div class="site-actions">
+      <button type="button" id="theme-toggle-desktop" class="btn" aria-label="Toggle Light or Dark Theme" title="Toggle Theme">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+      <button type="button" id="bag-toggle" class="btn primary">${isShop || isFood || isBotanical ? 'Order Bag (0)' : 'Saved Briefs (0)'}</button>
+      <button type="button" id="nav-toggle" class="btn mobile-menu-btn" aria-label="Open Menu" aria-expanded="false">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="mobile-drawer" class="mobile-drawer" hidden>
+    <a href="#catalog" class="drawer-link">${isFood ? 'Browse Menu' : isShop ? 'Explore Collection' : 'Selected Index'}</a>
+    <a href="#inquiry" class="drawer-link">${isFood ? 'Reserve Table' : isShop ? 'Concierge' : 'Start Conversation'}</a>
+    <button type="button" id="theme-toggle-mobile" class="btn">Switch Light / Dark Theme</button>
+  </div>
+
+  <div class="site-hero-band">
+    <section class="site-hero">
       <div>
-        <div class="sub" style="font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:${state.accentColor};">${domainTag}</div>
-        <h1 style="font-size:clamp(1.7rem,4.5vw,2.65rem);line-height:1.12;margin:8px 0 12px;">${safeTitle}</h1>
-        <p class="sub" style="font-size:0.95rem;line-height:1.6;margin:0 0 18px;max-width:500px;">${isFood ? 'Seasonal fire-kissed dishes, small-batch espresso, and warm evening hospitality crafted fresh every day.' : isShop ? 'Precision-engineered hardware and everyday essentials built with honest materials and tactile detail.' : 'Independent digital craft, spatial interfaces, and full-stack product systems built for measurable speed.'}</p>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <a href="#catalog" class="btn primary" style="text-decoration:none;">${isFood ? 'Browse Menu' : isShop ? 'Shop Featured' : 'Explore Case Studies'}</a>
-          <a href="#inquiry" class="btn" style="text-decoration:none;">${isFood ? 'Book a Table' : 'Start a Request'}</a>
+        <div class="mono" style="font-size:0.75rem;font-weight:700;letter-spacing:.12em;color:${state.accentColor};">${domainTag}</div>
+        <h1 style="font-size:clamp(2rem,4.8vw,3.35rem);line-height:1.06;margin:12px 0 16px;">${heroHeadline}</h1>
+        <p class="sub" style="font-size:1rem;line-height:1.65;margin:0 0 24px;max-width:540px;">${heroBody}</p>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+          <a href="#catalog" class="btn primary" style="text-decoration:none;padding:11px 22px;">${isFood ? 'View Menu' : isShop ? 'Shop Collection' : isBotanical ? 'Explore Rituals' : 'View Index'}</a>
+          <a href="#inquiry" class="btn" style="text-decoration:none;padding:11px 22px;">${isFood ? 'Book a Table' : 'Request Consultation'}</a>
         </div>
       </div>
-      <div style="padding:14px;border-radius:16px;background:${bg};border:1px solid ${border};">
-        <svg viewBox="0 0 420 230" width="100%" style="display:block;border-radius:12px;" role="img" aria-label="Featured showcase artwork">
-          <defs>
-            <linearGradient id="heroG" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="${state.primaryColor}" stop-opacity="0.9"/>
-              <stop offset="100%" stop-color="${state.accentColor}" stop-opacity="0.75"/>
-            </linearGradient>
-          </defs>
-          <rect width="420" height="230" fill="#0b1120"/>
-          <circle cx="320" cy="65" r="78" fill="url(#heroG)" opacity="0.28"/>
-          <circle cx="115" cy="175" r="56" fill="${state.accentColor}" opacity="0.18"/>
-          <rect x="44" y="42" width="196" height="146" rx="14" fill="#131c31" stroke="${state.primaryColor}" stroke-opacity="0.5"/>
-          <rect x="64" y="64" width="110" height="12" rx="6" fill="#e2e8f0" opacity="0.88"/>
-          <rect x="64" y="86" width="152" height="8" rx="4" fill="#64748b"/>
-          <rect x="64" y="104" width="128" height="8" rx="4" fill="#64748b"/>
-          <rect x="64" y="136" width="84" height="30" rx="8" fill="url(#heroG)"/>
-          <circle cx="310" cy="126" r="52" fill="#131c31" stroke="${state.accentColor}" stroke-width="2.5"/>
-          <path d="M286 128L302 142L336 106" stroke="${state.accentColor}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        </svg>
+      <div class="hero-art-box" style="padding:14px;background:${card};border:1px solid ${border};">
+        ${heroSvgArtwork}
       </div>
     </section>
-
-    <main id="catalog" style="padding:24px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
-        <div id="cat-tabs" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
-        <input id="site-search" type="search" placeholder="Search ${isFood ? 'dishes' : isShop ? 'products' : 'projects'}..." style="min-width:190px;padding:7px 12px;font-size:13px;" />
-      </div>
-      <div id="site-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-bottom:24px;"></div>
-
-      <div id="bag-panel" style="display:none;margin-bottom:24px;padding:16px;border-radius:14px;background:${bg};border:1px solid ${state.primaryColor};">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <strong>${isShop || isFood ? 'Your Active Order' : 'Saved Briefs'}</strong>
-          <button type="button" id="bag-clear" class="btn">Clear All</button>
-        </div>
-        <div id="bag-items" style="display:grid;gap:8px;"></div>
-        <div id="bag-total" class="mono" style="margin-top:12px;font-weight:700;text-align:right;color:${state.accentColor};"></div>
-      </div>
-
-      <form id="inquiry" style="padding:18px;border-radius:14px;background:${bg};border:1px solid ${border};display:grid;gap:12px;">
-        <div>
-          <strong style="font-size:1rem;">${isFood ? 'Reserve a Table' : isShop ? 'Order Updates & Concierge' : 'Start a Project Conversation'}</strong>
-          <div class="sub">Instant confirmation saved locally in your session.</div>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
-          <input id="cf-name" type="text" placeholder="Full name" required />
-          <input id="cf-email" type="email" placeholder="you@example.com" required />
-          <input id="cf-note" type="text" placeholder="${isFood ? 'Party size & preferred time (e.g. 4 guests, 7:30 PM)' : 'Brief note or request'}" />
-        </div>
-        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-          <button type="submit" class="btn primary">Submit Request</button>
-          <span id="cf-msg" class="sub" style="font-weight:600;color:${state.accentColor};"></span>
-        </div>
-      </form>
-    </main>
   </div>
+
+  <main id="catalog" class="site-main">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px;">
+      <div id="cat-tabs" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+      <input id="site-search" type="search" placeholder="Search ${isFood ? 'dishes' : isShop ? 'pieces' : 'entries'}..." style="min-width:0;flex:1 1 200px;max-width:300px;padding:9px 14px;font-size:13px;" />
+    </div>
+    <div id="site-grid" class="site-grid"></div>
+
+    <div id="bag-panel" style="display:none;margin-bottom:28px;padding:18px;border-radius:${cardRadius};background:${card};border:1px solid ${state.primaryColor};">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <strong>${isShop || isFood || isBotanical ? 'Your Active Order' : 'Saved Briefs'}</strong>
+        <button type="button" id="bag-clear" class="btn">Clear All</button>
+      </div>
+      <div id="bag-items" style="display:grid;gap:8px;"></div>
+      <div id="bag-total" class="mono" style="margin-top:12px;font-weight:700;text-align:right;color:${state.accentColor};"></div>
+    </div>
+
+    <form id="inquiry" style="padding:24px;background:${card};border:1px solid ${border};display:grid;gap:14px;">
+      <div>
+        <strong style="font-size:1.15rem;font-family:${displayFont};">${isFood ? 'Reserve a Table' : isShop ? 'Private Concierge & Orders' : 'Commission or Studio Inquiry'}</strong>
+        <div class="sub" style="margin-top:4px;">Instant confirmation stored locally in your browser session.</div>
+      </div>
+      <div class="site-form-grid">
+        <input id="cf-name" type="text" placeholder="Full name" required />
+        <input id="cf-email" type="email" placeholder="you@example.com" required />
+        <input id="cf-note" type="text" placeholder="${isFood ? 'Guests & preferred seating time' : 'Brief scope or piece reference'}" />
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+        <button type="submit" class="btn primary">Submit Request</button>
+        <span id="cf-msg" class="sub" style="font-weight:600;color:${state.accentColor};"></span>
+      </div>
+    </form>
+  </main>
+
   <script>
     const catalog = ${itemsJson};
-    const isCommerce = ${isShop || isFood ? 'true' : 'false'};
+    const isCommerce = ${isShop || isFood || isBotanical ? 'true' : 'false'};
     const tags = ['All', ...Array.from(new Set(catalog.map(x => x.tag)))];
     let activeTag = 'All';
     let bag = JSON.parse(__nxStore.get('nx_site_bag', '[]'));
@@ -1631,6 +2024,28 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
     const gridEl = document.getElementById('site-grid');
     const searchEl = document.getElementById('site-search');
     const bagPanel = document.getElementById('bag-panel');
+    const mobileDrawer = document.getElementById('mobile-drawer');
+    const navToggle = document.getElementById('nav-toggle');
+
+    function handleThemeSwitch() {
+      const next = window.__nxToggleTheme();
+      window.__nxToast('Switched to ' + next + ' theme');
+    }
+    document.getElementById('theme-toggle-desktop')?.addEventListener('click', handleThemeSwitch);
+    document.getElementById('theme-toggle-mobile')?.addEventListener('click', () => {
+      handleThemeSwitch();
+      if (mobileDrawer) mobileDrawer.hidden = true;
+      navToggle?.setAttribute('aria-expanded', 'false');
+    });
+    navToggle?.addEventListener('click', () => {
+      const opening = mobileDrawer.hidden;
+      mobileDrawer.hidden = !opening;
+      navToggle.setAttribute('aria-expanded', String(opening));
+    });
+    document.querySelectorAll('.drawer-link').forEach(link => link.addEventListener('click', () => {
+      if (mobileDrawer) mobileDrawer.hidden = true;
+      navToggle?.setAttribute('aria-expanded', 'false');
+    }));
 
     function syncBagUI() {
       const totalQty = bag.reduce((s, b) => s + b.qty, 0);
@@ -1654,14 +2069,14 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
       const q = (searchEl.value || '').toLowerCase();
       const shown = catalog.filter(it => (activeTag === 'All' || it.tag === activeTag) && (!q || it.name.toLowerCase().includes(q) || it.desc.toLowerCase().includes(q)));
       gridEl.innerHTML = shown.map((it) =>
-        '<article style="padding:16px;border-radius:14px;background:${bg};border:1px solid ${border};display:flex;flex-direction:column;justify-content:space-between;gap:12px;">' +
+        '<article class="site-card">' +
           '<div>' +
-            '<div style="height:74px;border-radius:10px;margin-bottom:12px;background:linear-gradient(135deg, ${state.primaryColor}28, ${state.accentColor}22);display:flex;align-items:center;justify-content:space-between;padding:0 14px;border:1px solid ${border};">' +
-              '<span class="sub" style="color:${state.accentColor};font-weight:700;text-transform:uppercase;">' + it.tag + '</span>' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid ${border};">' +
+              '<span class="mono" style="font-size:12px;color:${state.accentColor};font-weight:700;letter-spacing:.06em;text-transform:uppercase;">' + it.tag + '</span>' +
               '<span class="mono" style="font-weight:800;font-size:1.05rem;">' + (isCommerce ? '$' + it.price : it.price) + '</span>' +
             '</div>' +
-            '<h3 style="margin:0 0 6px;font-size:1rem;">' + it.name + '</h3>' +
-            '<p class="sub" style="margin:0;line-height:1.5;">' + it.desc + '</p>' +
+            '<h3 style="margin:0 0 8px;font-size:1.14rem;">' + it.name + '</h3>' +
+            '<p class="sub" style="margin:0;line-height:1.58;">' + it.desc + '</p>' +
           '</div>' +
           '<button type="button" class="btn add-item" data-id="' + it.id + '">' + (isCommerce ? 'Add to Order' : 'Save to Brief') + '</button>' +
         '</article>'
@@ -1673,6 +2088,7 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
         const ex = bag.find(x => x.id === id);
         if (ex) ex.qty += 1; else bag.push({ id: item.id, name: item.name, price: item.price, qty: 1 });
         __nxStore.set('nx_site_bag', JSON.stringify(bag)); syncBagUI();
+        window.__nxToast('Added ' + item.name);
         b.textContent = 'Added!';
         setTimeout(() => { b.textContent = isCommerce ? 'Add to Order' : 'Save to Brief'; }, 800);
       }));
@@ -1683,12 +2099,15 @@ export function synthesizeCompleteWebAppHtml(state: UniversalProjectState): stri
     });
     document.getElementById('bag-clear').addEventListener('click', () => {
       bag = []; __nxStore.set('nx_site_bag', '[]'); syncBagUI();
+      window.__nxToast('Cleared selection');
     });
     searchEl.addEventListener('input', renderCatalog);
     document.getElementById('inquiry').addEventListener('submit', (e) => {
       e.preventDefault();
       const name = document.getElementById('cf-name').value.trim();
-      document.getElementById('cf-msg').textContent = 'Confirmed for ' + name + ' — reference #' + String(Date.now()).slice(-5);
+      const ref = String(Date.now()).slice(-5);
+      document.getElementById('cf-msg').textContent = 'Confirmed for ' + name + ' — reference #' + ref;
+      window.__nxToast('Request #' + ref + ' confirmed');
       e.target.reset();
     });
     renderCatalog(); syncBagUI();
@@ -2772,16 +3191,29 @@ if (require.main === module) {
 module.exports = app;
 `;
 
+  const defaultMode = /^#(fff|f[0-9a-f]|e[0-9a-f]|d[0-9a-f])/i.test(theme.cardBg) ? 'light' : 'dark';
+  const fsDark = defaultMode === 'dark'
+    ? { bodyBg: theme.bodyBg, card: theme.cardBg, input: theme.inputBg, btn: theme.btnBg, border: theme.border, text: theme.text, muted: theme.muted }
+    : { bodyBg: 'radial-gradient(circle at 20% 0%, #172554 0%, #0b1120 55%, #060913 100%)', card: '#111827', input: '#0b1220', btn: '#1e293b', border: '#273549', text: '#f8fafc', muted: '#94a3b8' };
+  const fsLight = defaultMode === 'light'
+    ? { bodyBg: theme.bodyBg, card: theme.cardBg, input: theme.inputBg, btn: theme.btnBg, border: theme.border, text: theme.text, muted: theme.muted }
+    : { bodyBg: 'linear-gradient(155deg, #f8fafc 0%, #eef2ff 55%, #e2e8f0 100%)', card: '#ffffff', input: '#f1f5f9', btn: '#e2e8f0', border: '#cbd5e1', text: '#0f172a', muted: '#475569' };
+  const fsHeadingFont = /\b(food|restaurant|bakery|hospitality|clinic)\b/i.test(state.rawPrompt || '')
+    ? `'Fraunces', 'Outfit', sans-serif`
+    : /\b(architect|inventory|warehouse|logistics|ledger)\b/i.test(state.rawPrompt || '')
+      ? `'Syne', 'Outfit', sans-serif`
+      : `'Outfit', 'Plus Jakarta Sans', sans-serif`;
+
   const indexHtml = `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="${defaultMode}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeTitle}</title>
-  <!-- SUMMARY: Full-stack Express API and SQLite CRUD workspace with live analytics -->
+  <!-- SUMMARY: Full-stack Express API and SQLite CRUD workspace with live analytics, light/dark themes, and mobile drawer -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@500;700&family=Outfit:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles/main.css" />
 </head>
 <body>
@@ -2801,6 +3233,10 @@ module.exports = app;
 
       <div class="topbar-actions">
         <span id="api-endpoint-tag" class="mono endpoint-chip">/api/${domain.endpoint}</span>
+        <button type="button" id="theme-toggle" class="btn icon-action" aria-label="Toggle Light or Dark Theme" title="Toggle Theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <button type="button" id="mobile-filter-toggle" class="btn mobile-only-btn" aria-expanded="false">Filters</button>
         <button type="button" id="open-create-btn" class="btn primary">+ New ${domain.entityLabel}</button>
       </div>
     </header>
@@ -2871,7 +3307,7 @@ module.exports = app;
     </section>
 
     <section class="table-card">
-      <div class="toolbar">
+      <div id="toolbar-wrap" class="toolbar">
         <div id="status-tabs" class="tab-group">
           <button type="button" class="btn tab-btn active" data-status="all">All</button>
           ${domain.statuses.map((s) => `<button type="button" class="btn tab-btn" data-status="${s}">${s}</button>`).join('')}
@@ -2879,25 +3315,57 @@ module.exports = app;
         <input id="search-input" type="search" placeholder="Search ${domain.pluralLabel.toLowerCase()}..." />
       </div>
 
-      <div id="records-list" class="records-list"></div>
+      <div id="records-list" class="records-list">
+        <div class="skeleton-row"><div class="skeleton-line wide"></div><div class="skeleton-line short"></div></div>
+        <div class="skeleton-row"><div class="skeleton-line wide"></div><div class="skeleton-line short"></div></div>
+        <div class="skeleton-row"><div class="skeleton-line wide"></div><div class="skeleton-line short"></div></div>
+      </div>
     </section>
   </div>
 
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   <script src="src/app.js"></script>
 </body>
 </html>
 `;
 
   const stylesCss = `* { box-sizing: border-box; }
+:root, html[data-theme="dark"] {
+  --nx-body-bg: ${fsDark.bodyBg};
+  --nx-card: ${fsDark.card};
+  --nx-input: ${fsDark.input};
+  --nx-btn: ${fsDark.btn};
+  --nx-border: ${fsDark.border};
+  --nx-text: ${fsDark.text};
+  --nx-muted: ${fsDark.muted};
+}
+html[data-theme="light"] {
+  --nx-body-bg: ${fsLight.bodyBg};
+  --nx-card: ${fsLight.card};
+  --nx-input: ${fsLight.input};
+  --nx-btn: ${fsLight.btn};
+  --nx-border: ${fsLight.border};
+  --nx-text: ${fsLight.text};
+  --nx-muted: ${fsLight.muted};
+}
+html, body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
 body {
   margin: 0;
   min-height: 100vh;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  background: ${theme.bodyBg};
-  color: ${theme.text};
+  background: var(--nx-body-bg);
+  color: var(--nx-text);
   padding: 16px;
   font-variant-numeric: tabular-nums;
   ${theme.patternCss}
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+h1, h2 {
+  font-family: ${fsHeadingFont};
+  text-wrap: balance;
 }
 .mono {
   font-family: 'JetBrains Mono', ui-monospace, monospace;
@@ -2905,14 +3373,14 @@ body {
 }
 .app-shell {
   width: 100%;
-  max-width: 1020px;
+  max-width: 1040px;
   margin: 0 auto;
   display: grid;
   gap: 16px;
 }
 .topbar, .kpi-card, .analytics-card, .form-card, .table-card {
-  background: ${theme.cardBg};
-  border: 1px solid ${theme.border};
+  background: var(--nx-card);
+  border: 1px solid var(--nx-border);
   border-radius: 16px;
   padding: 16px 18px;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.14);
@@ -2921,17 +3389,18 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 .brand-group {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
 }
 h1 {
   margin: 0;
-  font-size: clamp(1.1rem, 3.2vw, 1.4rem);
+  font-size: clamp(1.1rem, 3.2vw, 1.44rem);
   font-weight: 800;
   letter-spacing: -0.02em;
 }
@@ -2942,36 +3411,42 @@ h2 {
 }
 .subtitle {
   font-size: 0.8rem;
-  color: ${theme.muted};
+  color: var(--nx-muted);
 }
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .endpoint-chip {
   font-size: 0.75rem;
   padding: 6px 10px;
   border-radius: 8px;
-  background: ${theme.inputBg};
-  border: 1px solid ${theme.border};
+  background: var(--nx-input);
+  border: 1px solid var(--nx-border);
   color: ${state.accentColor};
 }
 .btn {
-  border: 1px solid ${theme.border};
-  background: ${theme.btnBg};
-  color: ${theme.text};
+  border: 1px solid var(--nx-border);
+  background: var(--nx-btn);
+  color: var(--nx-text);
   padding: 8px 14px;
   border-radius: 10px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: transform 0.12s ease, border-color 0.15s ease;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.15s ease;
 }
 .btn:hover { border-color: ${state.primaryColor}; }
 .btn:active { transform: scale(0.97); }
+.btn:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid ${state.primaryColor}; outline-offset: 2px; }
 .btn.primary {
   background: ${state.primaryColor};
   border-color: transparent;
@@ -2982,6 +3457,8 @@ h2 {
   border-color: transparent;
   color: #ffffff;
 }
+.icon-action { padding: 8px 10px; }
+.mobile-only-btn { display: none; }
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -2989,7 +3466,7 @@ h2 {
 }
 .kpi-label {
   font-size: 0.78rem;
-  color: ${theme.muted};
+  color: var(--nx-muted);
   font-weight: 600;
 }
 .kpi-value {
@@ -3009,8 +3486,8 @@ h2 {
   height: auto;
   display: block;
   border-radius: 10px;
-  background: ${theme.inputBg};
-  border: 1px solid ${theme.border};
+  background: var(--nx-input);
+  border: 1px solid var(--nx-border);
 }
 .record-form {
   display: grid;
@@ -3022,7 +3499,7 @@ h2 {
   gap: 5px;
   font-size: 0.78rem;
   font-weight: 600;
-  color: ${theme.muted};
+  color: var(--nx-muted);
 }
 .full-span { grid-column: 1 / -1; }
 .form-footer {
@@ -3031,9 +3508,9 @@ h2 {
   gap: 12px;
 }
 input, select {
-  background: ${theme.inputBg};
-  color: ${theme.text};
-  border: 1px solid ${theme.border};
+  background: var(--nx-input);
+  color: var(--nx-text);
+  border: 1px solid var(--nx-border);
   border-radius: 10px;
   padding: 9px 12px;
   font-size: 13.5px;
@@ -3070,11 +3547,11 @@ input:focus, select:focus {
   flex-wrap: wrap;
   padding: 12px 14px;
   border-radius: 12px;
-  background: ${theme.inputBg};
-  border: 1px solid ${theme.border};
+  background: var(--nx-input);
+  border: 1px solid var(--nx-border);
 }
 .record-main {
-  min-width: 220px;
+  min-width: 190px;
   flex: 1;
 }
 .record-title {
@@ -3084,7 +3561,7 @@ input:focus, select:focus {
 .record-meta {
   margin-top: 4px;
   font-size: 0.78rem;
-  color: ${theme.muted};
+  color: var(--nx-muted);
 }
 .record-actions {
   display: flex;
@@ -3092,18 +3569,68 @@ input:focus, select:focus {
   gap: 8px;
   flex-wrap: wrap;
 }
-.badge {
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
+.record-status {
+  font-size: 12px;
   font-weight: 700;
-  border: 1px solid ${theme.border};
-  background: ${theme.cardBg};
   color: ${state.accentColor};
+  padding-right: 4px;
 }
-@media (max-width: 560px) {
+@keyframes nxShimmer {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.85; }
+}
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--nx-input);
+  border: 1px solid var(--nx-border);
+  animation: nxShimmer 1.2s ease-in-out infinite;
+}
+.skeleton-line {
+  height: 14px;
+  border-radius: 6px;
+  background: var(--nx-border);
+}
+.skeleton-line.wide { width: 58%; }
+.skeleton-line.short { width: 22%; }
+.toast-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  max-width: calc(100vw - 32px);
+}
+.toast {
+  background: var(--nx-card);
+  color: var(--nx-text);
+  border: 1px solid var(--nx-border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25);
+  transform: translateY(8px);
+  opacity: 0;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
+}
+.toast.show { transform: translateY(0); opacity: 1; }
+.toast.error { border-color: #f87171; }
+@media (max-width: 768px) {
   body { padding: 10px; }
-  .topbar, .kpi-card, .analytics-card, .form-card, .table-card { padding: 12px 14px; }
+  .topbar, .kpi-card, .analytics-card, .form-card, .table-card { padding: 12px 14px; border-radius: 14px; }
+  .endpoint-chip { display: none; }
+  .mobile-only-btn { display: inline-flex; }
+  .toolbar.is-collapsed { display: none; }
+  .btn, input, select { min-height: 44px; }
+  #search-input { width: 100%; }
 }
 `;
 
@@ -3113,14 +3640,56 @@ const STATUSES = ${JSON.stringify(domain.statuses)};
 
 let currentStatus = 'all';
 let recordsCache = [];
+let lastStatsByStatus = {};
 
 const listEl = document.getElementById('records-list');
 const searchEl = document.getElementById('search-input');
 const drawerEl = document.getElementById('create-drawer');
 const formEl = document.getElementById('record-form');
 const feedbackEl = document.getElementById('form-feedback');
+const toolbarEl = document.getElementById('toolbar-wrap');
+const filterToggleBtn = document.getElementById('mobile-filter-toggle');
+
+try {
+  const savedTheme = window.localStorage.getItem('nx_fs_theme');
+  if (savedTheme === 'light' || savedTheme === 'dark') {
+    document.documentElement.setAttribute('data-theme', savedTheme);
+  }
+} catch {}
+
+if (window.innerWidth <= 768 && toolbarEl) {
+  toolbarEl.classList.add('is-collapsed');
+}
+
+function showToast(message, isError = false) {
+  const stack = document.getElementById('toast-stack');
+  if (!stack) return;
+  const el = document.createElement('div');
+  el.className = 'toast' + (isError ? ' error' : '');
+  el.textContent = message;
+  stack.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('show'));
+  setTimeout(() => {
+    el.classList.remove('show');
+    setTimeout(() => el.remove(), 200);
+  }, 2500);
+}
+
+function renderSkeletons() {
+  if (!listEl) return;
+  listEl.innerHTML =
+    '<div class="skeleton-row"><div class="skeleton-line wide"></div><div class="skeleton-line short"></div></div>' +
+    '<div class="skeleton-row"><div class="skeleton-line wide"></div><div class="skeleton-line short"></div></div>' +
+    '<div class="skeleton-row"><div class="skeleton-line wide"></div><div class="skeleton-line short"></div></div>';
+}
+
+function getCssVar(name, fallback) {
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return val || fallback;
+}
 
 function drawChart(byStatus) {
+  lastStatsByStatus = byStatus || {};
   const canvas = document.getElementById('db-chart');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -3128,13 +3697,15 @@ function drawChart(byStatus) {
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  const entries = STATUSES.map((label) => [label, Number((byStatus && byStatus[label]) || 0)]);
+  const entries = STATUSES.map((label) => [label, Number((lastStatsByStatus && lastStatsByStatus[label]) || 0)]);
   const maxVal = Math.max(1, ...entries.map((e) => e[1]));
   const padX = 48;
   const padY = 26;
   const plotW = w - padX * 2;
   const plotH = h - padY * 2;
   const colW = plotW / entries.length;
+  const labelColor = getCssVar('--nx-text', ${JSON.stringify(theme.text)});
+  const mutedColor = getCssVar('--nx-muted', ${JSON.stringify(theme.muted)});
 
   entries.forEach(([label, count], idx) => {
     const barW = Math.min(92, colW * 0.48);
@@ -3151,36 +3722,42 @@ function drawChart(byStatus) {
     }
     ctx.fill();
 
-    ctx.fillStyle = ${JSON.stringify(theme.text)};
+    ctx.fillStyle = labelColor;
     ctx.font = '700 13px Plus Jakarta Sans, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(String(count), x + barW / 2, y - 6);
 
-    ctx.fillStyle = ${JSON.stringify(theme.muted)};
+    ctx.fillStyle = mutedColor;
     ctx.font = '600 12px Plus Jakarta Sans, sans-serif';
     ctx.fillText(label, x + barW / 2, h - 8);
   });
 }
 
 async function refreshData() {
-  const q = encodeURIComponent((searchEl?.value || '').trim());
-  const st = encodeURIComponent(currentStatus);
-  const [listRes, statsRes] = await Promise.all([
-    fetch(API_BASE + '?q=' + q + '&status=' + st),
-    fetch('/api/stats'),
-  ]);
-  const listJson = await listRes.json();
-  const statsJson = await statsRes.json();
+  try {
+    const q = encodeURIComponent((searchEl?.value || '').trim());
+    const st = encodeURIComponent(currentStatus);
+    const [listRes, statsRes] = await Promise.all([
+      fetch(API_BASE + '?q=' + q + '&status=' + st),
+      fetch('/api/stats'),
+    ]);
+    if (!listRes.ok || !statsRes.ok) throw new Error('Request failed');
+    const listJson = await listRes.json();
+    const statsJson = await statsRes.json();
 
-  recordsCache = Array.isArray(listJson) ? listJson : (Array.isArray(listJson.items) ? listJson.items : []);
-  document.getElementById('kpi-total').textContent = String(statsJson.totalCount ?? recordsCache.length);
-  document.getElementById('kpi-sum').textContent =
-    VALUE_PREFIX + Number(statsJson.aggregateValue ?? 0).toLocaleString();
-  document.getElementById('kpi-primary-status').textContent = String(
-    (statsJson.byStatus && statsJson.byStatus[STATUSES[0]]) || 0
-  );
-  drawChart(statsJson.byStatus || {});
-  renderList();
+    recordsCache = Array.isArray(listJson) ? listJson : (Array.isArray(listJson.items) ? listJson.items : []);
+    document.getElementById('kpi-total').textContent = String(statsJson.totalCount ?? recordsCache.length);
+    document.getElementById('kpi-sum').textContent =
+      VALUE_PREFIX + Number(statsJson.aggregateValue ?? 0).toLocaleString();
+    document.getElementById('kpi-primary-status').textContent = String(
+      (statsJson.byStatus && statsJson.byStatus[STATUSES[0]]) || 0
+    );
+    drawChart(statsJson.byStatus || {});
+    renderList();
+  } catch (err) {
+    showToast('Unable to load records right now.', true);
+    renderList();
+  }
 }
 
 function renderList() {
@@ -3216,9 +3793,9 @@ function renderList() {
     const actions = document.createElement('div');
     actions.className = 'record-actions';
 
-    const badge = document.createElement('span');
-    badge.className = 'badge';
-    badge.textContent = row.status || STATUSES[0];
+    const statusLabel = document.createElement('span');
+    statusLabel.className = 'record-status';
+    statusLabel.textContent = row.status || STATUSES[0];
 
     const cycleBtn = document.createElement('button');
     cycleBtn.type = 'button';
@@ -3232,6 +3809,7 @@ function renderList() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: nextStatus }),
       });
+      showToast('Updated status to ' + nextStatus);
       await refreshData();
     });
 
@@ -3258,10 +3836,11 @@ function renderList() {
     delBtn.textContent = 'Delete';
     delBtn.addEventListener('click', async () => {
       await fetch(API_BASE + '/' + row.id, { method: 'DELETE' });
+      showToast('Removed ${domain.entityLabel.toLowerCase()}');
       await refreshData();
     });
 
-    actions.appendChild(badge);
+    actions.appendChild(statusLabel);
     actions.appendChild(cycleBtn);
     actions.appendChild(editBtn);
     actions.appendChild(delBtn);
@@ -3270,6 +3849,21 @@ function renderList() {
     listEl.appendChild(itemEl);
   });
 }
+
+document.getElementById('theme-toggle')?.addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme') || '${defaultMode}';
+  const next = cur === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { window.localStorage.setItem('nx_fs_theme', next); } catch {}
+  drawChart(lastStatsByStatus);
+  showToast('Switched to ' + next + ' theme');
+});
+
+filterToggleBtn?.addEventListener('click', () => {
+  if (!toolbarEl) return;
+  const collapsed = toolbarEl.classList.toggle('is-collapsed');
+  filterToggleBtn.setAttribute('aria-expanded', String(!collapsed));
+});
 
 document.getElementById('open-create-btn')?.addEventListener('click', () => {
   formEl?.reset();
@@ -3288,6 +3882,7 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
     document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     currentStatus = btn.dataset.status || 'all';
+    renderSkeletons();
     void refreshData();
   });
 });
@@ -3307,7 +3902,10 @@ formEl?.addEventListener('submit', async (e) => {
     status: document.getElementById('rec-status').value,
     notes: document.getElementById('rec-notes').value.trim(),
   };
-  if (!payload.title) return;
+  if (!payload.title) {
+    showToast('Please enter a ${domain.primaryFieldLabel.toLowerCase()}.', true);
+    return;
+  }
 
   const url = id ? API_BASE + '/' + id : API_BASE;
   const method = id ? 'PUT' : 'POST';
@@ -3320,12 +3918,15 @@ formEl?.addEventListener('submit', async (e) => {
     formEl.reset();
     document.getElementById('rec-id').value = '';
     drawerEl.hidden = true;
+    showToast(id ? '${domain.entityLabel} updated' : '${domain.entityLabel} created');
     await refreshData();
-  } else if (feedbackEl) {
-    feedbackEl.textContent = 'Unable to save record.';
+  } else {
+    if (feedbackEl) feedbackEl.textContent = 'Unable to save record.';
+    showToast('Unable to save record.', true);
   }
 });
 
+renderSkeletons();
 void refreshData();
 `;
 

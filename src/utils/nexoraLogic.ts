@@ -2319,7 +2319,8 @@ export function repairGeneratedThreeJsHtml(html: string): string {
     );
   }
 
-  // 9. Ensure HUD overlays stay above the WebGL canvas without overriding HUD minimap positioning
+  // 9. Strip accidental CSS backdrop-filter over WebGL canvas & keep HUD overlays layered cleanly above it
+  safeHtml = safeHtml.replace(/(?:-webkit-)?backdrop-filter\s*:[^;}{]+;?/gi, '');
   if (!safeHtml.includes('/* nx-layer-fix */') && /<\/head>/i.test(safeHtml)) {
     safeHtml = safeHtml.replace(
       /<\/head>/i,
@@ -2705,7 +2706,7 @@ export function buildShowcaseIndexHtml(params: {
       (f, idx) => `<section class="card">
   <div class="card-head">
     <strong>${escapeHtmlBasic(f.path)}</strong>
-    <button onclick="copyScript(${idx})">Copy</button>
+    <button type="button" class="copy-btn" data-copy-idx="${idx}">Copy</button>
   </div>
   <pre><code id="code-${idx}">${escapeHtmlBasic(f.content)}</code></pre>
 </section>`
@@ -2742,11 +2743,14 @@ export function buildShowcaseIndexHtml(params: {
     ${fileCards}
   </main>
   <script>
-    function copyScript(idx) {
-      var el = document.getElementById('code-' + idx);
-      if (!el) return;
-      navigator.clipboard.writeText(el.textContent || '');
-    }
+    document.querySelectorAll('.copy-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var idx = btn.getAttribute('data-copy-idx');
+        var el = document.getElementById('code-' + idx);
+        if (!el || !navigator.clipboard) return;
+        navigator.clipboard.writeText(el.textContent || '');
+      });
+    });
   </script>
 </body>
 </html>`;
