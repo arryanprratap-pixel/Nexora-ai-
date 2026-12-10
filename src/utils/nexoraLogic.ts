@@ -755,6 +755,9 @@ export function formatApiErrorMessage(status: number, rawMessage?: string): stri
     }
     return 'Requested Gemini model was not found. Please check the server model configuration.';
   }
+  if (/FUNCTION_INVOCATION_FAILED/i.test(msg)) {
+    return 'Server API function failed to respond cleanly on this host. Please redeploy with the updated /api handler and retry.';
+  }
   if (msg) return msg;
   return `Request failed with status ${status}. Please try again.`;
 }

@@ -595,6 +595,10 @@ async function buildServerFallbackChatReply(
   }>
 ): Promise<string> {
   const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
+  const isCasualGreeting =
+    /^(hlo+|hi+|helo+|hello+|hey+|hola|namaste|namaskar|hii+|yo+|sup|what'?s up|wassup|good (?:morning|afternoon|evening|night)|kaise ho|how are you|thanks?|thank you|thx|shukriya)[!.\s?,]*$/i.test(
+      lastUser
+    );
   const cleanQuery = lastUser
     .replace(
       /^(?:please\s+)?(?:can you\s+|could you\s+)?(?:tell me about|who is|who was|what is|what are|explain|define)\s+/i,
@@ -603,7 +607,7 @@ async function buildServerFallbackChatReply(
     .replace(/[?!.]+$/, '')
     .trim();
 
-  if (cleanQuery.length >= 2) {
+  if (!isCasualGreeting && cleanQuery.length >= 3) {
     try {
       const ddgResp = await fetch(
         `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
@@ -702,56 +706,9 @@ app.post('/api/chat', async (req, res) => {
       );
 
     if (provider === 'nexora' && !hasGeminiConfigured) {
-      const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
-      const cleanQuery = lastUser
-        .replace(/^(?:please\s+)?(?:can you\s+|could you\s+)?(?:tell me about|who is|who was|what is|what are|explain|define)\s+/i, '')
-        .replace(/[?!.]+$/, '')
-        .trim();
-
-      let publicAnswer = '';
-      if (cleanQuery.length >= 2) {
-        try {
-          const ddgResp = await fetch(
-            `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
-            { signal: AbortSignal.timeout(4500) }
-          );
-          if (ddgResp.ok) {
-            const ddg = (await ddgResp.json().catch(() => ({}))) as {
-              AbstractText?: string;
-              Answer?: string;
-              Definition?: string;
-            };
-            publicAnswer = (ddg.Answer || ddg.AbstractText || ddg.Definition || '').trim();
-          }
-        } catch {
-          // try Wikipedia summary next
-        }
-        if (!publicAnswer) {
-          try {
-            const wikiTitle = encodeURIComponent(cleanQuery.replace(/\s+/g, '_'));
-            const wikiResp = await fetch(
-              `https://en.wikipedia.org/api/rest_v1/page/summary/${wikiTitle}`,
-              { signal: AbortSignal.timeout(4500) }
-            );
-            if (wikiResp.ok) {
-              const wiki = (await wikiResp.json().catch(() => ({}))) as { extract?: string };
-              if (wiki.extract && wiki.extract.trim()) {
-                publicAnswer = wiki.extract.trim();
-              }
-            }
-          } catch {
-            // fallback handled on client/local engine
-          }
-        }
-      }
-
-      if (publicAnswer) {
-        res.write(`data: ${JSON.stringify({ text: publicAnswer })}\n\n`);
-        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
-        res.end();
-        return;
-      }
-      res.write(`data: ${JSON.stringify({ status: 503, error: 'Live answer lookup unavailable.' })}\n\n`);
+      const fallbackReply = await buildServerFallbackChatReply(messages);
+      res.write(`data: ${JSON.stringify({ text: fallbackReply })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
       res.end();
       return;
     }
@@ -882,6 +839,17 @@ app.post('/api/chat', async (req, res) => {
       };
     });
 
+    const lastUserText = [...messages].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
+    const needsMediumReasoning =
+      lastUserText.length > 240 ||
+      /\b(code|debug|algorithm|architecture|proof|derive|compare|optimize|sql|react|typescript)\b/i.test(
+        lastUserText
+      );
+    const chatThinkingLevel =
+      needsMediumReasoning && profile.thinkingLevel !== ThinkingLevel.LOW
+        ? ThinkingLevel.MEDIUM
+        : ThinkingLevel.LOW;
+
     let sentAnyChunk = false;
     let streamErr: unknown = null;
     for (const candidateModel of geminiCandidates) {
@@ -892,14 +860,12 @@ app.post('/api/chat', async (req, res) => {
               model: candidateModel,
               contents,
               config: {
+                abortSignal: AbortSignal.timeout(18000),
                 systemInstruction: safeSystem,
                 ...(candidateModel === TEXT_MODEL
                   ? {
                       thinkingConfig: {
-                        thinkingLevel:
-                          provider !== 'gemini' && provider !== 'nexora'
-                            ? profile.thinkingLevel
-                            : ThinkingLevel.LOW,
+                        thinkingLevel: chatThinkingLevel,
                       },
                     }
                   : {}),
@@ -915,19 +881,33 @@ app.post('/api/chat', async (req, res) => {
             res.write(`data: ${JSON.stringify({ text })}\n\n`);
           }
         }
-        streamErr = null;
-        break;
+        if (sentAnyChunk) {
+          streamErr = null;
+          break;
+        }
       } catch (err) {
         streamErr = err;
         const { status } = extractErrorInfo(err);
         if (sentAnyChunk || status === 401 || status === 403) {
+          if (!sentAnyChunk && status === 403) {
+            break;
+          }
           throw err;
         }
       }
     }
 
-    if (streamErr) {
-      throw streamErr;
+    if (!sentAnyChunk) {
+      const fallbackAnswer = await buildServerFallbackChatReply(messages);
+      if (fallbackAnswer) {
+        res.write(`data: ${JSON.stringify({ text: fallbackAnswer })}\n\n`);
+        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+        res.end();
+        return;
+      }
+      if (streamErr) {
+        throw streamErr;
+      }
     }
 
     res.write(`data: ${JSON.stringify({ done: true })}\n\n`);

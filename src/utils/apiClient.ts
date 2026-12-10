@@ -125,7 +125,11 @@ export async function streamChatCompletion(
     }
   }
 
-  return accumulated;
+    if (!accumulated.trim()) {
+      throw new Error('AI model returned an empty response. Please try again.');
+    }
+
+    return accumulated;
   } catch (err) {
     if (receipt && !accumulated && (err as Error)?.name !== 'AbortError') {
       await refundConsumeReceipt(receipt);
@@ -1067,7 +1071,8 @@ export async function consumeToolCreditsAndGetReceipt(
     }),
   });
 
-  const data = (await response.json().catch(() => ({}))) as {
+  const rawText = await response.text().catch(() => '');
+  let data: {
     ok?: boolean;
     error?: string;
     insufficientCredits?: boolean;
@@ -1075,7 +1080,12 @@ export async function consumeToolCreditsAndGetReceipt(
     consumeReceipt?: string;
     ledgerToken?: string;
     account?: import('../types/nexora').AccountCreditRecord;
-  };
+  } = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+  } catch {
+    data = {};
+  }
 
   if (data.account) {
     saveLedgerToken(data.account.uid, data.ledgerToken);
@@ -1087,7 +1097,9 @@ export async function consumeToolCreditsAndGetReceipt(
       data.error ||
       (response.status === 402
         ? 'Insufficient credits. Buy 10 credits for ₹2 to continue.'
-        : 'Account access restricted.');
+        : response.status === 403 && data.isBanned
+          ? 'Account access restricted.'
+          : formatApiErrorMessage(response.status, rawText));
     if (response.status === 402 || data.insufficientCredits) {
       openBuyCreditsPrompt(errMsg);
     }
@@ -1135,14 +1147,20 @@ export async function consumeToolCredits(
     }),
   });
 
-  const data = (await response.json().catch(() => ({}))) as {
+  const rawText = await response.text().catch(() => '');
+  let data: {
     ok?: boolean;
     error?: string;
     insufficientCredits?: boolean;
     isBanned?: boolean;
     ledgerToken?: string;
     account?: import('../types/nexora').AccountCreditRecord;
-  };
+  } = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+  } catch {
+    data = {};
+  }
 
   if (data.account) {
     saveLedgerToken(data.account.uid, data.ledgerToken);
@@ -1154,7 +1172,9 @@ export async function consumeToolCredits(
       data.error ||
       (response.status === 402
         ? 'Insufficient credits. Buy 10 credits for ₹2 to continue.'
-        : 'Account access restricted.');
+        : response.status === 403 && data.isBanned
+          ? 'Account access restricted.'
+          : formatApiErrorMessage(response.status, rawText));
     if (response.status === 402 || data.insufficientCredits) {
       openBuyCreditsPrompt(errMsg);
     }

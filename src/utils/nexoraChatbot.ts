@@ -861,7 +861,7 @@ function tryHandleFriendlyConversation(q: string, lang: AppLanguage): string | n
   const hinglishDetected = lang === 'Hinglish' || /\b(bhai|yaar|kaise|kya|tum|aap|samjhao|batao|haan|nahi|achha|shukriya)\b/i.test(q);
 
   // Casual greetings & check-ins
-  if (/^(hi+|hello+|hey+|namaste|hii+|yo+|sup|what'?s up|wassup|good (morning|afternoon|evening|night)|kaise ho|how are you|how r u|how's it going|hey buddy|hello friend)[!.\s?,a-z]{0,20}$/i.test(q) &&
+  if (/^(hlo+|hi+|helo+|hello+|hey+|hola|namaste|namaskar|hii+|yo+|sup|what'?s up|wassup|good (morning|afternoon|evening|night)|kaise ho|how are you|how r u|how's it going|hey buddy|hello friend)[!.\s?,a-z]{0,20}$/i.test(q) &&
       !/\b(sky|code|math|solve|game|why|what is|explain)\b/i.test(q)) {
     if (hinglishDetected) {
       return `Heyy! Main bilkul badhiya hoon, shukriya! 😊 Batao aaj kya jaanna hai ya kis cheez me help chahiye? Coding, science, general knowledge, recipes, ya kuch bhi pooch lo!`;

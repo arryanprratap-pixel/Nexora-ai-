@@ -108,7 +108,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onAuthSuccess?.(user);
       onClose();
     } catch (err) {
-      setError(formatFirebaseAuthError(err));
+      const raw = err instanceof Error ? err.message : String(err);
+      if (raw.includes('auth/unauthorized-domain') || isDomainOrMethodBlockedError(err)) {
+        setNotice(formatFirebaseAuthError(err));
+      } else {
+        setError(formatFirebaseAuthError(err));
+      }
     } finally {
       setBusy(false);
     }

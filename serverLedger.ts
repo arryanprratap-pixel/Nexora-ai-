@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { Express, NextFunction, Request, Response } from 'express';
 import {
   calculateCreditsPriceInr,
@@ -40,7 +39,9 @@ interface LedgerDatabase {
 function loadFirebaseConfig(): { apiKey?: string; projectId?: string } {
   const candidates = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'firebase-applet-config.json'),
+    ...(typeof __dirname === 'string'
+      ? [path.resolve(__dirname, 'firebase-applet-config.json')]
+      : []),
   ];
   for (const candidate of candidates) {
     try {

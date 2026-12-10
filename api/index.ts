@@ -26,9 +26,23 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     };
     res.once('finish', finish);
     res.once('close', finish);
-    app(
-      req as unknown as Parameters<typeof app>[0],
-      res as unknown as Parameters<typeof app>[1]
-    );
+    res.once('error', finish);
+    try {
+      app(
+        req as unknown as Parameters<typeof app>[0],
+        res as unknown as Parameters<typeof app>[1]
+      );
+    } catch (err) {
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            error: err instanceof Error ? err.message : 'Serverless request dispatch failed.',
+          })
+        );
+      }
+      finish();
+    }
   });
 }
