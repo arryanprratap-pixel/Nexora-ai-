@@ -51,14 +51,14 @@ export async function streamChatCompletion(
   modelId = 'gemini-4-hydrogen',
   skipCreditCheck = false
 ): Promise<string> {
-  if (!skipCreditCheck) {
-    await consumeToolCredits('chat');
-  }
-  const response = await fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal,
-    body: JSON.stringify({
+  const receipt = skipCreditCheck ? null : await consumeToolCreditsAndGetReceipt('chat');
+  let accumulated = '';
+  try {
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({
       provider,
       modelId,
       systemInstruction,
@@ -90,7 +90,6 @@ export async function streamChatCompletion(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  let accumulated = '';
 
   while (true) {
     const { value, done } = await reader.read();
@@ -127,6 +126,12 @@ export async function streamChatCompletion(
   }
 
   return accumulated;
+  } catch (err) {
+    if (receipt && !accumulated && (err as Error)?.name !== 'AbortError') {
+      await refundConsumeReceipt(receipt);
+    }
+    throw err;
+  }
 }
 
 async function postJson<T>(
@@ -166,9 +171,10 @@ export async function runHomeworkHelper(params: {
   imageBase64?: string;
   imageMimeType?: string;
 }): Promise<string> {
-  await consumeToolCredits('homework');
-  const res = await postJson<{ result: string }>('/api/homework', params);
-  return res.result;
+  return withCreditRefund('homework', async () => {
+    const res = await postJson<{ result: string }>('/api/homework', params);
+    return res.result;
+  });
 }
 
 export async function runYoutubeSeo(params: {
@@ -176,8 +182,7 @@ export async function runYoutubeSeo(params: {
   category: YoutubeCategory;
   language: AppLanguage;
 }): Promise<YoutubeSeoResult> {
-  await consumeToolCredits('youtube');
-  return postJson<YoutubeSeoResult>('/api/youtube', params);
+  return withCreditRefund('youtube', () => postJson<YoutubeSeoResult>('/api/youtube', params));
 }
 
 export async function runCodingAssistant(params: {
@@ -189,17 +194,17 @@ export async function runCodingAssistant(params: {
   modelId?: string;
   provider?: AiProviderId;
 }): Promise<string> {
-  await consumeToolCredits('coding');
-  const res = await postJson<{ result: string }>('/api/coding', params);
-  return res.result;
+  return withCreditRefund('coding', async () => {
+    const res = await postJson<{ result: string }>('/api/coding', params);
+    return res.result;
+  });
 }
 
 export async function runUtilityTool<T = { result: string }>(
   tool: 'story' | 'translator' | 'summarizer' | 'brainstorming' | 'voice',
   payload: Record<string, string>
 ): Promise<T> {
-  await consumeToolCredits(tool);
-  return postJson<T>('/api/utility', { tool, payload });
+  return withCreditRefund(tool, () => postJson<T>('/api/utility', { tool, payload }));
 }
 
 export async function generateVectorArtwork(params: {
@@ -224,8 +229,7 @@ export async function generateVectorArtwork(params: {
   palette: string[];
   artDirectionNotes: string;
 }> {
-  await consumeToolCredits('image');
-  return postJson('/api/image', params);
+  return withCreditRefund('image', () => postJson('/api/image', params));
 }
 
 export async function generateVideoStoryboard(
@@ -245,8 +249,7 @@ export async function generateVideoStoryboard(
   videoType?: VideoFormatType;
   scenes: VideoScene[];
 }> {
-  await consumeToolCredits('video');
-  return postJson('/api/video/storyboard', params, signal);
+  return withCreditRefund('video', () => postJson('/api/video/storyboard', params, signal));
 }
 
 export async function generateVeoVideo(
@@ -267,8 +270,7 @@ export async function generateVeoVideo(
   aspectRatio: string;
   resolution: string;
 }> {
-  await consumeToolCredits('video');
-  return postJson('/api/video/veo', params, signal);
+  return withCreditRefund('video', () => postJson('/api/video/veo', params, signal));
 }
 
 export async function fetchElevenLabsVoices(): Promise<{
@@ -306,16 +308,14 @@ export async function synthesizeSpeech(
   },
   signal?: AbortSignal
 ): Promise<{ audioBase64: string; mimeType: string; provider?: TtsProvider }> {
-  await consumeToolCredits('tts');
-  return postJson('/api/tts', params, signal);
+  return withCreditRefund('tts', () => postJson('/api/tts', params, signal));
 }
 
 export async function transcribeAudio(params: {
   audioBase64: string;
   mimeType: string;
 }): Promise<{ text: string }> {
-  await consumeToolCredits('voice');
-  return postJson('/api/transcribe', params);
+  return withCreditRefund('voice', () => postJson('/api/transcribe', params));
 }
 
 export interface StudioBuildResult {
@@ -863,6 +863,115 @@ export function openBuyCreditsPrompt(reason?: string): void {
   buyCreditsListeners.forEach((fn) => fn(reason));
 }
 
+const LEDGER_TOKENS_STORAGE_KEY = 'nexora_ledger_tokens_v1';
+const LOCAL_AUTH_SESSION_KEY = 'nexora_local_auth_user_v1';
+
+export interface NexoraLocalUser {
+  uid: string;
+  email: string;
+  displayName: string;
+}
+
+export function loadSavedNexoraLocalUser(): NexoraLocalUser | null {
+  try {
+    const raw = localStorage.getItem(LOCAL_AUTH_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<NexoraLocalUser>;
+    if (parsed.uid && parsed.email) {
+      return {
+        uid: parsed.uid,
+        email: parsed.email,
+        displayName: parsed.displayName || parsed.email.split('@')[0] || 'Creator',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveNexoraLocalUser(user: NexoraLocalUser | null): void {
+  try {
+    if (user) {
+      localStorage.setItem(LOCAL_AUTH_SESSION_KEY, JSON.stringify(user));
+    } else {
+      localStorage.removeItem(LOCAL_AUTH_SESSION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getStoredLedgerToken(uid: string): string | undefined {
+  try {
+    const raw = localStorage.getItem(LEDGER_TOKENS_STORAGE_KEY);
+    if (!raw) return undefined;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return typeof map[uid] === 'string' ? map[uid] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveLedgerToken(uid: string, token: string | undefined): void {
+  if (!uid || !token) return;
+  try {
+    const raw = localStorage.getItem(LEDGER_TOKENS_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[uid] = token;
+    localStorage.setItem(LEDGER_TOKENS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function registerNexoraLocalAccount(params: {
+  email: string;
+  password: string;
+  displayName: string;
+}): Promise<{
+  user: NexoraLocalUser;
+  account: import('../types/nexora').AccountCreditRecord;
+}> {
+  const data = await postJson<{
+    ok: boolean;
+    user: NexoraLocalUser;
+    account: import('../types/nexora').AccountCreditRecord;
+    ledgerToken?: string;
+  }>('/api/auth/register', {
+    ...params,
+    guestUidToMerge: getOrCreateGuestUid(),
+  });
+  saveNexoraLocalUser(data.user);
+  setActiveAccountIdentity(data.user);
+  saveLedgerToken(data.account.uid, data.ledgerToken);
+  emitAccountUpdate(data.account);
+  return { user: data.user, account: data.account };
+}
+
+export async function loginNexoraLocalAccount(params: {
+  email: string;
+  password: string;
+}): Promise<{
+  user: NexoraLocalUser;
+  account: import('../types/nexora').AccountCreditRecord;
+}> {
+  const data = await postJson<{
+    ok: boolean;
+    user: NexoraLocalUser;
+    account: import('../types/nexora').AccountCreditRecord;
+    ledgerToken?: string;
+  }>('/api/auth/login', {
+    ...params,
+    guestUidToMerge: getOrCreateGuestUid(),
+  });
+  saveNexoraLocalUser(data.user);
+  setActiveAccountIdentity(data.user);
+  saveLedgerToken(data.account.uid, data.ledgerToken);
+  emitAccountUpdate(data.account);
+  return { user: data.user, account: data.account };
+}
+
 export async function syncAccountWithServer(params: {
   uid: string;
   email?: string;
@@ -876,13 +985,16 @@ export async function syncAccountWithServer(params: {
   banMessage: string;
   paymentRequests: import('../types/nexora').PaymentRequestRecord[];
 }> {
+  const ledgerToken = getStoredLedgerToken(params.uid);
   const data = await postJson<{
     account: import('../types/nexora').AccountCreditRecord;
+    ledgerToken?: string;
     isBanned: boolean;
     banMessage: string;
     paymentRequests: import('../types/nexora').PaymentRequestRecord[];
-  }>('/api/account/sync', params);
+  }>('/api/account/sync', { ...params, ledgerToken });
   if (data.account) {
+    saveLedgerToken(data.account.uid, data.ledgerToken);
     emitAccountUpdate(data.account);
   }
   return data;
@@ -894,20 +1006,111 @@ export async function fetchAccountStatusFromServer(uid: string): Promise<{
   banMessage: string;
   paymentRequests: import('../types/nexora').PaymentRequestRecord[];
 }> {
-  const resp = await fetch(`/api/account/status?uid=${encodeURIComponent(uid)}`);
+  const ledgerToken = getStoredLedgerToken(uid);
+  const resp = await fetch(`/api/account/status?uid=${encodeURIComponent(uid)}`, {
+    headers: ledgerToken ? { 'x-nexora-ledger': ledgerToken } : undefined,
+  });
   if (!resp.ok) {
     throw new Error('Could not load account credit balance.');
   }
   const data = (await resp.json()) as {
     account: import('../types/nexora').AccountCreditRecord;
+    ledgerToken?: string;
     isBanned: boolean;
     banMessage: string;
     paymentRequests: import('../types/nexora').PaymentRequestRecord[];
   };
   if (data.account) {
+    saveLedgerToken(data.account.uid, data.ledgerToken);
     emitAccountUpdate(data.account);
   }
   return data;
+}
+
+export async function refundConsumeReceipt(receipt: string | null | undefined): Promise<void> {
+  if (!receipt) return;
+  try {
+    const uid = getActiveAccountUid();
+    const resp = await fetch('/api/credits/refund', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receipt, ledgerToken: getStoredLedgerToken(uid) }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      account?: import('../types/nexora').AccountCreditRecord;
+      ledgerToken?: string;
+    };
+    if (data.account) {
+      saveLedgerToken(data.account.uid, data.ledgerToken);
+      emitAccountUpdate(data.account);
+    }
+  } catch {
+    // ignore best-effort refund errors
+  }
+}
+
+export async function consumeToolCreditsAndGetReceipt(
+  tool: import('../types/nexora').ToolId,
+  options?: { engine?: GameTargetEngine | 'auto' }
+): Promise<string | null> {
+  const uid = getActiveAccountUid();
+  const response = await fetch('/api/credits/consume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      uid,
+      tool,
+      engine: options?.engine,
+      email: activeClientIdentity.email,
+      displayName: activeClientIdentity.displayName,
+      ledgerToken: getStoredLedgerToken(uid),
+    }),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    insufficientCredits?: boolean;
+    isBanned?: boolean;
+    consumeReceipt?: string;
+    ledgerToken?: string;
+    account?: import('../types/nexora').AccountCreditRecord;
+  };
+
+  if (data.account) {
+    saveLedgerToken(data.account.uid, data.ledgerToken);
+    emitAccountUpdate(data.account);
+  }
+
+  if (!response.ok) {
+    const errMsg =
+      data.error ||
+      (response.status === 402
+        ? 'Insufficient credits. Buy 10 credits for ₹2 to continue.'
+        : 'Account access restricted.');
+    if (response.status === 402 || data.insufficientCredits) {
+      openBuyCreditsPrompt(errMsg);
+    }
+    throw new Error(errMsg);
+  }
+
+  return data.consumeReceipt || null;
+}
+
+export async function withCreditRefund<T>(
+  tool: import('../types/nexora').ToolId,
+  runner: () => Promise<T>,
+  options?: { engine?: GameTargetEngine | 'auto' }
+): Promise<T> {
+  const receipt = await consumeToolCreditsAndGetReceipt(tool, options);
+  try {
+    return await runner();
+  } catch (err) {
+    if ((err as Error)?.name !== 'AbortError') {
+      await refundConsumeReceipt(receipt);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -928,6 +1131,7 @@ export async function consumeToolCredits(
       engine: options?.engine,
       email: activeClientIdentity.email,
       displayName: activeClientIdentity.displayName,
+      ledgerToken: getStoredLedgerToken(uid),
     }),
   });
 
@@ -936,10 +1140,12 @@ export async function consumeToolCredits(
     error?: string;
     insufficientCredits?: boolean;
     isBanned?: boolean;
+    ledgerToken?: string;
     account?: import('../types/nexora').AccountCreditRecord;
   };
 
   if (data.account) {
+    saveLedgerToken(data.account.uid, data.ledgerToken);
     emitAccountUpdate(data.account);
   }
 
@@ -960,20 +1166,21 @@ export async function consumeToolCredits(
 
 export async function submitPaymentConfirmation(params: {
   creditsAmount: number;
-  amountInr: number;
+  amountInr?: number;
   confirmationId?: string;
 }): Promise<{
   ok: boolean;
   request: import('../types/nexora').PaymentRequestRecord;
   message: string;
 }> {
+  const uid = getActiveAccountUid();
   return postJson('/api/payments/submit', {
-    uid: getActiveAccountUid(),
+    uid,
     email: activeClientIdentity.email,
     displayName: activeClientIdentity.displayName,
     creditsAmount: params.creditsAmount,
-    amountInr: params.amountInr,
     confirmationId: params.confirmationId || '',
+    ledgerToken: getStoredLedgerToken(uid),
   });
 }
 

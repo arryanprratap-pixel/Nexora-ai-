@@ -25,6 +25,7 @@ import {
 import { TextToSpeechView } from './components/TextToSpeechView';
 import { SettingsModal } from './components/SettingsModal';
 import {
+  checkGoogleRedirectResult,
   saveCloudHistoryItem,
   subscribeToAuthState,
   syncUserProfileDoc,
@@ -32,14 +33,17 @@ import {
 } from './firebase';
 import { formatCredits, STARTER_CREDIT_TENTHS } from './utils/creditsConfig';
 import {
-  consumeToolCredits,
+  consumeToolCreditsAndGetReceipt,
   fetchProviders,
   getOrCreateGuestUid,
+  loadSavedNexoraLocalUser,
+  refundConsumeReceipt,
   setActiveAccountIdentity,
   streamChatCompletion,
   subscribeAccountUpdates,
   subscribeBuyCreditsTrigger,
   syncAccountWithServer,
+  type NexoraLocalUser,
 } from './utils/apiClient';
 import { generateNexoraChatReply } from './utils/nexoraChatbot';
 import {
@@ -120,6 +124,7 @@ export default function App() {
   const [buyCreditsOpen, setBuyCreditsOpen] = useState(false);
   const [buyCreditsReason, setBuyCreditsReason] = useState<string | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [localUser, setLocalUser] = useState<NexoraLocalUser | null>(() => loadSavedNexoraLocalUser());
   const [accountRecord, setAccountRecord] = useState<AccountCreditRecord | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
@@ -134,6 +139,7 @@ export default function App() {
     if (isStandalonePrisma) return;
     fetchProviders().then(setProviders).catch(() => {});
     void testConnection();
+    void checkGoogleRedirectResult();
 
     const unsubAcct = subscribeAccountUpdates((acct) => {
       setAccountRecord(acct);
@@ -176,14 +182,34 @@ export default function App() {
           void syncUserProfileDoc(user);
         }
       } else {
-        setActiveAccountIdentity({
-          uid: guestUid,
-          displayName: settings.profile.name || 'Guest Creator',
-        });
-        await syncAccountWithServer({
-          uid: guestUid,
-          displayName: settings.profile.name || 'Guest Creator',
-        }).catch(() => {});
+        const savedLocal = loadSavedNexoraLocalUser();
+        if (savedLocal) {
+          setLocalUser(savedLocal);
+          setActiveAccountIdentity(savedLocal);
+          setSettings((prev) => ({
+            ...prev,
+            profile: {
+              ...prev.profile,
+              name: savedLocal.displayName,
+              role: 'NEXORA Creator',
+            },
+          }));
+          await syncAccountWithServer({
+            uid: savedLocal.uid,
+            email: savedLocal.email,
+            displayName: savedLocal.displayName,
+            guestUidToMerge: guestUid,
+          }).catch(() => {});
+        } else {
+          setActiveAccountIdentity({
+            uid: guestUid,
+            displayName: settings.profile.name || 'Guest Creator',
+          });
+          await syncAccountWithServer({
+            uid: guestUid,
+            displayName: settings.profile.name || 'Guest Creator',
+          }).catch(() => {});
+        }
       }
     });
 
@@ -296,8 +322,9 @@ export default function App() {
       prev.map((s) => (s.id === sessionId ? withPlaceholder : s))
     );
 
+    let consumeReceipt: string | null = null;
     try {
-      await consumeToolCredits('chat');
+      consumeReceipt = await consumeToolCreditsAndGetReceipt('chat');
     } catch (creditErr) {
       const msg =
         creditErr instanceof Error
@@ -401,6 +428,9 @@ export default function App() {
       if ((err as Error)?.name === 'AbortError') {
         return;
       }
+      if (consumeReceipt) {
+        void refundConsumeReceipt(consumeReceipt);
+      }
       const message =
         err instanceof Error ? err.message : 'Failed to reach NEXORA AI backend.';
       setSessions((prev) =>
@@ -442,7 +472,7 @@ export default function App() {
         }}
         onOpenAuth={() => setAuthModalOpen(true)}
         creditTenths={accountRecord?.creditTenths ?? STARTER_CREDIT_TENTHS}
-        signedInEmail={firebaseUser?.email || null}
+        signedInEmail={firebaseUser?.email || localUser?.email || null}
         profile={settings.profile}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
@@ -505,12 +535,16 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              aria-label={firebaseUser ? 'Account Profile' : 'Sign In'}
+              aria-label={firebaseUser || localUser ? 'Account Profile' : 'Sign In'}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               <LogIn className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden sm:inline">
-                {firebaseUser ? (firebaseUser.displayName?.split(' ')[0] || 'Account') : 'Sign In'}
+                {firebaseUser
+                  ? (firebaseUser.displayName?.split(' ')[0] || 'Account')
+                  : localUser
+                    ? (localUser.displayName?.split(' ')[0] || 'Account')
+                    : 'Sign In'}
               </span>
             </button>
 
@@ -741,6 +775,30 @@ export default function App() {
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         firebaseUser={firebaseUser}
+        localUser={localUser}
+        onLocalUserChange={(u) => {
+          setLocalUser(u);
+          if (u) {
+            setSettings((prev) => ({
+              ...prev,
+              profile: {
+                ...prev.profile,
+                name: u.displayName,
+                role: 'NEXORA Creator',
+              },
+            }));
+          } else if (!firebaseUser) {
+            const guestUid = getOrCreateGuestUid();
+            setActiveAccountIdentity({
+              uid: guestUid,
+              displayName: settings.profile.name || 'Guest Creator',
+            });
+            void syncAccountWithServer({
+              uid: guestUid,
+              displayName: settings.profile.name || 'Guest Creator',
+            }).catch(() => {});
+          }
+        }}
       />
     </div>
   );

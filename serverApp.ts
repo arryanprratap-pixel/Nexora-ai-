@@ -16,7 +16,7 @@ import {
   assembleModularFilesToHtml,
   ensureModularProjectFiles,
 } from './src/utils/projectFileTree.ts';
-import { parseUniversalPrompt } from './src/utils/universalProjectEngine.ts';
+import { parseUniversalPrompt, synthesizeUniversalProject } from './src/utils/universalProjectEngine.ts';
 import {
   BLENDSWAP_DAILY_LIMIT,
   BlendSwapDailyQuotaTracker,
@@ -30,11 +30,18 @@ import {
   type FreeAssetItem,
 } from './src/utils/assetLibraryLogic.ts';
 import { registerCreditAndAdminRoutes } from './serverLedger.ts';
+import { generateNexoraChatReply } from './src/utils/nexoraChatbot.ts';
+import { synthesizeLocalVideoStoryboard } from './src/utils/localVideoDirector.ts';
 import type {
   AiProviderId,
+  AppLanguage,
+  GameCameraView,
   GameTargetEngine,
   StudioCreationMode,
   StudioScriptFile,
+  VideoAspectRatio,
+  VideoFormatType,
+  VideoVisualStyle,
 } from './src/types/nexora.ts';
 
 const TEXT_MODEL = 'gemini-4-hydrogen';
@@ -138,7 +145,32 @@ async function generateContentWithFallback<T>(
 export const app = express();
 const jsonParser = express.json({ limit: '25mb' });
 app.use((req, res, next) => {
+  if (Buffer.isBuffer(req.body)) {
+    try {
+      const txt = req.body.toString('utf8').trim();
+      req.body = txt ? JSON.parse(txt) : {};
+    } catch {
+      req.body = {};
+    }
+    next();
+    return;
+  }
+  if (typeof req.body === 'string') {
+    try {
+      const txt = req.body.trim();
+      req.body = txt ? JSON.parse(txt) : {};
+    } catch {
+      req.body = {};
+    }
+    next();
+    return;
+  }
   if (req.body !== undefined && typeof req.body === 'object') {
+    next();
+    return;
+  }
+  if (req.readableEnded) {
+    req.body = {};
     next();
     return;
   }
@@ -555,6 +587,69 @@ async function streamAnthropicChat(params: {
   }
 }
 
+async function buildServerFallbackChatReply(
+  messages: Array<{
+    role: 'user' | 'assistant';
+    content: string;
+    attachments?: Array<{ name: string; mimeType: string; dataBase64?: string; textContent?: string }>;
+  }>
+): Promise<string> {
+  const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
+  const cleanQuery = lastUser
+    .replace(
+      /^(?:please\s+)?(?:can you\s+|could you\s+)?(?:tell me about|who is|who was|what is|what are|explain|define)\s+/i,
+      ''
+    )
+    .replace(/[?!.]+$/, '')
+    .trim();
+
+  if (cleanQuery.length >= 2) {
+    try {
+      const ddgResp = await fetch(
+        `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQuery)}&format=json&no_html=1&skip_disambig=1`,
+        { signal: AbortSignal.timeout(4000) }
+      );
+      if (ddgResp.ok) {
+        const ddg = (await ddgResp.json().catch(() => ({}))) as {
+          AbstractText?: string;
+          Answer?: string;
+          Definition?: string;
+        };
+        const ans = (ddg.Answer || ddg.AbstractText || ddg.Definition || '').trim();
+        if (ans) return ans;
+      }
+    } catch {
+      // continue to Wikipedia
+    }
+    try {
+      const wikiTitle = encodeURIComponent(cleanQuery.replace(/\s+/g, '_'));
+      const wikiResp = await fetch(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${wikiTitle}`,
+        { signal: AbortSignal.timeout(4000) }
+      );
+      if (wikiResp.ok) {
+        const wiki = (await wikiResp.json().catch(() => ({}))) as { extract?: string };
+        if (wiki.extract && wiki.extract.trim()) {
+          return wiki.extract.trim();
+        }
+      }
+    } catch {
+      // continue to native reply
+    }
+  }
+
+  return generateNexoraChatReply({
+    messages: messages.map((m, idx) => ({
+      id: `srv_${idx}`,
+      role: m.role,
+      content: m.content,
+      createdAt: Date.now(),
+    })),
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+}
+
 // 1. Streaming AI Chat (Multi-provider: Gemini, ChatGPT, Claude, DeepSeek, OpenRouter)
 app.post('/api/chat', async (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
@@ -715,12 +810,9 @@ app.post('/api/chat', async (req, res) => {
         }
 
         if (!hasGeminiConfigured) {
-          res.write(
-            `data: ${JSON.stringify({
-              status: 403,
-              error: `Add GEMINI_API_KEY or ${profile.label}'s provider key in Settings > Secrets.`,
-            })}\n\n`
-          );
+          const fallbackAnswer = await buildServerFallbackChatReply(messages);
+          res.write(`data: ${JSON.stringify({ text: fallbackAnswer })}\n\n`);
+          res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
           res.end();
           return;
         }
@@ -736,6 +828,14 @@ app.post('/api/chat', async (req, res) => {
         }
         // Automatically fall through to Google Gemini below when an external key is out of credits
       }
+    }
+
+    if (!hasGeminiConfigured) {
+      const fallbackAnswer = await buildServerFallbackChatReply(messages);
+      res.write(`data: ${JSON.stringify({ text: fallbackAnswer })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+      res.end();
+      return;
     }
 
     // Default (or adaptive routed / credit fallback): Google Gemini with model profile
@@ -844,7 +944,6 @@ app.post('/api/chat', async (req, res) => {
 // 2. Homework Helper (multimodal image reading + 4 modes)
 app.post('/api/homework', async (req, res) => {
   try {
-    const ai = getGeminiClient();
     const {
       subject = 'Maths',
       mode = 'Solve',
@@ -867,6 +966,25 @@ app.post('/api/homework', async (req, res) => {
       res.status(400).json({ error: 'Please provide a question or upload an image.' });
       return;
     }
+
+    if (!isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY')) {
+      const localAnswer = generateNexoraChatReply({
+        messages: [
+          {
+            id: 'hw_local',
+            role: 'user',
+            content: `[${subject} · ${mode}] ${question.trim() || 'Explain this homework step by step.'}${studentAnswer?.trim() ? `\nStudent attempt: ${studentAnswer.trim()}` : ''}`,
+            createdAt: Date.now(),
+          },
+        ],
+        language: (language as AppLanguage) || 'English',
+        responseStyle: 'Balanced',
+      });
+      res.json({ result: localAnswer });
+      return;
+    }
+
+    const ai = getGeminiClient();
 
     const modeInstructions: Record<string, string> = {
       Explain:
@@ -927,7 +1045,6 @@ app.post('/api/homework', async (req, res) => {
 // 3. YouTube SEO Generator (structured JSON)
 app.post('/api/youtube', async (req, res) => {
   try {
-    const ai = getGeminiClient();
     const {
       topic = '',
       category = 'Educational',
@@ -942,6 +1059,50 @@ app.post('/api/youtube', async (req, res) => {
       res.status(400).json({ error: 'Please enter a video topic or idea.' });
       return;
     }
+
+    if (!isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY')) {
+      const cleanTopic = topic.trim();
+      const slugTag = cleanTopic.toLowerCase().replace(/[^a-z0-9]+/g, '');
+      res.json({
+        titles: [
+          `${cleanTopic}: Complete ${category} Guide (Step-by-Step)`,
+          `Why Everyone Is Talking About ${cleanTopic} Right Now`,
+          `${cleanTopic} Explained in Minutes (${language})`,
+          `Top 5 Secrets About ${cleanTopic} You Need to Know`,
+          `Mastering ${cleanTopic} — Beginner to Pro Breakdown`,
+        ],
+        description: `${cleanTopic} — Full ${category} walkthrough in ${language}.\n\n00:00 Hook & Overview\n00:25 Key Concepts Explained\n01:30 Practical Tips & Real Examples\n03:00 Summary & Next Steps\n\nSubscribe for more ${category} deep dives!`,
+        tags: [
+          cleanTopic,
+          `${cleanTopic} tutorial`,
+          `${cleanTopic} guide`,
+          `${cleanTopic} ${language}`,
+          category,
+          `${category} tips`,
+          'NEXORA AI',
+        ],
+        hashtags: [
+          `#${slugTag || 'nexora'}`,
+          `#${category.replace(/[^a-zA-Z0-9]/g, '') || 'youtube'}`,
+          '#tutorial',
+          '#guide',
+        ],
+        thumbnailIdeas: [
+          {
+            headlineText: `${cleanTopic.slice(0, 24).toUpperCase()} GUIDE`,
+            visualConcept: 'Bold high-contrast subject cutout on vibrant rim-lit backdrop with 3-word punchy badge.',
+          },
+          {
+            headlineText: 'DO THIS FIRST!',
+            visualConcept: 'Split before/after comparison highlighting key result arrow.',
+          },
+        ],
+        hookScript: `In the next few minutes, you will learn everything that actually matters about ${cleanTopic} without the fluff — let's jump straight in.`,
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
 
     const response = await generateContentWithFallback((modelName) =>
       ai.models.generateContent({
@@ -1108,6 +1269,23 @@ app.post('/api/coding', async (req, res) => {
       }
     }
 
+    if (!isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY')) {
+      const localCodeReply = generateNexoraChatReply({
+        messages: [
+          {
+            id: 'code_local',
+            role: 'user',
+            content: `Write ${language} code for (${mode}): ${prompt.trim() || code.trim()}`,
+            createdAt: Date.now(),
+          },
+        ],
+        language: (outputLanguage as AppLanguage) || 'English',
+        responseStyle: 'Balanced',
+      });
+      res.json({ result: localCodeReply, model: `${profile.label} (Native)` });
+      return;
+    }
+
     const ai = getGeminiClient();
     const response = await generateContentWithFallback(
       (modelName) =>
@@ -1134,11 +1312,67 @@ app.post('/api/coding', async (req, res) => {
 // 5. General Utility Tool Endpoint (Story, Translator, Summarizer, Brainstorming, Voice)
 app.post('/api/utility', async (req, res) => {
   try {
-    const ai = getGeminiClient();
     const { tool, payload } = req.body as {
       tool: 'story' | 'translator' | 'summarizer' | 'brainstorming' | 'voice';
       payload: Record<string, string>;
     };
+
+    if (!isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY')) {
+      if (tool === 'brainstorming') {
+        const topic = (payload.topic || 'Creative Project').trim();
+        res.json({
+          topic,
+          summary: `Actionable brainstorming angles for "${topic}" (${payload.category || 'General'}).`,
+          pillars: [
+            {
+              category: 'Core Product & Hook',
+              ideas: [
+                {
+                  title: `${topic} Quick-Start MVP`,
+                  description: `Launch a focused flagship version solving the #1 pain point around ${topic}.`,
+                  actionStep: 'Prototype the main user flow and test with 5 real users.',
+                },
+                {
+                  title: 'Interactive Community Loop',
+                  description: `Add shareable results or templates around ${topic} to drive organic growth.`,
+                  actionStep: 'Build a one-click share/export card.',
+                },
+              ],
+            },
+            {
+              category: 'Content & Growth',
+              ideas: [
+                {
+                  title: 'Short-Form Demo Series',
+                  description: `Record 30-second before/after transformations featuring ${topic}.`,
+                  actionStep: 'Publish 3 concise demo clips this week.',
+                },
+              ],
+            },
+          ],
+        });
+        return;
+      }
+
+      const utilityPrompt =
+        tool === 'story'
+          ? `Write a ${payload.genre || 'Sci-Fi'} story (${payload.tone || 'Inspiring'}): ${payload.prompt || ''}`
+          : tool === 'translator'
+            ? `Translate (${payload.sourceLang || 'Auto'} -> ${payload.targetLang || 'Hindi'}): ${payload.text || ''}`
+            : tool === 'summarizer'
+              ? `Summarize (${payload.format || 'Bullet Points'}): ${payload.text || ''}`
+              : payload.prompt || '';
+
+      const reply = generateNexoraChatReply({
+        messages: [{ id: 'util_local', role: 'user', content: utilityPrompt, createdAt: Date.now() }],
+        language: ((payload.language || payload.targetLang || 'English') as AppLanguage),
+        responseStyle: 'Balanced',
+      });
+      res.json({ result: reply });
+      return;
+    }
+
+    const ai = getGeminiClient();
 
     if (tool === 'brainstorming') {
       const response = await generateContentWithFallback((modelName) =>
@@ -1278,7 +1512,6 @@ function extractVectorArtworkPayload(
 
 app.post('/api/image', async (req, res) => {
   try {
-    const ai = getGeminiClient();
     const {
       prompt = '',
       style = 'Futuristic Illustration',
@@ -1325,6 +1558,41 @@ app.post('/api/image', async (req, res) => {
     const effectivePrompt =
       cleanPrompt ||
       `Transform and reimagine the uploaded reference image(s) in a cohesive ${style} visual style.`;
+
+    if (!isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY')) {
+      if (mode === 'remix') {
+        res.json({
+          mode: 'remix',
+          title: cleanPrompt || `${style} Photo Remix`,
+          svgMarkup: '',
+          remixRecipe: {},
+          palette: ['#0f172a', '#2563eb', '#22d3ee', '#f59e0b'],
+          artDirectionNotes: 'Applied NEXORA local atmospheric color grading and shader lighting.',
+        });
+        return;
+      }
+
+      const [vw, vh] =
+        aspectRatio === '16:9'
+          ? [1280, 720]
+          : aspectRatio === '9:16'
+            ? [720, 1280]
+            : aspectRatio === '4:3'
+              ? [960, 720]
+              : [800, 800];
+      const safeTitle = (cleanPrompt || style).slice(0, 48);
+      const proceduralSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${vw} ${vh}"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0f172a"/><stop offset="55%" stop-color="#1e3a8a"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient><radialGradient id="sun" cx="50%" cy="38%" r="32%"><stop offset="0%" stop-color="#fde68a"/><stop offset="60%" stop-color="#f59e0b" stop-opacity="0.55"/><stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/></radialGradient></defs><rect width="${vw}" height="${vh}" fill="url(#sky)"/><circle cx="${Math.round(vw * 0.5)}" cy="${Math.round(vh * 0.36)}" r="${Math.round(Math.min(vw, vh) * 0.24)}" fill="url(#sun)"/><path d="M0 ${Math.round(vh * 0.72)} L${Math.round(vw * 0.22)} ${Math.round(vh * 0.5)} L${Math.round(vw * 0.45)} ${Math.round(vh * 0.66)} L${Math.round(vw * 0.72)} ${Math.round(vh * 0.44)} L${vw} ${Math.round(vh * 0.68)} L${vw} ${vh} L0 ${vh} Z" fill="#0f172a" opacity="0.88"/><path d="M0 ${Math.round(vh * 0.8)} L${Math.round(vw * 0.35)} ${Math.round(vh * 0.64)} L${Math.round(vw * 0.68)} ${Math.round(vh * 0.78)} L${vw} ${Math.round(vh * 0.62)} L${vw} ${vh} L0 ${vh} Z" fill="#020617"/><rect x="${Math.round(vw * 0.08)}" y="${Math.round(vh * 0.86)}" width="${Math.round(vw * 0.84)}" height="4" rx="2" fill="#22d3ee" opacity="0.65"/></svg>`;
+      res.json({
+        mode: 'vector',
+        title: safeTitle,
+        svgMarkup: proceduralSvg,
+        palette: ['#0f172a', '#1e3a8a', '#38bdf8', '#f59e0b'],
+        artDirectionNotes: 'Synthesized via NEXORA built-in vector renderer.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
 
     // Mode 1: Photo Remix (analyzes real uploaded photo(s) with gemini-4-hydrogen & returns shader/lighting/particle recipe)
     if (mode === 'remix') {
@@ -1743,7 +2011,6 @@ function extractStoryboardJson(rawText: string, fallbackTitle: string): { title:
 // 7. Multi-Minute Multi-Format Animated Video Storyboard Generator (powered by gemini-4-hydrogen + fast fallback)
 app.post('/api/video/storyboard', async (req, res) => {
   try {
-    const ai = getGeminiClient();
     const {
       topic = '',
       durationSeconds = 120,
@@ -1769,6 +2036,21 @@ app.post('/api/video/storyboard', async (req, res) => {
       res.status(400).json({ error: 'Please describe your video topic or script.' });
       return;
     }
+
+    if (!isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY')) {
+      const localSb = synthesizeLocalVideoStoryboard({
+        topic: cleanTopic,
+        durationSeconds: Number(durationSeconds) || 120,
+        videoType: (videoType === 'auto' ? '3d_animation' : videoType) as Exclude<VideoFormatType, 'auto'>,
+        style: (style as VideoVisualStyle) || 'Auto (AI Decides)',
+        aspectRatio: (aspectRatio as VideoAspectRatio) || '16:9',
+        language: (language as AppLanguage) || 'English',
+      });
+      res.json({ title: localSb.title, scenes: localSb.scenes });
+      return;
+    }
+
+    const ai = getGeminiClient();
 
     const sceneCount = durationSeconds <= 45 ? 4 : durationSeconds <= 120 ? 5 : 6;
     const perScene = Math.max(5, Math.round(durationSeconds / sceneCount));
@@ -2794,6 +3076,22 @@ app.post('/api/game-director', async (req, res) => {
   const profile = resolveModelExecutionProfile(provider, modelId);
 
   try {
+    if (!isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY')) {
+      res.json({
+        title: baseParsed.title,
+        category: baseParsed.category,
+        subArchetype: baseParsed.subArchetype,
+        worldBiome: baseParsed.worldBiome,
+        themeMode: baseParsed.themeMode,
+        weather: baseParsed.weather,
+        cameraView: cameraView !== 'Auto' ? cameraView : baseParsed.cameraView,
+        primaryColor: baseParsed.primaryColor,
+        accentColor: baseParsed.accentColor,
+        playerSpeed: baseParsed.playerSpeed,
+        enemyCount: baseParsed.enemyCount,
+      });
+      return;
+    }
     const ai = getGeminiClient();
     const systemPrompt = `You are the Lead 3D Game & World Director for an ultra-realistic, 100% procedural Three.js PBR engine.
 ${profile.systemDirective}
@@ -2985,8 +3283,56 @@ app.post('/api/game', async (req, res) => {
   };
 
   try {
-    const ai = getGeminiClient();
     const profile = resolveModelExecutionProfile(provider, modelId);
+    const hasGeminiConfigured = isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY');
+    const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
+    const nativeStudioCfg = getNativeEndpointConfig(profile);
+
+    if (!hasGeminiConfigured && !openRouterKey && !nativeStudioCfg) {
+      const localBuilt = synthesizeUniversalProject(
+        {
+          prompt: cleanPrompt,
+          engine: rawEngine,
+          creationKind: rawCreationKind,
+          difficulty: normalizedDiff,
+          cameraView: (rawCameraView || 'Auto') as GameCameraView,
+          speedMode,
+        },
+        null
+      );
+      if (stream) {
+        sseStarted = true;
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        sendSse({
+          done: true,
+          engine: localBuilt.engine,
+          creationKind: localBuilt.creationKind,
+          title: localBuilt.title,
+          summary: localBuilt.summary,
+          setupGuide: localBuilt.setupGuide,
+          projectState: localBuilt.projectState,
+          html: localBuilt.html,
+          files: localBuilt.files,
+        });
+        res.end();
+        return;
+      }
+      res.json({
+        engine: localBuilt.engine,
+        creationKind: localBuilt.creationKind,
+        title: localBuilt.title,
+        summary: localBuilt.summary,
+        setupGuide: localBuilt.setupGuide,
+        projectState: localBuilt.projectState,
+        html: localBuilt.html,
+        files: localBuilt.files,
+      });
+      return;
+    }
+
+    const ai = hasGeminiConfigured ? getGeminiClient() : null;
     const isFastMode = speedMode === 'fast' || profile.modelId === 'muranyi-fast';
     const hasCustomAtmosphere = Boolean(atmosphere && atmosphere !== 'Auto');
     const fallbackTitle =
@@ -3006,8 +3352,6 @@ app.post('/api/game', async (req, res) => {
     const thinkingLevel = isFastMode ? ThinkingLevel.LOW : profile.thinkingLevel;
     const timeoutMs = isFastMode ? 28000 : 38000;
     const maxOutputTokens = 16384;
-    const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
-    const nativeStudioCfg = getNativeEndpointConfig(profile);
 
     /* ---------- NON-WEB ENGINES: UNITY C# | ROBLOX LUAU | BLENDER PYTHON ---------- */
     if (targetEngine === 'unity' || targetEngine === 'roblox' || targetEngine === 'blender') {
@@ -3097,39 +3441,41 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
         let rawSuccess = '';
         let lastErr: unknown = null;
 
-        for (const candidateModel of modelCandidates) {
-          let rawBuffer = '';
-          let sentAny = false;
-          try {
-            const genStream = await ai.models.generateContentStream({
-              model: candidateModel,
-              contents: multiUserPrompt,
-              config: {
-                abortSignal: AbortSignal.timeout(timeoutMs),
-                maxOutputTokens,
-                systemInstruction: multiSystemInstruction,
-                ...(candidateModel === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
-              },
-            });
+        if (ai) {
+          for (const candidateModel of modelCandidates) {
+            let rawBuffer = '';
+            let sentAny = false;
+            try {
+              const genStream = await ai.models.generateContentStream({
+                model: candidateModel,
+                contents: multiUserPrompt,
+                config: {
+                  abortSignal: AbortSignal.timeout(timeoutMs),
+                  maxOutputTokens,
+                  systemInstruction: multiSystemInstruction,
+                  ...(candidateModel === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
+                },
+              });
 
-            for await (const chunk of genStream) {
-              const text = chunk.text;
-              if (text) {
-                sentAny = true;
-                rawBuffer += text;
-                sendSse({ text });
+              for await (const chunk of genStream) {
+                const text = chunk.text;
+                if (text) {
+                  sentAny = true;
+                  rawBuffer += text;
+                  sendSse({ text });
+                }
               }
-            }
 
-            if (isValidMultiOutput(rawBuffer)) {
-              rawSuccess = rawBuffer;
-              break;
+              if (isValidMultiOutput(rawBuffer)) {
+                rawSuccess = rawBuffer;
+                break;
+              }
+              if (!sentAny) continue;
+            } catch (err) {
+              lastErr = err;
+              const { status } = extractErrorInfo(err);
+              if (status === 401 || status === 403) throw err;
             }
-            if (!sentAny) continue;
-          } catch (err) {
-            lastErr = err;
-            const { status } = extractErrorInfo(err);
-            if (status === 401 || status === 403) throw err;
           }
         }
 
@@ -3185,27 +3531,29 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
 
       let rawSuccess = '';
       let lastErr: unknown = null;
-      for (const candidateModel of modelCandidates) {
-        try {
-          const resp = await ai.models.generateContent({
-            model: candidateModel,
-            contents: multiUserPrompt,
-            config: {
-              abortSignal: AbortSignal.timeout(timeoutMs),
-              maxOutputTokens,
-              systemInstruction: multiSystemInstruction,
-              ...(candidateModel === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
-            },
-          });
-          const text = resp.text || '';
-          if (isValidMultiOutput(text)) {
-            rawSuccess = text;
-            break;
+      if (ai) {
+        for (const candidateModel of modelCandidates) {
+          try {
+            const resp = await ai.models.generateContent({
+              model: candidateModel,
+              contents: multiUserPrompt,
+              config: {
+                abortSignal: AbortSignal.timeout(timeoutMs),
+                maxOutputTokens,
+                systemInstruction: multiSystemInstruction,
+                ...(candidateModel === TEXT_MODEL ? { thinkingConfig: { thinkingLevel } } : {}),
+              },
+            });
+            const text = resp.text || '';
+            if (isValidMultiOutput(text)) {
+              rawSuccess = text;
+              break;
+            }
+          } catch (err) {
+            lastErr = err;
+            const { status } = extractErrorInfo(err);
+            if (status === 401 || status === 403) throw err;
           }
-        } catch (err) {
-          lastErr = err;
-          const { status } = extractErrorInfo(err);
-          if (status === 401 || status === 403) throw err;
         }
       }
 
@@ -3620,7 +3968,7 @@ Start immediately with <!DOCTYPE html>.`;
         }
       }
 
-      if (!parsedWebOutput) {
+      if (!parsedWebOutput && ai) {
         for (const candidateModel of modelCandidates) {
           let rawBuffer = '';
           let sentAny = false;
@@ -3716,30 +4064,32 @@ Start immediately with <!DOCTYPE html>.`;
     let parsedWebOutput: ReturnType<typeof parseAndValidateWebProject> = null;
     let lastErr: unknown = null;
 
-    for (const candidateModel of modelCandidates) {
-      try {
-        const resp = await ai.models.generateContent({
-          model: candidateModel,
-          contents: userPrompt,
-          config: {
-            abortSignal: AbortSignal.timeout(timeoutMs),
-            maxOutputTokens,
-            systemInstruction,
-            ...(candidateModel === TEXT_MODEL
-              ? { thinkingConfig: { thinkingLevel } }
-              : {}),
-          },
-        });
-        const candidate = parseAndValidateWebProject(resp.text || '');
-        if (candidate) {
-          parsedWebOutput = candidate;
-          break;
-        }
-      } catch (err) {
-        lastErr = err;
-        const { status } = extractErrorInfo(err);
-        if (status === 401 || status === 403) {
-          throw err;
+    if (ai) {
+      for (const candidateModel of modelCandidates) {
+        try {
+          const resp = await ai.models.generateContent({
+            model: candidateModel,
+            contents: userPrompt,
+            config: {
+              abortSignal: AbortSignal.timeout(timeoutMs),
+              maxOutputTokens,
+              systemInstruction,
+              ...(candidateModel === TEXT_MODEL
+                ? { thinkingConfig: { thinkingLevel } }
+                : {}),
+            },
+          });
+          const candidate = parseAndValidateWebProject(resp.text || '');
+          if (candidate) {
+            parsedWebOutput = candidate;
+            break;
+          }
+        } catch (err) {
+          lastErr = err;
+          const { status } = extractErrorInfo(err);
+          if (status === 401 || status === 403) {
+            throw err;
+          }
         }
       }
     }

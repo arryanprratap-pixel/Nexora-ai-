@@ -16,18 +16,34 @@ import {
   signOutFirebase,
   signUpWithEmail,
 } from '../firebase';
+import {
+  loginNexoraLocalAccount,
+  registerNexoraLocalAccount,
+  saveNexoraLocalUser,
+  type NexoraLocalUser,
+} from '../utils/apiClient';
 
 interface AuthModalProps {
   open: boolean;
   onClose: () => void;
   firebaseUser: User | null;
+  localUser?: NexoraLocalUser | null;
+  onLocalUserChange?: (user: NexoraLocalUser | null) => void;
   onAuthSuccess?: (user: User) => void;
+}
+
+function getCurrentHostname(): string {
+  try {
+    return window.location.hostname || 'this domain';
+  } catch {
+    return 'this domain';
+  }
 }
 
 function formatFirebaseAuthError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.includes('auth/operation-not-allowed')) {
-    return 'This sign-in method is not enabled in Firebase Authentication yet. Try Google Sign-In or enable Email/Password in Firebase Console.';
+    return 'Email/Password sign-in via Firebase is not enabled yet. Signed-in accounts will use NEXORA Cloud Auth automatically.';
   }
   if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password')) {
     return 'Incorrect email or password.';
@@ -42,15 +58,26 @@ function formatFirebaseAuthError(err: unknown): string {
     return 'Sign-in popup was closed before finishing.';
   }
   if (msg.includes('auth/unauthorized-domain')) {
-    return 'Current preview domain needs to be added to Firebase Authorized Domains, or use guest credits + Admin dashboard.';
+    return `Domain "${getCurrentHostname()}" is not yet whitelisted in Firebase Authorized Domains for Google popup login. Use Email Sign In / Sign Up below right away, or add "${getCurrentHostname()}" in Firebase Console → Authentication → Settings → Authorized domains.`;
   }
   return msg.replace(/^Firebase:\s*/i, '').replace(/\s*\(auth\/[^)]+\)\.?/i, '');
+}
+
+function isDomainOrMethodBlockedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('auth/unauthorized-domain') ||
+    msg.includes('auth/operation-not-allowed') ||
+    msg.includes('auth/network-request-failed')
+  );
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   open,
   onClose,
   firebaseUser,
+  localUser = null,
+  onLocalUserChange,
   onAuthSuccess,
 }) => {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
@@ -62,6 +89,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
 
   if (!open) return null;
+
+  const activeUserName =
+    firebaseUser?.displayName ||
+    localUser?.displayName ||
+    firebaseUser?.email?.split('@')[0] ||
+    localUser?.email?.split('@')[0] ||
+    'Creator';
+  const activeUserEmail = firebaseUser?.email || localUser?.email || firebaseUser?.uid || localUser?.uid || '';
+  const isSignedIn = Boolean(firebaseUser || localUser);
 
   const handleGoogle = async () => {
     setBusy(true);
@@ -86,15 +122,53 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setNotice(null);
     try {
       if (mode === 'signup') {
-        const user = await signUpWithEmail(email, password, displayName);
-        onAuthSuccess?.(user);
-        setNotice(
-          'Account created! A verification link has been sent to your email so cloud history sync can activate.'
-        );
+        try {
+          const user = await signUpWithEmail(email, password, displayName);
+          onAuthSuccess?.(user);
+          setNotice(
+            'Account created! A verification link has been sent to your email so cloud history sync can activate.'
+          );
+        } catch (fbErr) {
+          if (isDomainOrMethodBlockedError(fbErr)) {
+            const res = await registerNexoraLocalAccount({
+              email: email.trim(),
+              password,
+              displayName: displayName.trim() || email.split('@')[0] || 'Creator',
+            });
+            onLocalUserChange?.(res.user);
+            onClose();
+            return;
+          }
+          throw fbErr;
+        }
       } else {
-        const user = await signInWithEmail(email, password);
-        onAuthSuccess?.(user);
-        onClose();
+        try {
+          const user = await signInWithEmail(email, password);
+          onAuthSuccess?.(user);
+          onClose();
+        } catch (fbErr) {
+          const msg = fbErr instanceof Error ? fbErr.message : String(fbErr);
+          if (
+            isDomainOrMethodBlockedError(fbErr) ||
+            msg.includes('auth/invalid-credential') ||
+            msg.includes('auth/user-not-found')
+          ) {
+            try {
+              const res = await loginNexoraLocalAccount({
+                email: email.trim(),
+                password,
+              });
+              onLocalUserChange?.(res.user);
+              onClose();
+              return;
+            } catch (localErr) {
+              if (isDomainOrMethodBlockedError(fbErr)) {
+                throw localErr;
+              }
+            }
+          }
+          throw fbErr;
+        }
       }
     } catch (err) {
       setError(formatFirebaseAuthError(err));
@@ -120,7 +194,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setBusy(true);
     setError(null);
     try {
-      await signOutFirebase();
+      if (firebaseUser) {
+        await signOutFirebase();
+      }
+      if (localUser) {
+        saveNexoraLocalUser(null);
+        onLocalUserChange?.(null);
+      }
       onClose();
     } catch (err) {
       setError(formatFirebaseAuthError(err));
@@ -140,7 +220,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-              {firebaseUser ? 'Your NEXORA Account' : 'Sign In / Create Account'}
+              {isSignedIn ? 'Your NEXORA Account' : 'Sign In / Create Account'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               Sync credits, cloud creation history, and purchases across sessions.
@@ -168,33 +248,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
-          {firebaseUser ? (
+          {isSignedIn ? (
             <div className="space-y-4">
               <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-sm font-bold text-white">
-                  {(firebaseUser.displayName || firebaseUser.email || 'U').charAt(0).toUpperCase()}
+                  {activeUserName.charAt(0).toUpperCase()}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                    {firebaseUser.displayName || 'Creator'}
+                    {activeUserName}
                   </p>
                   <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                    {firebaseUser.email || firebaseUser.uid}
+                    {activeUserEmail}
                   </p>
                 </div>
-                {firebaseUser.emailVerified ? (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                    <CheckCircle2 className="h-4 w-4" />
-                    Verified
-                  </span>
+                {firebaseUser ? (
+                  firebaseUser.emailVerified ? (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                      <CheckCircle2 className="h-4 w-4" />
+                      Verified
+                    </span>
+                  ) : (
+                    <span className="text-xs font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                      Pending Verify
+                    </span>
+                  )
                 ) : (
-                  <span className="text-xs font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap">
-                    Pending Verify
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-cyan-600 dark:text-cyan-400 whitespace-nowrap">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Active
                   </span>
                 )}
               </div>
 
-              {!firebaseUser.emailVerified && (
+              {firebaseUser && !firebaseUser.emailVerified && (
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
                   Verify your email address to enable cloud Firestore creation history sync.
                   <button
@@ -232,7 +319,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <div className="flex items-center gap-3 text-[11px] uppercase tracking-wider text-slate-400">
                 <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-                <span>or email & password</span>
+                <span>or email &amp; password</span>
                 <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
               </div>
 

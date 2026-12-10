@@ -58,9 +58,10 @@ import {
 } from '../utils/universalProjectEngine';
 import {
   autoResolveFreeSketchfabAssets,
-  consumeToolCredits,
+  consumeToolCreditsAndGetReceipt,
   directThreeJsGame,
   fetchCachedAssetGlbBuffer,
+  refundConsumeReceipt,
   streamThreeJsGame,
 } from '../utils/apiClient';
 import { getFirebaseAuth, saveCloudHistoryItem } from '../firebase';
@@ -695,8 +696,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       engine: overrideSpec?.eng ?? predictedIntent.engine,
     });
 
+    let consumeReceipt: string | null = null;
     try {
-      await consumeToolCredits('game', {
+      consumeReceipt = await consumeToolCreditsAndGetReceipt('game', {
         engine: overrideSpec?.eng ?? predictedIntent.engine,
       });
     } catch (creditErr) {
@@ -915,6 +917,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             controller.signal.aborted ||
             (aiErr instanceof Error && aiErr.name === 'AbortError')
           ) {
+            if (consumeReceipt) {
+              void refundConsumeReceipt(consumeReceipt);
+            }
             if (!overrideSpec?.promptText) {
               setPrompt(rawPrompt);
             }

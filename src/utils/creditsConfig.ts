@@ -10,6 +10,25 @@ export const APP_GEN_COST_TENTHS = 50; // 5.0 credits per app/game/website/3D ge
 export const IMAGE_GEN_COST_TENTHS = 20; // 2.0 credits per AI image generation
 export const VIDEO_GEN_COST_TENTHS = 50; // 5.0 credits per AI video generation
 
+export const MIN_PURCHASE_CREDITS = 10;
+export const MAX_PURCHASE_CREDITS = 10000;
+export const CREDIT_SLIDER_STEP = 10;
+
+export function clampPurchaseCredits(rawCredits: number): number {
+  if (!Number.isFinite(rawCredits)) return MIN_PURCHASE_CREDITS;
+  return Math.max(MIN_PURCHASE_CREDITS, Math.min(MAX_PURCHASE_CREDITS, Math.round(rawCredits)));
+}
+
+export function calculateCreditsPriceInr(credits: number): number {
+  const safeCredits = clampPurchaseCredits(credits);
+  return Math.max(2, Number(((safeCredits * 2) / 10).toFixed(2)));
+}
+
+export function formatInrAmount(amount: number): string {
+  const safe = Math.max(0, Number(amount) || 0);
+  return Number.isInteger(safe) ? String(safe) : safe.toFixed(2).replace(/\.?0+$/, '');
+}
+
 export interface CreditPack {
   id: string;
   credits: number;

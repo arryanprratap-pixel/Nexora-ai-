@@ -3,11 +3,22 @@ import {
   CheckCircle2,
   Clock,
   Coins,
+  Minus,
+  Plus,
   QrCode,
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { CREDIT_PACKS, formatCredits } from '../utils/creditsConfig';
+import {
+  calculateCreditsPriceInr,
+  clampPurchaseCredits,
+  CREDIT_PACKS,
+  CREDIT_SLIDER_STEP,
+  formatCredits,
+  formatInrAmount,
+  MAX_PURCHASE_CREDITS,
+  MIN_PURCHASE_CREDITS,
+} from '../utils/creditsConfig';
 import {
   fetchAccountStatusFromServer,
   getActiveAccountUid,
@@ -28,21 +39,27 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
   currentCreditTenths,
   initialReason,
 }) => {
-  const [selectedPackId, setSelectedPackId] = useState<string>(CREDIT_PACKS[0].id);
+  const [selectedCredits, setSelectedCredits] = useState<number>(CREDIT_PACKS[0].credits);
+  const [creditsInputText, setCreditsInputText] = useState<string>(
+    String(CREDIT_PACKS[0].credits)
+  );
   const [step, setStep] = useState<'notice' | 'scanner' | 'submitted'>('notice');
   const [confirmationId, setConfirmationId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recentPayments, setRecentPayments] = useState<PaymentRequestRecord[]>([]);
 
-  const selectedPack =
-    CREDIT_PACKS.find((p) => p.id === selectedPackId) || CREDIT_PACKS[0];
+  const clampedCredits = clampPurchaseCredits(selectedCredits);
+  const calculatedInr = calculateCreditsPriceInr(clampedCredits);
+  const priceLabel = formatInrAmount(calculatedInr);
 
   useEffect(() => {
     if (!open) return;
     setStep('notice');
     setError(null);
     setConfirmationId('');
+    setSelectedCredits(CREDIT_PACKS[0].credits);
+    setCreditsInputText(String(CREDIT_PACKS[0].credits));
     fetchAccountStatusFromServer(getActiveAccountUid())
       .then((res) => setRecentPayments(res.paymentRequests || []))
       .catch(() => {});
@@ -50,14 +67,50 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
 
   if (!open) return null;
 
+  const updateCreditsSelection = (nextRaw: number) => {
+    const clamped = clampPurchaseCredits(nextRaw);
+    setSelectedCredits(clamped);
+    setCreditsInputText(String(clamped));
+  };
+
+  const handleManualInputChange = (rawVal: string) => {
+    setCreditsInputText(rawVal);
+    if (!rawVal.trim()) return;
+    const parsed = Number(rawVal);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.max(1, Math.min(MAX_PURCHASE_CREDITS, Math.round(parsed)));
+      setSelectedCredits(clamped);
+    }
+  };
+
+  const handleManualInputBlur = () => {
+    const parsed = Number(creditsInputText);
+    const clamped = clampPurchaseCredits(
+      Number.isFinite(parsed) && creditsInputText.trim() !== '' ? parsed : MIN_PURCHASE_CREDITS
+    );
+    setSelectedCredits(clamped);
+    setCreditsInputText(String(clamped));
+  };
+
+  const handleProceedToScanner = () => {
+    const parsed = Number(creditsInputText);
+    const finalCredits = clampPurchaseCredits(
+      Number.isFinite(parsed) && creditsInputText.trim() !== '' ? parsed : selectedCredits
+    );
+    setSelectedCredits(finalCredits);
+    setCreditsInputText(String(finalCredits));
+    setError(null);
+    setStep('scanner');
+  };
+
   const handleSubmitPaid = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
     try {
       const res = await submitPaymentConfirmation({
-        creditsAmount: selectedPack.credits,
-        amountInr: selectedPack.priceInr,
+        creditsAmount: clampedCredits,
+        amountInr: calculatedInr,
         confirmationId: confirmationId.trim(),
       });
       setRecentPayments((prev) => [res.request, ...prev]);
@@ -132,16 +185,16 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
             <div className="space-y-4">
               <div>
                 <p className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Select Credit Package
+                  Quick Credit Packages
                 </p>
                 <div className="grid grid-cols-2 gap-2.5">
                   {CREDIT_PACKS.map((pack) => {
-                    const active = pack.id === selectedPackId;
+                    const active = clampedCredits === pack.credits;
                     return (
                       <button
                         key={pack.id}
                         type="button"
-                        onClick={() => setSelectedPackId(pack.id)}
+                        onClick={() => updateCreditsSelection(pack.credits)}
                         className={`rounded-xl border p-3 text-left transition-colors ${
                           active
                             ? 'border-indigo-500 bg-indigo-500/10 dark:border-cyan-400 dark:bg-cyan-500/10'
@@ -165,13 +218,109 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
                 </div>
               </div>
 
+              {/* Custom Credit Slider ("scroll side button") + Manual Numeric Input */}
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/90 p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="custom-credits-input"
+                    className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    Custom Credits ({MIN_PURCHASE_CREDITS} – {MAX_PURCHASE_CREDITS.toLocaleString()} Max)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => updateCreditsSelection(MAX_PURCHASE_CREDITS)}
+                      className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:border-cyan-400/30 dark:bg-cyan-500/10 dark:text-cyan-300"
+                    >
+                      Max ({MAX_PURCHASE_CREDITS.toLocaleString()})
+                    </button>
+                    <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                      ₹{priceLabel}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Side Decrement/Increment Buttons + Direct Manual Type Input */}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Decrease credits"
+                    disabled={clampedCredits <= MIN_PURCHASE_CREDITS}
+                    onClick={() => updateCreditsSelection(clampedCredits - CREDIT_SLIDER_STEP)}
+                    className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+
+                  <div className="relative flex-1">
+                    <input
+                      id="custom-credits-input"
+                      aria-label="Custom credit amount"
+                      type="number"
+                      inputMode="numeric"
+                      min={MIN_PURCHASE_CREDITS}
+                      max={MAX_PURCHASE_CREDITS}
+                      step={1}
+                      value={creditsInputText}
+                      onChange={(e) => handleManualInputChange(e.target.value)}
+                      onBlur={handleManualInputBlur}
+                      className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 pr-20 text-center font-display text-base font-bold text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white tabular-nums"
+                    />
+                    <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs font-medium text-slate-400">
+                      Credits
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-label="Increase credits"
+                    disabled={clampedCredits >= MAX_PURCHASE_CREDITS}
+                    onClick={() => updateCreditsSelection(clampedCredits + CREDIT_SLIDER_STEP)}
+                    className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Horizontal Credit Scroll Slider */}
+                <div className="space-y-1.5 pt-1">
+                  <input
+                    id="custom-credits-slider"
+                    aria-label="Credit slider"
+                    type="range"
+                    min={MIN_PURCHASE_CREDITS}
+                    max={MAX_PURCHASE_CREDITS}
+                    step={CREDIT_SLIDER_STEP}
+                    value={clampedCredits}
+                    onChange={(e) => updateCreditsSelection(Number(e.target.value))}
+                    className="h-2 w-full cursor-pointer accent-indigo-600 dark:accent-cyan-400"
+                  />
+                  <div className="flex items-center justify-between text-[10px] font-medium text-slate-400 tabular-nums">
+                    <span>10</span>
+                    <span>2,500</span>
+                    <span>5,000</span>
+                    <span>7,500</span>
+                    <span>10,000 Max</span>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {clampedCredits.toLocaleString()} Credits = ₹{priceLabel} ·{' '}
+                  {(clampedCredits * 10).toLocaleString()} Chats or{' '}
+                  {Math.floor(clampedCredits / 5).toLocaleString()} App/Game Builds
+                </p>
+              </div>
+
               <button
                 type="button"
-                onClick={() => setStep('scanner')}
+                onClick={handleProceedToScanner}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-95"
               >
                 <QrCode className="h-4 w-4" />
-                <span>Proceed to Pay ₹{selectedPack.priceInr} ({selectedPack.credits} Credits)</span>
+                <span>
+                  Proceed to Pay ₹{priceLabel} ({clampedCredits.toLocaleString()} Credits)
+                </span>
               </button>
             </div>
           )}
@@ -180,7 +329,7 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
             <form onSubmit={handleSubmitPaid} className="space-y-4">
               <div className="flex flex-col items-center rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
                 <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Scan QR via PhonePe / GPay / Paytm · Pay ₹{selectedPack.priceInr}
+                  Scan QR via PhonePe / GPay / Paytm · Pay ₹{priceLabel}
                 </p>
                 <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white p-2 shadow-xs">
                   <img
@@ -189,8 +338,8 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
                     className="h-56 w-56 object-contain"
                   />
                 </div>
-                <p className="mt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  Selected: {selectedPack.credits} Credits for ₹{selectedPack.priceInr}
+                <p className="mt-2.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  Selected: {clampedCredits.toLocaleString()} Credits for ₹{priceLabel}
                 </p>
               </div>
 
@@ -239,8 +388,8 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
                 <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
                   Payment Confirmation Sent to Admin
                 </h3>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                  Credit will be sent in 24 hours once Admin approves your ₹{selectedPack.priceInr} ({selectedPack.credits} Credits) request.
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                  Credit will be sent in 24 hours once Admin approves your ₹{priceLabel} ({clampedCredits.toLocaleString()} Credits) request.
                 </p>
               </div>
               <button
@@ -266,7 +415,7 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
                   >
                     <div className="min-w-0">
                       <span className="font-semibold text-slate-800 dark:text-slate-100 tabular-nums">
-                        {p.creditsAmount} Credits · ₹{p.amountInr}
+                        {p.creditsAmount.toLocaleString()} Credits · ₹{formatInrAmount(p.amountInr)}
                       </span>
                       {p.confirmationId && (
                         <span className="ml-2 font-mono text-[11px] text-slate-500">

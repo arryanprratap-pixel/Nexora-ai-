@@ -2,11 +2,13 @@ import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type Auth,
@@ -131,12 +133,31 @@ export function subscribeToAuthState(callback: (user: User | null) => void): () 
   return onAuthStateChanged(firebaseAuth, callback);
 }
 
+export async function checkGoogleRedirectResult(): Promise<User | null> {
+  try {
+    const { auth: firebaseAuth } = ensureFirebaseInitialized();
+    const res = await getRedirectResult(firebaseAuth);
+    return res?.user ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function signInWithGoogle(): Promise<User> {
   const { auth: firebaseAuth } = ensureFirebaseInitialized();
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(firebaseAuth, provider);
-  return cred.user;
+  try {
+    const cred = await signInWithPopup(firebaseAuth, provider);
+    return cred.user;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/popup-blocked') {
+      await signInWithRedirect(firebaseAuth, provider);
+      throw new Error('Redirecting to Google Sign-In...');
+    }
+    throw err;
+  }
 }
 
 export async function signUpWithEmail(

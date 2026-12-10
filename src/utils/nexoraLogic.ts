@@ -725,6 +725,16 @@ export function formatApiErrorMessage(status: number, rawMessage?: string): stri
   }
 
   if (status === 401 || status === 403 || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')) {
+    if (/vercel|<html[\s>]|<!doctype/i.test(msg)) {
+      return 'Vercel Deployment Protection blocked /api/* on this URL. Disable Vercel Authentication/Deployment Protection in your Vercel Project Settings so public users can call /api/*.';
+    }
+    if (
+      msg &&
+      !/GEMINI_API_KEY|PERMISSION_DENIED|API_KEY_INVALID|API key not valid/i.test(msg) &&
+      /admin|firebase|github|account|suspended|banned|session|token|password|authoriz|credit|uid/i.test(msg)
+    ) {
+      return msg;
+    }
     return 'Gemini API authentication failed. Please verify GEMINI_API_KEY in Settings > Secrets.';
   }
   if (status === 402 || /no credits|credit balance|insufficient_quota|payment required/i.test(msg)) {

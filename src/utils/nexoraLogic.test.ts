@@ -60,8 +60,13 @@ import {
   APP_GEN_COST_TENTHS,
   CHAT_COST_TENTHS,
   CREDIT_PACKS,
+  MAX_PURCHASE_CREDITS,
+  MIN_PURCHASE_CREDITS,
+  calculateCreditsPriceInr,
+  clampPurchaseCredits,
   formatBanStatusLabel,
   formatCredits,
+  formatInrAmount,
   getToolCreditCostTenths,
   isAccountCurrentlyBanned,
 } from './creditsConfig';
@@ -2446,7 +2451,35 @@ test('credit pricing rules enforce 5 credits per app/upgrade, 10 credits per 100
   assert.match(formatBanStatusLabel(futureBan, 'Abuse'), /suspended until/i);
   assert.match(formatBanStatusLabel(-1), /permanently suspended/i);
 });
+test('custom credit purchase clamping and INR calculation handle min, custom, and max credits cleanly', () => {
+  assert.equal(clampPurchaseCredits(0), MIN_PURCHASE_CREDITS);
+  assert.equal(clampPurchaseCredits(-50), MIN_PURCHASE_CREDITS);
+  assert.equal(clampPurchaseCredits(500), 500);
+  assert.equal(clampPurchaseCredits(999999), MAX_PURCHASE_CREDITS);
 
+  assert.equal(calculateCreditsPriceInr(10), 2);
+  assert.equal(calculateCreditsPriceInr(25), 5);
+  assert.equal(calculateCreditsPriceInr(500), 100);
+  assert.equal(calculateCreditsPriceInr(10000), 2000);
+  assert.equal(formatInrAmount(100), '100');
+  assert.equal(formatInrAmount(2.2), '2.2');
+});
 
-
-
+test('formatApiErrorMessage preserves non-Gemini authorization and Vercel protection errors', () => {
+  assert.equal(
+    formatApiErrorMessage(401, 'Admin authentication required.'),
+    'Admin authentication required.'
+  );
+  assert.equal(
+    formatApiErrorMessage(403, 'Authorization unsuccessful for this account.'),
+    'Authorization unsuccessful for this account.'
+  );
+  assert.match(
+    formatApiErrorMessage(401, '<!doctype html><title>Authentication Required - Vercel</title>'),
+    /Vercel Deployment Protection/i
+  );
+  assert.match(
+    formatApiErrorMessage(403, 'PERMISSION_DENIED: API key not valid'),
+    /Settings > Secrets/
+  );
+});
