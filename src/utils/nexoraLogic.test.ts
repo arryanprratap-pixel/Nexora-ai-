@@ -2430,8 +2430,9 @@ test('credit pricing rules enforce 5 credits per app/upgrade, 10 credits per 100
   assert.equal(CREDIT_PACKS[0].credits, 10);
   assert.equal(CREDIT_PACKS[0].priceInr, 2);
 
-  // 5 credits per app/game generation or upgrade
+  // 5 credits per app/game/video generation or upgrade
   assert.equal(getToolCreditCostTenths('game'), APP_GEN_COST_TENTHS);
+  assert.equal(getToolCreditCostTenths('video'), 50);
   assert.equal(formatCredits(APP_GEN_COST_TENTHS), '5');
 
   // 10 credits = 100 chats -> 0.1 credit per chat (1 tenth)

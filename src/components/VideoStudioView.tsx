@@ -23,8 +23,14 @@ import {
 } from '../utils/assetLibraryLogic';
 import {
   autoResolveFreeSketchfabAssets,
+  consumeToolCreditsAndGetReceipt,
   fetchCachedAssetGlbBuffer,
+  getLatestActiveAccountRecord,
+  refundConsumeReceipt,
+  subscribeAccountUpdates,
 } from '../utils/apiClient';
+import { formatCredits, getToolCreditCostTenths } from '../utils/creditsConfig';
+import { getFirebaseAuth, saveCloudHistoryItem } from '../firebase';
 import {
   saveVideoToHistory,
 } from '../utils/creationHistory';
@@ -431,6 +437,16 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [assetLibraryOpen, setAssetLibraryOpen] = useState(false);
   const [importedPropName, setImportedPropName] = useState<string | null>(null);
   const [autoAssetLabels, setAutoAssetLabels] = useState<string[]>([]);
+  const [isAccountUnlimited, setIsAccountUnlimited] = useState<boolean>(() =>
+    Boolean(getLatestActiveAccountRecord()?.isUnlimited)
+  );
+
+  useEffect(() => {
+    setIsAccountUnlimited(Boolean(getLatestActiveAccountRecord()?.isUnlimited));
+    return subscribeAccountUpdates((acct) => {
+      setIsAccountUnlimited(Boolean(acct.isUnlimited));
+    });
+  }, []);
 
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const importedPropBufferRef = useRef<ArrayBuffer | null>(null);
@@ -637,6 +653,8 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     audioEngineRef.current?.unlock();
     const startedAt = Date.now();
     const resolvedType = inferVideoFormatFromText(topic, videoType);
+    const videoCostTenths = getToolCreditCostTenths('video');
+    let consumeReceipt: string | null = null;
 
     setIsGenerating(true);
     setGenPercent(15);
@@ -646,15 +664,19 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     setCurrentTime(0);
     setGenStage(
       resolvedType === 'whiteboard_explainer'
-        ? 'Drafting zero-credit whiteboard explainer & motion cues...'
+        ? 'Drafting whiteboard explainer & motion cues...'
         : resolvedType === '2d_motion'
-          ? 'Composing zero-credit 2D parallax motion scenes...'
+          ? 'Composing 2D parallax motion scenes...'
           : resolvedType === 'cinematic_story'
             ? 'Staging cinematic lighting, chapters & camera shots...'
             : 'Directing 3D world, articulated actors & camera shots...'
     );
 
     try {
+      if (videoCostTenths > 0) {
+        consumeReceipt = await consumeToolCreditsAndGetReceipt('video');
+      }
+
       await new Promise((r) => setTimeout(r, 90));
       setGenElapsed(Math.floor((Date.now() - startedAt) / 1000));
       setGenPercent(65);
@@ -670,6 +692,17 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       });
 
       saveVideoToHistory(nextBoard);
+      const fbUser = getFirebaseAuth().currentUser;
+      if (fbUser?.emailVerified) {
+        void saveCloudHistoryItem(fbUser, {
+          id: nextBoard.id,
+          category: 'video',
+          title: nextBoard.title,
+          subtitle: `${nextBoard.scenes.length} scenes · ${nextBoard.style}`,
+          prompt: topic.trim().slice(0, 2000),
+          summary: nextBoard.scenes.map((s) => s.title).join(' -> ').slice(0, 2000),
+        });
+      }
       setStoryboard(nextBoard);
       lastAudioSceneRef.current = null;
       autoGlbAssetsRef.current = [];
@@ -721,6 +754,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       setCurrentTime(0);
       setIsPlaying(true);
     } catch (err) {
+      if (consumeReceipt) {
+        void refundConsumeReceipt(consumeReceipt);
+      }
       setError(err instanceof Error ? err.message : 'Failed to create animated video.');
       setGenPercent(0);
       setGenStage('');
@@ -863,7 +899,12 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               AI Video Studio
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              100% free, zero-credit 3D/2D cinema animation with articulated characters, dynamic cameras, Web Speech voiceover & WebM export.
+              AI 3D/2D cinema animation with articulated characters, dynamic cameras, Web Speech voiceover &amp; WebM export ·{' '}
+              <span className="font-semibold text-amber-600 dark:text-amber-400">
+                {isAccountUnlimited
+                  ? 'Unlimited (0 Cr)'
+                  : `${formatCredits(getToolCreditCostTenths('video'))} Credits / generation`}
+              </span>
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -898,15 +939,17 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             onSubmit={handleGenerate}
             className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#101726] lg:col-span-4"
           >
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">
-              <div className="flex items-center justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-amber-700 dark:text-amber-300">
                 <span>NEXORA 3D Cinema Engine</span>
-                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px]">
-                  Zero-Credit · Free
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px]">
+                  {isAccountUnlimited
+                    ? 'Unlimited · 0 Cr'
+                    : `${formatCredits(getToolCreditCostTenths('video'))} Credits / Gen`}
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
-                Runs 100% locally in your browser with real-time 3D rendering, native voice synthesis & unlimited exports.
+                Real-time 3D/2D cinema rendering, native voice synthesis &amp; unlimited WebM exports.
               </p>
             </div>
 
@@ -1228,7 +1271,12 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               ) : (
                 <>
                   <Film className="h-4 w-4" />
-                  <span>Generate Video</span>
+                  <span>
+                    Generate Video ·{' '}
+                    {isAccountUnlimited
+                      ? 'Unlimited (0 Cr)'
+                      : `${formatCredits(getToolCreditCostTenths('video'))} Cr`}
+                  </span>
                 </>
               )}
             </button>
