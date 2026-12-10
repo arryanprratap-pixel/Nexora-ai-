@@ -65,10 +65,13 @@ import {
   calculateCreditsPriceInr,
   clampPurchaseCredits,
   formatBanStatusLabel,
+  formatCreditBalanceLabel,
   formatCredits,
   formatInrAmount,
   getToolCreditCostTenths,
   isAccountCurrentlyBanned,
+  isUnlimitedCreditEmail,
+  UNLIMITED_CREDIT_EMAILS,
 } from './creditsConfig';
 import {
   buildEngineWebPreviewHtml,
@@ -2482,4 +2485,18 @@ test('formatApiErrorMessage preserves non-Gemini authorization and Vercel protec
     formatApiErrorMessage(403, 'PERMISSION_DENIED: API key not valid'),
     /Settings > Secrets/
   );
+});
+
+test('unlimited owner account rules recognize arryanprratap@gmail.com and format Unlimited labels cleanly', () => {
+  assert.ok(UNLIMITED_CREDIT_EMAILS.includes('arryanprratap@gmail.com'));
+  assert.equal(isUnlimitedCreditEmail('arryanprratap@gmail.com'), true);
+  assert.equal(isUnlimitedCreditEmail('  ARRYANPRRATAP@GMAIL.COM  '), true);
+  assert.equal(isUnlimitedCreditEmail('someone@gmail.com'), false);
+  assert.equal(isUnlimitedCreditEmail(''), false);
+  assert.equal(isUnlimitedCreditEmail(null), false);
+
+  assert.equal(formatCreditBalanceLabel(150, true), 'Unlimited');
+  assert.equal(formatCreditBalanceLabel(0, true), 'Unlimited');
+  assert.equal(formatCreditBalanceLabel(150, false), '15');
+  assert.equal(formatCreditBalanceLabel(149), '14.9');
 });

@@ -31,7 +31,10 @@ import {
   syncUserProfileDoc,
   testConnection,
 } from './firebase';
-import { formatCredits, STARTER_CREDIT_TENTHS } from './utils/creditsConfig';
+import {
+  formatCreditBalanceLabel,
+  STARTER_CREDIT_TENTHS,
+} from './utils/creditsConfig';
 import {
   consumeToolCreditsAndGetReceipt,
   fetchProviders,
@@ -179,7 +182,7 @@ export default function App() {
           guestUidToMerge: guestUid,
         }).catch(() => {});
         if (user.emailVerified) {
-          void syncUserProfileDoc(user);
+          void syncUserProfileDoc(user).catch(() => {});
         }
       } else {
         const savedLocal = loadSavedNexoraLocalUser();
@@ -472,6 +475,7 @@ export default function App() {
         }}
         onOpenAuth={() => setAuthModalOpen(true)}
         creditTenths={accountRecord?.creditTenths ?? STARTER_CREDIT_TENTHS}
+        isUnlimited={Boolean(accountRecord?.isUnlimited)}
         signedInEmail={firebaseUser?.email || localUser?.email || null}
         profile={settings.profile}
         mobileOpen={mobileSidebarOpen}
@@ -514,8 +518,16 @@ export default function App() {
               className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-500/20 dark:text-amber-300 whitespace-nowrap tabular-nums"
             >
               <Coins className="h-3.5 w-3.5 shrink-0" />
-              <span>{formatCredits(accountRecord?.creditTenths ?? STARTER_CREDIT_TENTHS)} Cr</span>
-              <span className="hidden sm:inline opacity-80">· Buy</span>
+              <span>
+                {formatCreditBalanceLabel(
+                  accountRecord?.creditTenths ?? STARTER_CREDIT_TENTHS,
+                  accountRecord?.isUnlimited
+                )}{' '}
+                Cr
+              </span>
+              {!accountRecord?.isUnlimited && (
+                <span className="hidden sm:inline opacity-80">· Buy</span>
+              )}
             </button>
 
             <button
@@ -768,6 +780,7 @@ export default function App() {
         open={buyCreditsOpen}
         onClose={() => setBuyCreditsOpen(false)}
         currentCreditTenths={accountRecord?.creditTenths ?? STARTER_CREDIT_TENTHS}
+        isUnlimited={Boolean(accountRecord?.isUnlimited)}
         initialReason={buyCreditsReason}
       />
 

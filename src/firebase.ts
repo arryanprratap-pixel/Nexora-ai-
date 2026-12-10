@@ -18,6 +18,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
@@ -218,7 +219,7 @@ export async function syncUserProfileDoc(user: User): Promise<void> {
   const path = `users/${user.uid}`;
   try {
     const userRef = doc(firestore, 'users', user.uid);
-    const snap = await getDocFromServer(userRef).catch(() => null);
+    const snap = await getDoc(userRef).catch(() => null);
     const baseData: Record<string, unknown> = {
       uid: user.uid,
       email: (user.email || `${user.uid}@nexora.local`).slice(0, 160),
@@ -261,18 +262,27 @@ export async function saveCloudHistoryItem(
   try {
     await syncUserProfileDoc(user);
     const itemRef = doc(firestore, 'users', user.uid, 'history', safeId);
-    await setDoc(itemRef, {
-      id: safeId,
-      ownerId: user.uid,
-      category: item.category,
+    const existingSnap = await getDoc(itemRef).catch(() => null);
+    const mutableFields: Record<string, unknown> = {
       title: (item.title || 'Untitled').slice(0, 160),
       subtitle: (item.subtitle || 'Saved creation').slice(0, 240),
       ...(item.prompt ? { prompt: item.prompt.slice(0, 4000) } : {}),
       ...(item.engine ? { engine: item.engine.slice(0, 40) } : {}),
       ...(item.summary ? { summary: item.summary.slice(0, 4000) } : {}),
-      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+
+    if (!existingSnap || !existingSnap.exists()) {
+      await setDoc(itemRef, {
+        id: safeId,
+        ownerId: user.uid,
+        category: item.category,
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(itemRef, mutableFields, { merge: true });
+    }
   } catch (err) {
     console.warn('Cloud history save skipped:', path, err);
   }

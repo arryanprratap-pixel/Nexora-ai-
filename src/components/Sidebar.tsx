@@ -24,7 +24,7 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import { formatCredits } from '../utils/creditsConfig';
+import { formatCreditBalanceLabel } from '../utils/creditsConfig';
 import { NEXORA_EMBLEM_URL } from '../utils/nexoraLogic';
 import type { ChatSession, ToolId, UserProfile } from '../types/nexora';
 
@@ -66,6 +66,7 @@ interface SidebarProps {
   onOpenBuyCredits?: () => void;
   onOpenAuth?: () => void;
   creditTenths?: number;
+  isUnlimited?: boolean;
   signedInEmail?: string | null;
   profile: UserProfile;
   mobileOpen: boolean;
@@ -84,6 +85,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenBuyCredits,
   onOpenAuth,
   creditTenths = 150,
+  isUnlimited = false,
   signedInEmail,
   profile,
   mobileOpen,
@@ -232,23 +234,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Coins className="h-4 w-4 shrink-0 text-amber-500" />
               <div className="min-w-0">
                 <p className="text-xs font-bold text-slate-900 dark:text-white tabular-nums truncate">
-                  {formatCredits(creditTenths)} Credits
+                  {formatCreditBalanceLabel(creditTenths, isUnlimited)} Credits
                 </p>
                 <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                  10 Credits · ₹2
+                  {isUnlimited ? 'Owner Unlimited Access' : '10 Credits · ₹2'}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenBuyCredits();
-                onCloseMobile();
-              }}
-              className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400 whitespace-nowrap shrink-0"
-            >
-              Purchase
-            </button>
+            {!isUnlimited && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenBuyCredits();
+                  onCloseMobile();
+                }}
+                className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400 whitespace-nowrap shrink-0"
+              >
+                Purchase
+              </button>
+            )}
           </div>
         )}
 

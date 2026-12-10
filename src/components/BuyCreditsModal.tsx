@@ -30,6 +30,7 @@ interface BuyCreditsModalProps {
   open: boolean;
   onClose: () => void;
   currentCreditTenths: number;
+  isUnlimited?: boolean;
   initialReason?: string | null;
 }
 
@@ -37,6 +38,7 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
   open,
   onClose,
   currentCreditTenths,
+  isUnlimited = false,
   initialReason,
 }) => {
   const [selectedCredits, setSelectedCredits] = useState<number>(CREDIT_PACKS[0].credits);
@@ -143,7 +145,10 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
                 Purchase Credits · 10 Credits = ₹2
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                Current Balance: {formatCredits(currentCreditTenths)} Credits
+                Current Balance:{' '}
+                {isUnlimited
+                  ? 'Unlimited Credits (Owner Privilege)'
+                  : `${formatCredits(currentCreditTenths)} Credits`}
               </p>
             </div>
           </div>
@@ -158,6 +163,12 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
         </div>
 
         <div className="space-y-4 p-5">
+          {isUnlimited && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
+              Unlimited Owner Credits active — every AI model, chat, image, video, and 3D build runs with zero credit deduction.
+            </div>
+          )}
+
           {initialReason && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
               {initialReason}

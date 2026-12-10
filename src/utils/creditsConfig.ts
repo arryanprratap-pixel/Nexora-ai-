@@ -94,12 +94,29 @@ export function getToolCreditCostTenths(
   return CHAT_COST_TENTHS;
 }
 
+export const UNLIMITED_CREDIT_EMAILS = ['arryanprratap@gmail.com'] as const;
+
+export function isUnlimitedCreditEmail(email?: string | null): boolean {
+  if (typeof email !== 'string') return false;
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  return (UNLIMITED_CREDIT_EMAILS as readonly string[]).includes(normalized);
+}
+
 export function formatCredits(creditTenths: number): string {
   const safe = Math.max(0, Math.round(Number(creditTenths) || 0));
   if (safe % 10 === 0) {
     return String(safe / 10);
   }
   return (safe / 10).toFixed(1);
+}
+
+export function formatCreditBalanceLabel(
+  creditTenths: number,
+  isUnlimited?: boolean
+): string {
+  if (isUnlimited) return 'Unlimited';
+  return formatCredits(creditTenths);
 }
 
 export function isAccountCurrentlyBanned(

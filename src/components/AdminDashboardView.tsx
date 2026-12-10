@@ -17,12 +17,13 @@ import {
   adminLoginOnServer,
   adminResolvePaymentOnServer,
   adminSendCreditsOnServer,
+  adminSetUnlimitedOnServer,
   adminSetUserBanOnServer,
   fetchAdminOverview,
 } from '../utils/apiClient';
 import {
   formatBanStatusLabel,
-  formatCredits,
+  formatCreditBalanceLabel,
   isAccountCurrentlyBanned,
 } from '../utils/creditsConfig';
 import type {
@@ -190,6 +191,25 @@ export const AdminDashboardView: React.FC = () => {
       await loadOverview(adminToken);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to unban user.');
+    }
+  };
+
+  const handleToggleUnlimited = async (user: AccountCreditRecord) => {
+    setActionError(null);
+    setActionNotice(null);
+    const nextUnlimited = !user.isUnlimited;
+    try {
+      await adminSetUnlimitedOnServer(adminToken, user.uid, nextUnlimited);
+      setActionNotice(
+        nextUnlimited
+          ? `Granted Unlimited Credits to ${user.displayName} (${user.email}).`
+          : `Reverted ${user.displayName} (${user.email}) to standard credit balance.`
+      );
+      await loadOverview(adminToken);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to update unlimited credit status.'
+      );
     }
   };
 
@@ -485,7 +505,10 @@ export const AdminDashboardView: React.FC = () => {
                         )}
                       </div>
                       <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                        Balance: <strong className="text-emerald-600 dark:text-emerald-400">{formatCredits(u.creditTenths)} Credits</strong>
+                        Balance:{' '}
+                        <strong className="text-emerald-600 dark:text-emerald-400">
+                          {formatCreditBalanceLabel(u.creditTenths, u.isUnlimited)} Credits
+                        </strong>
                         {' · '}Chats: {u.totalChatsUsed} · Apps/Games: {u.totalAppsBuilt}
                       </p>
                       <p className="font-mono text-[11px] text-slate-400 truncate">
@@ -497,6 +520,18 @@ export const AdminDashboardView: React.FC = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleUnlimited(u)}
+                        className={`rounded-xl border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                          u.isUnlimited
+                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {u.isUnlimited ? '∞ Unlimited (On)' : 'Grant Unlimited'}
+                      </button>
+
                       <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-900">
                         <input
                           type="number"

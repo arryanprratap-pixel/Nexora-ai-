@@ -10,6 +10,7 @@ import {
   formatCredits,
   getToolCreditCostTenths,
   isAccountCurrentlyBanned,
+  isUnlimitedCreditEmail,
   MAX_PURCHASE_CREDITS,
   MIN_PURCHASE_CREDITS,
   STARTER_CREDIT_TENTHS,
@@ -212,6 +213,7 @@ function signLedgerSnapshot(account: AccountCreditRecord): string {
     typ: 'ledger_v1',
     uid: account.uid,
     creditTenths: account.creditTenths,
+    isUnlimited: Boolean(account.isUnlimited),
     banUntil: account.banUntil ?? null,
     banReason: account.banReason || '',
     totalChatsUsed: account.totalChatsUsed || 0,
@@ -229,6 +231,7 @@ function tryRestoreAccountFromSnapshot(
     typ?: string;
     uid?: string;
     creditTenths?: number;
+    isUnlimited?: boolean;
     banUntil?: number | null;
     banReason?: string;
     totalChatsUsed?: number;
@@ -252,6 +255,7 @@ function tryRestoreAccountFromSnapshot(
     displayName: existing?.displayName || (expectedUid.startsWith('guest_') ? 'Guest Creator' : 'NEXORA Creator'),
     ...(existing?.photoURL ? { photoURL: existing.photoURL } : {}),
     creditTenths: Math.max(0, Math.round(Number(parsed.creditTenths) || 0)),
+    ...(parsed.isUnlimited ? { isUnlimited: true } : {}),
     banUntil: parsed.banUntil ?? null,
     ...(parsed.banReason ? { banReason: parsed.banReason } : {}),
     totalChatsUsed: Math.max(0, Math.round(Number(parsed.totalChatsUsed) || 0)),
@@ -317,9 +321,16 @@ async function getFirebasePublicCerts(): Promise<Record<string, string> | null> 
 async function verifyFirebaseIdTokenIfProvided(
   idToken: string | undefined,
   expectedUid: string
-): Promise<{ ok: boolean; email?: string; displayName?: string; photoURL?: string }> {
+): Promise<{
+  ok: boolean;
+  verifiedByAuthority?: boolean;
+  emailVerified?: boolean;
+  email?: string;
+  displayName?: string;
+  photoURL?: string;
+}> {
   if (!idToken || !idToken.trim()) {
-    return { ok: true };
+    return { ok: true, verifiedByAuthority: false };
   }
   const token = idToken.trim();
   const segments = token.split('.');
@@ -339,6 +350,7 @@ async function verifyFirebaseIdTokenIfProvided(
       user_id?: string;
       exp?: number;
       email?: string;
+      email_verified?: boolean;
       name?: string;
       picture?: string;
     };
@@ -368,6 +380,8 @@ async function verifyFirebaseIdTokenIfProvided(
         }
         return {
           ok: true,
+          verifiedByAuthority: true,
+          emailVerified: Boolean(payload.email_verified),
           email: payload.email,
           displayName: payload.name,
           photoURL: payload.picture,
@@ -392,6 +406,7 @@ async function verifyFirebaseIdTokenIfProvided(
           users?: Array<{
             localId?: string;
             email?: string;
+            emailVerified?: boolean;
             displayName?: string;
             photoUrl?: string;
           }>;
@@ -402,6 +417,8 @@ async function verifyFirebaseIdTokenIfProvided(
         }
         return {
           ok: true,
+          verifiedByAuthority: true,
+          emailVerified: Boolean(user.emailVerified ?? payload.email_verified),
           email: user.email || payload.email,
           displayName: user.displayName || payload.name,
           photoURL: user.photoUrl || payload.picture,
@@ -411,19 +428,22 @@ async function verifyFirebaseIdTokenIfProvided(
 
     return {
       ok: true,
+      verifiedByAuthority: false,
+      emailVerified: false,
       email: payload.email,
       displayName: payload.name,
       photoURL: payload.picture,
     };
   } catch {
-    return { ok: true };
+    return { ok: true, verifiedByAuthority: false, emailVerified: false };
   }
 }
 
 function getOrCreateAccount(
   uid: string,
   meta?: { email?: string; displayName?: string; photoURL?: string },
-  snapshotToken?: string
+  snapshotToken?: string,
+  options?: { verifiedUnlimited?: boolean }
 ): AccountCreditRecord {
   if (snapshotToken) {
     tryRestoreAccountFromSnapshot(snapshotToken, uid);
@@ -446,6 +466,10 @@ function getOrCreateAccount(
     }
     if (meta?.photoURL && meta.photoURL.trim() && meta.photoURL !== existing.photoURL) {
       existing.photoURL = meta.photoURL.trim().slice(0, 512);
+      changed = true;
+    }
+    if (options?.verifiedUnlimited && !existing.isUnlimited) {
+      existing.isUnlimited = true;
       changed = true;
     }
     if (
@@ -474,6 +498,7 @@ function getOrCreateAccount(
       (uid.startsWith('guest_') ? 'Guest Creator' : 'NEXORA Creator'),
     ...(meta?.photoURL ? { photoURL: meta.photoURL.trim().slice(0, 512) } : {}),
     creditTenths: STARTER_CREDIT_TENTHS,
+    ...(options?.verifiedUnlimited ? { isUnlimited: true } : {}),
     banUntil: null,
     totalChatsUsed: 0,
     totalAppsBuilt: 0,
@@ -632,6 +657,12 @@ export function registerCreditAndAdminRoutes(app: Express): void {
         (typeof body.ledgerToken === 'string' ? body.ledgerToken : undefined) ||
         (typeof req.headers['x-nexora-ledger'] === 'string' ? req.headers['x-nexora-ledger'] : undefined);
 
+      const verifiedUnlimited = Boolean(
+        verified.verifiedByAuthority &&
+          verified.emailVerified &&
+          isUnlimitedCreditEmail(verified.email)
+      );
+
       const account = getOrCreateAccount(
         uid,
         {
@@ -642,7 +673,8 @@ export function registerCreditAndAdminRoutes(app: Express): void {
           photoURL:
             verified.photoURL || (typeof body.photoURL === 'string' ? body.photoURL : undefined),
         },
-        snapshotToken
+        snapshotToken,
+        { verifiedUnlimited }
       );
 
       const guestUid = sanitizeUid(body.guestUidToMerge);
@@ -751,6 +783,26 @@ export function registerCreditAndAdminRoutes(app: Express): void {
     }
 
     const costTenths = getToolCreditCostTenths(tool, { engine });
+    if (account.isUnlimited) {
+      if (costTenths > 0) {
+        if (tool === 'game') {
+          account.totalAppsBuilt += 1;
+        } else {
+          account.totalChatsUsed += 1;
+        }
+        account.updatedAt = Date.now();
+        persistStore();
+      }
+      res.json({
+        ok: true,
+        deductedTenths: 0,
+        isUnlimited: true,
+        account,
+        ledgerToken: signLedgerSnapshot(account),
+      });
+      return;
+    }
+
     if (costTenths === 0) {
       res.json({
         ok: true,
@@ -1093,6 +1145,26 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       ledgerToken: signLedgerSnapshot(account),
       isBanned: isAccountCurrentlyBanned(account.banUntil),
       banMessage: formatBanStatusLabel(account.banUntil, account.banReason),
+    });
+  });
+
+  // 10. Admin Grant / Revoke Unlimited Credits for any verified/owner account
+  app.post('/api/admin/users/:uid/unlimited', requireAdminAuth, (req, res) => {
+    const uid = sanitizeUid(req.params.uid);
+    if (!uid) {
+      res.status(400).json({ error: 'Valid uid is required.' });
+      return;
+    }
+    const body = (req.body || {}) as { isUnlimited?: unknown };
+    const account = getOrCreateAccount(uid);
+    account.isUnlimited = body.isUnlimited !== false;
+    account.updatedAt = Date.now();
+    persistStore();
+
+    res.json({
+      ok: true,
+      account,
+      ledgerToken: signLedgerSnapshot(account),
     });
   });
 }

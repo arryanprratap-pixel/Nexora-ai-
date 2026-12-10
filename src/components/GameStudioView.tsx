@@ -61,6 +61,7 @@ import {
   consumeToolCreditsAndGetReceipt,
   directThreeJsGame,
   fetchCachedAssetGlbBuffer,
+  getLatestActiveAccountRecord,
   refundConsumeReceipt,
   streamThreeJsGame,
 } from '../utils/apiClient';
@@ -780,6 +781,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             controller.signal.aborted ||
             (dirErr instanceof Error && dirErr.name === 'AbortError')
           ) {
+            if (consumeReceipt) {
+              void refundConsumeReceipt(consumeReceipt);
+            }
             if (!overrideSpec?.promptText) {
               setPrompt(rawPrompt);
             }
@@ -951,10 +955,13 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
       const elapsedSec = ((Date.now() - startMs) / 1000).toFixed(1);
       const now = Date.now();
+      const isAccountUnlimited = Boolean(getLatestActiveAccountRecord()?.isUnlimited);
       const creditsLabel =
         creditCostTenths === 0
           ? '0 Credits (Blender Free)'
-          : `${formatCredits(creditCostTenths)} Credits used`;
+          : isAccountUnlimited
+            ? '0 Credits (Unlimited)'
+            : `${formatCredits(creditCostTenths)} Credits used`;
 
       const highlights: string[] = [
         baseProject

@@ -812,6 +812,7 @@ export interface ClientAccountSessionState {
   email: string;
   displayName: string;
   creditTenths: number;
+  isUnlimited?: boolean;
   isBanned: boolean;
   banMessage: string;
   banUntil: number | null;
@@ -831,6 +832,7 @@ let activeClientIdentity: {
 } = {
   uid: typeof window !== 'undefined' ? getOrCreateGuestUid() : 'guest_nexora_browser',
 };
+let latestActiveAccountRecord: import('../types/nexora').AccountCreditRecord | null = null;
 
 export function setActiveAccountIdentity(identity: {
   uid: string;
@@ -845,6 +847,10 @@ export function getActiveAccountUid(): string {
   return activeClientIdentity.uid || getOrCreateGuestUid();
 }
 
+export function getLatestActiveAccountRecord(): import('../types/nexora').AccountCreditRecord | null {
+  return latestActiveAccountRecord;
+}
+
 export function subscribeAccountUpdates(listener: AccountSyncListener): () => void {
   accountListeners.add(listener);
   return () => {
@@ -853,6 +859,7 @@ export function subscribeAccountUpdates(listener: AccountSyncListener): () => vo
 }
 
 export function emitAccountUpdate(account: import('../types/nexora').AccountCreditRecord): void {
+  latestActiveAccountRecord = account;
   accountListeners.forEach((fn) => fn(account));
 }
 
@@ -1014,10 +1021,21 @@ export async function fetchAccountStatusFromServer(uid: string): Promise<{
   const resp = await fetch(`/api/account/status?uid=${encodeURIComponent(uid)}`, {
     headers: ledgerToken ? { 'x-nexora-ledger': ledgerToken } : undefined,
   });
-  if (!resp.ok) {
-    throw new Error('Could not load account credit balance.');
+  const rawText = await resp.text().catch(() => '');
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+  } catch {
+    parsed = {};
   }
-  const data = (await resp.json()) as {
+  if (!resp.ok) {
+    const errMsg =
+      (typeof parsed.error === 'string' && parsed.error) ||
+      (typeof parsed.message === 'string' && parsed.message) ||
+      rawText;
+    throw new Error(formatApiErrorMessage(resp.status, errMsg || 'Could not load account credit balance.'));
+  }
+  const data = parsed as {
     account: import('../types/nexora').AccountCreditRecord;
     ledgerToken?: string;
     isBanned: boolean;
@@ -1224,8 +1242,10 @@ export async function fetchAdminOverview(token: string): Promise<{
   const resp = await fetch('/api/admin/overview', {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const data = (await resp.json().catch(() => ({}))) as {
+  const rawText = await resp.text().catch(() => '');
+  let data: {
     error?: string;
+    message?: string;
     users?: import('../types/nexora').AccountCreditRecord[];
     paymentRequests?: import('../types/nexora').PaymentRequestRecord[];
     stats?: {
@@ -1234,9 +1254,19 @@ export async function fetchAdminOverview(token: string): Promise<{
       bannedUsers: number;
       totalCreditsInSystem: number;
     };
-  };
+  } = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+  } catch {
+    data = {};
+  }
   if (!resp.ok) {
-    throw new Error(data.error || 'Admin session expired. Please sign in again.');
+    const errMsg = data.error || data.message || rawText;
+    throw new Error(
+      errMsg
+        ? formatApiErrorMessage(resp.status, errMsg)
+        : 'Admin session expired. Please sign in again.'
+    );
   }
   return {
     users: data.users || [],
@@ -1262,14 +1292,23 @@ export async function adminSendCreditsOnServer(
     },
     body: JSON.stringify(params),
   });
-  const data = (await resp.json().catch(() => ({}))) as {
+  const rawText = await resp.text().catch(() => '');
+  let data: {
     error?: string;
+    message?: string;
     ok?: boolean;
+    ledgerToken?: string;
     account?: import('../types/nexora').AccountCreditRecord;
-  };
-  if (!resp.ok || !data.account) {
-    throw new Error(data.error || 'Failed to send credits.');
+  } = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+  } catch {
+    data = {};
   }
+  if (!resp.ok || !data.account) {
+    throw new Error(formatApiErrorMessage(resp.status, data.error || data.message || rawText || 'Failed to send credits.'));
+  }
+  saveLedgerToken(data.account.uid, data.ledgerToken);
   if (data.account.uid === getActiveAccountUid()) {
     emitAccountUpdate(data.account);
   }
@@ -1293,17 +1332,28 @@ export async function adminResolvePaymentOnServer(
     },
     body: JSON.stringify(params),
   });
-  const data = (await resp.json().catch(() => ({}))) as {
+  const rawText = await resp.text().catch(() => '');
+  let data: {
     error?: string;
+    message?: string;
     ok?: boolean;
+    ledgerToken?: string;
     request?: import('../types/nexora').PaymentRequestRecord;
     account?: import('../types/nexora').AccountCreditRecord | null;
-  };
-  if (!resp.ok || !data.request) {
-    throw new Error(data.error || 'Failed to resolve payment request.');
+  } = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+  } catch {
+    data = {};
   }
-  if (data.account && data.account.uid === getActiveAccountUid()) {
-    emitAccountUpdate(data.account);
+  if (!resp.ok || !data.request) {
+    throw new Error(formatApiErrorMessage(resp.status, data.error || data.message || rawText || 'Failed to resolve payment request.'));
+  }
+  if (data.account) {
+    saveLedgerToken(data.account.uid, data.ledgerToken);
+    if (data.account.uid === getActiveAccountUid()) {
+      emitAccountUpdate(data.account);
+    }
   }
   return { ok: true, request: data.request, account: data.account || null };
 }
@@ -1324,14 +1374,62 @@ export async function adminSetUserBanOnServer(
     },
     body: JSON.stringify(params),
   });
-  const data = (await resp.json().catch(() => ({}))) as {
+  const rawText = await resp.text().catch(() => '');
+  let data: {
     error?: string;
+    message?: string;
     ok?: boolean;
+    ledgerToken?: string;
     account?: import('../types/nexora').AccountCreditRecord;
-  };
-  if (!resp.ok || !data.account) {
-    throw new Error(data.error || 'Failed to update suspension status.');
+  } = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+  } catch {
+    data = {};
   }
+  if (!resp.ok || !data.account) {
+    throw new Error(formatApiErrorMessage(resp.status, data.error || data.message || rawText || 'Failed to update suspension status.'));
+  }
+  saveLedgerToken(data.account.uid, data.ledgerToken);
+  if (data.account.uid === getActiveAccountUid()) {
+    emitAccountUpdate(data.account);
+  }
+  return { ok: true, account: data.account };
+}
+
+export async function adminSetUnlimitedOnServer(
+  token: string,
+  uid: string,
+  isUnlimited: boolean
+): Promise<{
+  ok: boolean;
+  account: import('../types/nexora').AccountCreditRecord;
+}> {
+  const resp = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/unlimited`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ isUnlimited }),
+  });
+  const rawText = await resp.text().catch(() => '');
+  let data: {
+    error?: string;
+    message?: string;
+    ok?: boolean;
+    ledgerToken?: string;
+    account?: import('../types/nexora').AccountCreditRecord;
+  } = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+  } catch {
+    data = {};
+  }
+  if (!resp.ok || !data.account) {
+    throw new Error(formatApiErrorMessage(resp.status, data.error || data.message || rawText || 'Failed to update unlimited status.'));
+  }
+  saveLedgerToken(data.account.uid, data.ledgerToken);
   if (data.account.uid === getActiveAccountUid()) {
     emitAccountUpdate(data.account);
   }

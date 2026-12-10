@@ -23,6 +23,7 @@ export interface AccountCreditRecord {
   displayName: string;
   photoURL?: string;
   creditTenths: number;
+  isUnlimited?: boolean;
   banUntil: number | null; // null = active, -1 = permanent, >0 = epoch ms expiry
   banReason?: string;
   totalChatsUsed: number;
