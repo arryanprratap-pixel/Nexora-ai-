@@ -1,24 +1,6 @@
-let cachedApp = null;
-let loadError = null;
+import { app } from './_serverBundle.mjs';
 
-function getExpressApp() {
-  if (cachedApp) return cachedApp;
-  if (loadError) throw loadError;
-  try {
-    const mod = require('./_serverBundle.cjs');
-    const resolved = mod && mod.app ? mod.app : mod && mod.default ? mod.default : null;
-    if (typeof resolved !== 'function') {
-      throw new Error('Bundled Express application export was not found.');
-    }
-    cachedApp = resolved;
-    return cachedApp;
-  } catch (err) {
-    loadError = err instanceof Error ? err : new Error(String(err));
-    throw loadError;
-  }
-}
-
-module.exports = async function handler(req, res) {
+export default async function handler(req, res) {
   try {
     const rawUrl = req.url || '/';
     const parsed = new URL(rawUrl, 'http://localhost');
@@ -33,8 +15,6 @@ module.exports = async function handler(req, res) {
       req.url = targetUrl;
       req.originalUrl = targetUrl;
     }
-
-    const app = getExpressApp();
 
     await new Promise((resolve) => {
       let settled = false;
@@ -68,9 +48,9 @@ module.exports = async function handler(req, res) {
       res.setHeader('Content-Type', 'application/json');
       res.end(
         JSON.stringify({
-          error: err instanceof Error ? err.message : 'Serverless API initialization failed.',
+          error: err instanceof Error ? err.message : 'Serverless API dispatch failed.',
         })
       );
     }
   }
-};
+}

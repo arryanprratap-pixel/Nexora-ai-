@@ -1,41 +1,8 @@
-var __create = Object.create;
-var __defProp = Object.defineProperty;
-var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
-var __getOwnPropNames = Object.getOwnPropertyNames;
-var __getProtoOf = Object.getPrototypeOf;
-var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
-};
-var __copyProps = (to, from, except, desc) => {
-  if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
-  }
-  return to;
-};
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
-  // If the importer is in node compatibility mode or this is not an ESM
-  // file that has been converted to a CommonJS file using a Babel-
-  // compatible transform (i.e. "__esModule" has not been set), then set
-  // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
-  mod
-));
-var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
-
 // serverApp.ts
-var serverApp_exports = {};
-__export(serverApp_exports, {
-  app: () => app
-});
-module.exports = __toCommonJS(serverApp_exports);
-var import_config = require("dotenv/config");
-var import_node_crypto2 = __toESM(require("node:crypto"), 1);
-var import_express = __toESM(require("express"), 1);
-var import_genai = require("@google/genai");
+import "dotenv/config";
+import crypto2 from "node:crypto";
+import express from "express";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
 // src/utils/nexoraLogic.ts
 var AI_MODEL_CATALOG = [
@@ -13804,10 +13771,10 @@ function scoreSketchfabCandidateForSlot(item, query, slot) {
 }
 
 // serverLedger.ts
-var import_node_crypto = __toESM(require("node:crypto"), 1);
-var import_node_fs = __toESM(require("node:fs"), 1);
-var import_node_os = __toESM(require("node:os"), 1);
-var import_node_path = __toESM(require("node:path"), 1);
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 // src/utils/creditsConfig.ts
 var STARTER_CREDIT_TENTHS = 150;
@@ -13880,13 +13847,13 @@ function formatBanStatusLabel(banUntil, banReason, nowMs = Date.now()) {
 // serverLedger.ts
 function loadFirebaseConfig() {
   const candidates = [
-    import_node_path.default.resolve(process.cwd(), "firebase-applet-config.json"),
-    ...typeof __dirname === "string" ? [import_node_path.default.resolve(__dirname, "firebase-applet-config.json")] : []
+    path.resolve(process.cwd(), "firebase-applet-config.json"),
+    ...typeof __dirname === "string" ? [path.resolve(__dirname, "firebase-applet-config.json")] : []
   ];
   for (const candidate of candidates) {
     try {
-      if (import_node_fs.default.existsSync(candidate)) {
-        const parsed = JSON.parse(import_node_fs.default.readFileSync(candidate, "utf8"));
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, "utf8"));
         return parsed || {};
       }
     } catch {
@@ -13902,20 +13869,20 @@ function resolveStoreDir() {
   const cwd = process.cwd();
   if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
     try {
-      import_node_fs.default.accessSync(cwd, import_node_fs.default.constants.W_OK);
+      fs.accessSync(cwd, fs.constants.W_OK);
       return cwd;
     } catch {
     }
   }
-  return import_node_os.default.tmpdir();
+  return os.tmpdir();
 }
 var STORE_DIR = resolveStoreDir();
-var STORE_PATH = import_node_path.default.join(STORE_DIR, ".nexora-store.json");
-var TEMP_STORE_PATH = import_node_path.default.join(STORE_DIR, ".nexora-store.json.tmp");
+var STORE_PATH = path.join(STORE_DIR, ".nexora-store.json");
+var TEMP_STORE_PATH = path.join(STORE_DIR, ".nexora-store.json.tmp");
 var DEFAULT_ADMIN_ID = "Aryan";
 var DEFAULT_ADMIN_SCRYPT_SALT = "nexora_admin_salt_v1";
 var DEFAULT_ADMIN_SCRYPT_HEX = "eaaa591d0f7733209614c1c1621ee470661d40ec298f223bb7863c23663d7da5a6cb7f62f43243df9194b398cd8d62f94af4a448fbc79ed78e2cc82dec93dc0e";
-var ADMIN_TOKEN_SECRET = (process.env.ADMIN_TOKEN_SECRET || "").trim() || import_node_crypto.default.createHash("sha256").update(
+var ADMIN_TOKEN_SECRET = (process.env.ADMIN_TOKEN_SECRET || "").trim() || crypto.createHash("sha256").update(
   `nexora_server_hmac_v2:${(process.env.ADMIN_PASSWORD || "").trim() || DEFAULT_ADMIN_SCRYPT_HEX}:${FIREBASE_CONFIG.projectId || "practical-galaxy-ppp0d"}`
 ).digest("hex");
 var ADMIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1e3;
@@ -13923,10 +13890,10 @@ var RECEIPT_TTL_MS = 5 * 60 * 1e3;
 var refundedReceiptIds = /* @__PURE__ */ new Set();
 function loadStore() {
   try {
-    if (!import_node_fs.default.existsSync(STORE_PATH)) {
+    if (!fs.existsSync(STORE_PATH)) {
       return { accounts: {}, paymentRequests: [], localAuth: {} };
     }
-    const raw = import_node_fs.default.readFileSync(STORE_PATH, "utf8");
+    const raw = fs.readFileSync(STORE_PATH, "utf8");
     const parsed = JSON.parse(raw);
     return {
       accounts: parsed.accounts && typeof parsed.accounts === "object" ? parsed.accounts : {},
@@ -13940,8 +13907,8 @@ function loadStore() {
 var ledger = loadStore();
 function persistStore() {
   try {
-    import_node_fs.default.writeFileSync(TEMP_STORE_PATH, JSON.stringify(ledger, null, 2), "utf8");
-    import_node_fs.default.renameSync(TEMP_STORE_PATH, STORE_PATH);
+    fs.writeFileSync(TEMP_STORE_PATH, JSON.stringify(ledger, null, 2), "utf8");
+    fs.renameSync(TEMP_STORE_PATH, STORE_PATH);
   } catch {
   }
 }
@@ -13959,7 +13926,7 @@ function timingSafeEqualStr(a, b) {
   const bufA = Buffer.from(a, "utf8");
   const bufB = Buffer.from(b, "utf8");
   if (bufA.length !== bufB.length) return false;
-  return import_node_crypto.default.timingSafeEqual(bufA, bufB);
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 function verifyAdminCredentials(id, password) {
   const expectedId = (process.env.ADMIN_ID || "").trim() || DEFAULT_ADMIN_ID;
@@ -13970,12 +13937,12 @@ function verifyAdminCredentials(id, password) {
   if (envPassword) {
     return timingSafeEqualStr(password, envPassword);
   }
-  const derived = import_node_crypto.default.scryptSync(password, DEFAULT_ADMIN_SCRYPT_SALT, 64).toString("hex");
+  const derived = crypto.scryptSync(password, DEFAULT_ADMIN_SCRYPT_SALT, 64).toString("hex");
   return timingSafeEqualStr(derived, DEFAULT_ADMIN_SCRYPT_HEX);
 }
 function signHmacPayload(data) {
   const payload = Buffer.from(JSON.stringify(data), "utf8").toString("base64url");
-  const sig = import_node_crypto.default.createHmac("sha256", ADMIN_TOKEN_SECRET).update(payload).digest("base64url");
+  const sig = crypto.createHmac("sha256", ADMIN_TOKEN_SECRET).update(payload).digest("base64url");
   return `${payload}.${sig}`;
 }
 function verifyHmacPayload(token) {
@@ -13983,7 +13950,7 @@ function verifyHmacPayload(token) {
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
   if (!payload || !sig) return null;
-  const expectedSig = import_node_crypto.default.createHmac("sha256", ADMIN_TOKEN_SECRET).update(payload).digest("base64url");
+  const expectedSig = crypto.createHmac("sha256", ADMIN_TOKEN_SECRET).update(payload).digest("base64url");
   if (!timingSafeEqualStr(sig, expectedSig)) {
     return null;
   }
@@ -14052,7 +14019,7 @@ function tryRestoreAccountFromSnapshot(snapshotToken, expectedUid) {
 function signConsumeReceipt(params) {
   return signHmacPayload({
     typ: "consume_receipt_v1",
-    id: import_node_crypto.default.randomBytes(8).toString("hex"),
+    id: crypto.randomBytes(8).toString("hex"),
     uid: params.uid,
     costTenths: params.costTenths,
     tool: params.tool,
@@ -14113,7 +14080,7 @@ async function verifyFirebaseIdTokenIfProvided(idToken, expectedUid) {
       const certs = await getFirebasePublicCerts();
       const pem = certs?.[header.kid];
       if (pem) {
-        const verifier = import_node_crypto.default.createVerify("RSA-SHA256");
+        const verifier = crypto.createVerify("RSA-SHA256");
         verifier.update(`${segments[0]}.${segments[1]}`);
         const validSig = verifier.verify(pem, Buffer.from(segments[2], "base64url"));
         if (!validSig) {
@@ -14239,9 +14206,9 @@ function registerCreditAndAdminRoutes(app2) {
       res.status(409).json({ error: "An account with this email already exists. Switch to Sign In." });
       return;
     }
-    const uid = `nx_${import_node_crypto.default.createHash("sha256").update(email).digest("hex").slice(0, 20)}`;
-    const salt = import_node_crypto.default.randomBytes(16).toString("hex");
-    const hash = import_node_crypto.default.scryptSync(password, salt, 64).toString("hex");
+    const uid = `nx_${crypto.createHash("sha256").update(email).digest("hex").slice(0, 20)}`;
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = crypto.scryptSync(password, salt, 64).toString("hex");
     ledger.localAuth[email] = {
       uid,
       email,
@@ -14288,7 +14255,7 @@ function registerCreditAndAdminRoutes(app2) {
       res.status(401).json({ error: "No NEXORA account found for this email. Use Sign Up or Sign In with Google/Firebase." });
       return;
     }
-    const derived = import_node_crypto.default.scryptSync(password, authRec.passwordSalt, 64).toString("hex");
+    const derived = crypto.scryptSync(password, authRec.passwordSalt, 64).toString("hex");
     if (!timingSafeEqualStr(derived, authRec.passwordHash)) {
       res.status(401).json({ error: "Incorrect email or password." });
       return;
@@ -14529,7 +14496,7 @@ function registerCreditAndAdminRoutes(app2) {
     );
     const confirmationId = typeof body.confirmationId === "string" ? body.confirmationId.trim().slice(0, 120) : "";
     const requestRecord = {
-      id: `pay_${Date.now()}_${import_node_crypto.default.randomBytes(3).toString("hex")}`,
+      id: `pay_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
       uid: account.uid,
       email: account.email,
       displayName: account.displayName,
@@ -15869,7 +15836,7 @@ function getGeminiClient() {
     err.status = 403;
     throw err;
   }
-  return new import_genai.GoogleGenAI({
+  return new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -15930,8 +15897,8 @@ async function generateContentWithFallback(runner, preferredModel = TEXT_MODEL) 
   }
   throw lastErr;
 }
-var app = (0, import_express.default)();
-var jsonParser = import_express.default.json({ limit: "25mb" });
+var app = express();
+var jsonParser = express.json({ limit: "25mb" });
 app.use((req, res, next) => {
   if (Buffer.isBuffer(req.body)) {
     try {
@@ -16016,7 +15983,7 @@ function resolveModelExecutionProfile(rawProvider, rawModelId) {
     modelId: id,
     provider: effectiveProvider,
     label: spec.label,
-    thinkingLevel: isFast ? import_genai.ThinkingLevel.LOW : isDeep ? import_genai.ThinkingLevel.HIGH : import_genai.ThinkingLevel.MEDIUM,
+    thinkingLevel: isFast ? ThinkingLevel.LOW : isDeep ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM,
     geminiCandidates: isFast ? ["gemini-3.1-flash-lite", TEXT_MODEL] : [TEXT_MODEL, "gemini-3.1-flash-lite"],
     systemDirective: directiveMap[id] || "",
     openRouterModel: effectiveProvider === "openrouter" ? id : openRouterMap[id]
@@ -16490,7 +16457,7 @@ ${att.textContent}`
     const needsMediumReasoning = lastUserText.length > 240 || /\b(code|debug|algorithm|architecture|proof|derive|compare|optimize|sql|react|typescript)\b/i.test(
       lastUserText
     );
-    const chatThinkingLevel = needsMediumReasoning && profile.thinkingLevel !== import_genai.ThinkingLevel.LOW ? import_genai.ThinkingLevel.MEDIUM : import_genai.ThinkingLevel.LOW;
+    const chatThinkingLevel = needsMediumReasoning && profile.thinkingLevel !== ThinkingLevel.LOW ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
     let sentAnyChunk = false;
     let streamErr = null;
     for (const candidateModel of geminiCandidates) {
@@ -16627,7 +16594,7 @@ Student attempt: ${studentAnswer.trim()}` : ""}`,
         contents: { parts },
         config: {
           systemInstruction: "You are NEXORA AI Homework Tutor. Be accurate, crystal clear, encouraging, and format math/science steps cleanly with Markdown.",
-          ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: import_genai.ThinkingLevel.MEDIUM } } : {}
+          ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } } : {}
         }
       })
     );
@@ -16705,39 +16672,39 @@ Subscribe for more ${category} deep dives!`,
           systemInstruction: "You are a top-performing YouTube growth strategist and SEO copywriter.",
           responseMimeType: "application/json",
           responseSchema: {
-            type: import_genai.Type.OBJECT,
+            type: Type.OBJECT,
             properties: {
               titles: {
-                type: import_genai.Type.ARRAY,
-                items: { type: import_genai.Type.STRING },
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
                 description: "5 catchy, high-CTR video title options."
               },
               description: {
-                type: import_genai.Type.STRING,
+                type: Type.STRING,
                 description: "Long, well-formatted SEO YouTube description with hook, summary, chapters placeholder, and CTA."
               },
               tags: {
-                type: import_genai.Type.ARRAY,
-                items: { type: import_genai.Type.STRING },
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
                 description: "12-18 comma-ready YouTube search tags."
               },
               hashtags: {
-                type: import_genai.Type.ARRAY,
-                items: { type: import_genai.Type.STRING },
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
                 description: "6-10 hashtags starting with #."
               },
               thumbnailIdeas: {
-                type: import_genai.Type.ARRAY,
+                type: Type.ARRAY,
                 items: {
-                  type: import_genai.Type.OBJECT,
+                  type: Type.OBJECT,
                   properties: {
-                    headlineText: { type: import_genai.Type.STRING },
-                    visualConcept: { type: import_genai.Type.STRING }
+                    headlineText: { type: Type.STRING },
+                    visualConcept: { type: Type.STRING }
                   }
                 }
               },
               hookScript: {
-                type: import_genai.Type.STRING,
+                type: Type.STRING,
                 description: "First 15-second spoken hook script."
               }
             }
@@ -16930,24 +16897,24 @@ app.post("/api/utility", async (req, res) => {
           config: {
             responseMimeType: "application/json",
             responseSchema: {
-              type: import_genai.Type.OBJECT,
+              type: Type.OBJECT,
               properties: {
-                topic: { type: import_genai.Type.STRING },
-                summary: { type: import_genai.Type.STRING },
+                topic: { type: Type.STRING },
+                summary: { type: Type.STRING },
                 pillars: {
-                  type: import_genai.Type.ARRAY,
+                  type: Type.ARRAY,
                   items: {
-                    type: import_genai.Type.OBJECT,
+                    type: Type.OBJECT,
                     properties: {
-                      category: { type: import_genai.Type.STRING },
+                      category: { type: Type.STRING },
                       ideas: {
-                        type: import_genai.Type.ARRAY,
+                        type: Type.ARRAY,
                         items: {
-                          type: import_genai.Type.OBJECT,
+                          type: Type.OBJECT,
                           properties: {
-                            title: { type: import_genai.Type.STRING },
-                            description: { type: import_genai.Type.STRING },
-                            actionStep: { type: import_genai.Type.STRING }
+                            title: { type: Type.STRING },
+                            description: { type: Type.STRING },
+                            actionStep: { type: Type.STRING }
                           }
                         }
                       }
@@ -17127,28 +17094,28 @@ Respond ONLY with JSON matching this schema so our high-resolution canvas compos
             },
             config: {
               abortSignal: AbortSignal.timeout(18e3),
-              ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: import_genai.ThinkingLevel.LOW } } : {},
+              ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {},
               responseMimeType: "application/json",
               responseSchema: {
-                type: import_genai.Type.OBJECT,
+                type: Type.OBJECT,
                 required: ["title", "brightness", "contrast", "saturate", "tintTopColor", "tintBottomColor"],
                 properties: {
-                  title: { type: import_genai.Type.STRING },
-                  brightness: { type: import_genai.Type.NUMBER },
-                  contrast: { type: import_genai.Type.NUMBER },
-                  saturate: { type: import_genai.Type.NUMBER },
-                  hueRotate: { type: import_genai.Type.NUMBER },
-                  sepia: { type: import_genai.Type.NUMBER },
-                  bloom: { type: import_genai.Type.NUMBER },
-                  vignette: { type: import_genai.Type.NUMBER },
-                  tintTopColor: { type: import_genai.Type.STRING },
-                  tintBottomColor: { type: import_genai.Type.STRING },
-                  tintOpacity: { type: import_genai.Type.NUMBER },
-                  blendMode: { type: import_genai.Type.STRING },
-                  particleEffect: { type: import_genai.Type.STRING },
-                  edgeStyle: { type: import_genai.Type.STRING },
-                  palette: { type: import_genai.Type.ARRAY, items: { type: import_genai.Type.STRING } },
-                  artDirectionNotes: { type: import_genai.Type.STRING }
+                  title: { type: Type.STRING },
+                  brightness: { type: Type.NUMBER },
+                  contrast: { type: Type.NUMBER },
+                  saturate: { type: Type.NUMBER },
+                  hueRotate: { type: Type.NUMBER },
+                  sepia: { type: Type.NUMBER },
+                  bloom: { type: Type.NUMBER },
+                  vignette: { type: Type.NUMBER },
+                  tintTopColor: { type: Type.STRING },
+                  tintBottomColor: { type: Type.STRING },
+                  tintOpacity: { type: Type.NUMBER },
+                  blendMode: { type: Type.STRING },
+                  particleEffect: { type: Type.STRING },
+                  edgeStyle: { type: Type.STRING },
+                  palette: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  artDirectionNotes: { type: Type.STRING }
                 }
               }
             }
@@ -17313,23 +17280,23 @@ ${previousSvg.slice(0, 6e3)}`;
       config: {
         abortSignal: AbortSignal.timeout(timeoutMs),
         systemInstruction: "You are a master vector illustrator and SVG technical artist. Always produce intricate, recognizable, layered scenes with rich gradients, shadows, highlights, and clear composition \u2014 never crude 2-shape placeholders.",
-        ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: import_genai.ThinkingLevel.LOW } } : {},
+        ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {},
         responseMimeType: "application/json",
         responseSchema: {
-          type: import_genai.Type.OBJECT,
+          type: Type.OBJECT,
           required: ["title", "svgMarkup"],
           properties: {
-            title: { type: import_genai.Type.STRING },
+            title: { type: Type.STRING },
             svgMarkup: {
-              type: import_genai.Type.STRING,
+              type: Type.STRING,
               description: `Complete valid <svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">...</svg> code with 25+ layered shapes, rich gradients, lighting, and recognizable subject detail.`
             },
             palette: {
-              type: import_genai.Type.ARRAY,
-              items: { type: import_genai.Type.STRING },
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
               description: "4 to 6 hex color codes used in the artwork."
             },
-            artDirectionNotes: { type: import_genai.Type.STRING }
+            artDirectionNotes: { type: Type.STRING }
           }
         }
       }
@@ -17492,59 +17459,59 @@ ${cameraRule}
      - kind: one of "tree", "pine", "house", "building", "desk", "bookshelf", "mountain", "rock", "boat", "streetlamp", "stage", "portal", "chest", "flower", "fountain", "goalpost", "ball"
      - x (-12..12), z (-12..10), scale (0.8..1.8), hex color.`;
     const storyboardSchema = {
-      type: import_genai.Type.OBJECT,
+      type: Type.OBJECT,
       required: ["title", "scenes"],
       properties: {
-        title: { type: import_genai.Type.STRING },
+        title: { type: Type.STRING },
         scenes: {
-          type: import_genai.Type.ARRAY,
+          type: Type.ARRAY,
           items: {
-            type: import_genai.Type.OBJECT,
+            type: Type.OBJECT,
             required: ["title", "narration", "durationSeconds", "biome", "mood", "cameraShot", "actors", "props"],
             properties: {
-              id: { type: import_genai.Type.STRING },
-              title: { type: import_genai.Type.STRING },
-              narration: { type: import_genai.Type.STRING },
-              subtitle: { type: import_genai.Type.STRING },
+              id: { type: Type.STRING },
+              title: { type: Type.STRING },
+              narration: { type: Type.STRING },
+              subtitle: { type: Type.STRING },
               keyPoints: {
-                type: import_genai.Type.ARRAY,
-                items: { type: import_genai.Type.STRING }
+                type: Type.ARRAY,
+                items: { type: Type.STRING }
               },
-              durationSeconds: { type: import_genai.Type.INTEGER },
-              biome: { type: import_genai.Type.STRING },
-              mood: { type: import_genai.Type.STRING },
-              weather: { type: import_genai.Type.STRING },
-              cameraShot: { type: import_genai.Type.STRING },
-              transition: { type: import_genai.Type.STRING },
+              durationSeconds: { type: Type.INTEGER },
+              biome: { type: Type.STRING },
+              mood: { type: Type.STRING },
+              weather: { type: Type.STRING },
+              cameraShot: { type: Type.STRING },
+              transition: { type: Type.STRING },
               actors: {
-                type: import_genai.Type.ARRAY,
+                type: Type.ARRAY,
                 items: {
-                  type: import_genai.Type.OBJECT,
+                  type: Type.OBJECT,
                   required: ["role", "action", "color", "startPos", "endPos"],
                   properties: {
-                    id: { type: import_genai.Type.STRING },
-                    role: { type: import_genai.Type.STRING },
-                    action: { type: import_genai.Type.STRING },
-                    expression: { type: import_genai.Type.STRING },
-                    color: { type: import_genai.Type.STRING },
-                    accentColor: { type: import_genai.Type.STRING },
-                    startPos: { type: import_genai.Type.ARRAY, items: { type: import_genai.Type.NUMBER } },
-                    endPos: { type: import_genai.Type.ARRAY, items: { type: import_genai.Type.NUMBER } },
-                    scale: { type: import_genai.Type.NUMBER }
+                    id: { type: Type.STRING },
+                    role: { type: Type.STRING },
+                    action: { type: Type.STRING },
+                    expression: { type: Type.STRING },
+                    color: { type: Type.STRING },
+                    accentColor: { type: Type.STRING },
+                    startPos: { type: Type.ARRAY, items: { type: Type.NUMBER } },
+                    endPos: { type: Type.ARRAY, items: { type: Type.NUMBER } },
+                    scale: { type: Type.NUMBER }
                   }
                 }
               },
               props: {
-                type: import_genai.Type.ARRAY,
+                type: Type.ARRAY,
                 items: {
-                  type: import_genai.Type.OBJECT,
+                  type: Type.OBJECT,
                   required: ["kind", "x", "z", "color"],
                   properties: {
-                    kind: { type: import_genai.Type.STRING },
-                    x: { type: import_genai.Type.NUMBER },
-                    z: { type: import_genai.Type.NUMBER },
-                    scale: { type: import_genai.Type.NUMBER },
-                    color: { type: import_genai.Type.STRING }
+                    kind: { type: Type.STRING },
+                    x: { type: Type.NUMBER },
+                    z: { type: Type.NUMBER },
+                    scale: { type: Type.NUMBER },
+                    color: { type: Type.STRING }
                   }
                 }
               }
@@ -17561,7 +17528,7 @@ Return ONLY a valid JSON object: {"title":"...","scenes":[{"id":"s1","title":"..
       config: {
         abortSignal: AbortSignal.timeout(timeoutMs),
         systemInstruction: "You are an award-winning animation & video director skilled in 3D animation, 2D motion graphics, whiteboard explainers, and cinematic storytelling. Dynamically pick the right environment biome, mood, moving characters, vehicles, animals, keyPoints, and camera shots for each scene. Avoid space unless explicitly requested.",
-        ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: import_genai.ThinkingLevel.LOW } } : {},
+        ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {},
         responseMimeType: "application/json",
         ...useSchema ? { responseSchema: storyboardSchema } : {}
       }
@@ -17729,7 +17696,7 @@ app.post("/api/tts", async (req, res) => {
     }
     getGeminiClient();
     const apiKey = process.env.GEMINI_API_KEY;
-    const makeClient = (apiVersion) => new import_genai.GoogleGenAI({
+    const makeClient = (apiVersion) => new GoogleGenAI({
       apiKey,
       ...apiVersion ? { apiVersion } : {},
       httpOptions: {
@@ -17880,7 +17847,7 @@ app.post("/api/transcribe", async (req, res) => {
     let lastErr = null;
     for (const attempt of attempts) {
       try {
-        const client = attempt.apiVersion ? new import_genai.GoogleGenAI({
+        const client = attempt.apiVersion ? new GoogleGenAI({
           apiKey,
           apiVersion: attempt.apiVersion,
           httpOptions: { headers: { "User-Agent": "aistudio-build" } }
@@ -17948,7 +17915,7 @@ app.post("/api/captions", async (req, res) => {
       let lastErr = null;
       for (const attempt of attempts) {
         try {
-          const client = attempt.apiVersion ? new import_genai.GoogleGenAI({
+          const client = attempt.apiVersion ? new GoogleGenAI({
             apiKey,
             apiVersion: attempt.apiVersion,
             httpOptions: { headers: { "User-Agent": "aistudio-build" } }
@@ -17983,16 +17950,16 @@ app.post("/api/captions", async (req, res) => {
       return;
     }
     const schema = {
-      type: import_genai.Type.OBJECT,
+      type: Type.OBJECT,
       properties: {
         captions: {
-          type: import_genai.Type.ARRAY,
+          type: Type.ARRAY,
           items: {
-            type: import_genai.Type.OBJECT,
+            type: Type.OBJECT,
             properties: {
-              startSec: { type: import_genai.Type.NUMBER },
-              endSec: { type: import_genai.Type.NUMBER },
-              text: { type: import_genai.Type.STRING }
+              startSec: { type: Type.NUMBER },
+              endSec: { type: Type.NUMBER },
+              text: { type: Type.STRING }
             },
             required: ["startSec", "endSec", "text"]
           }
@@ -18313,7 +18280,7 @@ User Request (${cameraView}, ${normalizedDiff}): ${cleanPrompt}` : `New 3D Reque
             responseMimeType: "application/json",
             abortSignal: AbortSignal.timeout(14e3),
             maxOutputTokens: 1024,
-            ...model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: profile.thinkingLevel === import_genai.ThinkingLevel.HIGH ? import_genai.ThinkingLevel.MEDIUM : profile.thinkingLevel } } : {}
+            ...model === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: profile.thinkingLevel === ThinkingLevel.HIGH ? ThinkingLevel.MEDIUM : profile.thinkingLevel } } : {}
           }
         });
         if (resp.text && resp.text.trim().length > 10) {
@@ -18446,7 +18413,7 @@ app.post("/api/game", async (req, res) => {
     const hasCustomAtmosphere = Boolean(atmosphere && atmosphere !== "Auto");
     const fallbackTitle = parsedIntent.title || cleanPrompt.replace(/\s+/g, " ").trim().slice(0, 46) || (targetMode === "webapp" ? "Interactive Web Studio" : targetMode === "game2d" ? "2D Arcade Game" : targetMode === "video3d" ? "3D Cinematic Scene" : "3D Arena Game");
     const modelCandidates = isFastMode ? ["gemini-3.1-flash-lite", TEXT_MODEL] : profile.geminiCandidates;
-    const thinkingLevel = isFastMode ? import_genai.ThinkingLevel.LOW : profile.thinkingLevel;
+    const thinkingLevel = isFastMode ? ThinkingLevel.LOW : profile.thinkingLevel;
     const timeoutMs = isFastMode ? 28e3 : 38e3;
     const maxOutputTokens = 16384;
     if (targetEngine === "unity" || targetEngine === "roblox" || targetEngine === "blender") {
@@ -19209,7 +19176,7 @@ app.get("/api/auth/github/url", (req, res) => {
   for (const [k, exp] of githubOauthStates.entries()) {
     if (exp < now) githubOauthStates.delete(k);
   }
-  const state = import_node_crypto2.default.randomBytes(24).toString("hex");
+  const state = crypto2.randomBytes(24).toString("hex");
   githubOauthStates.set(state, now + 10 * 60 * 1e3);
   const authParams = new URLSearchParams({
     client_id: clientId,
@@ -19304,7 +19271,7 @@ app.get(["/auth/github/callback", "/auth/github/callback/"], async (req, res) =>
       sendPopupPage({ type: "GITHUB_OAUTH_ERROR", error: "Failed to load GitHub profile." }, true);
       return;
     }
-    const sid = import_node_crypto2.default.randomBytes(32).toString("hex");
+    const sid = crypto2.randomBytes(32).toString("hex");
     githubSessions.set(sid, {
       accessToken: tokenJson.access_token,
       login: ghUser.login,
@@ -20013,7 +19980,6 @@ app.use("/api", (req, res) => {
     error: `API endpoint not found: ${req.method} ${req.originalUrl}`
   });
 });
-// Annotate the CommonJS export names for ESM import in node:
-0 && (module.exports = {
+export {
   app
-});
+};

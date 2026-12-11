@@ -11,8 +11,8 @@ await esbuild.build({
   bundle: true,
   platform: 'node',
   target: 'node20',
-  format: 'cjs',
+  format: 'esm',
   packages: 'external',
-  outfile: path.join(rootDir, 'api', '_serverBundle.cjs'),
+  outfile: path.join(rootDir, 'api', '_serverBundle.mjs'),
   logLevel: 'info',
 });
