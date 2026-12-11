@@ -24,6 +24,7 @@ import {
   getStudioModelSpecs,
   groundHeightAt,
   inferBiomeFromText,
+  inferMoodFromText,
   inferVideoFormatFromText,
   inferWeatherFromText,
   injectPreviewSafetyWrapper,
@@ -135,7 +136,10 @@ import {
   isAllowedAssetDownloadUrl,
   scoreSketchfabCandidateForSlot,
 } from './assetLibraryLogic';
-import { synthesizeLocalVideoStoryboard } from './localVideoDirector';
+import {
+  extendLocalVideoStoryboard,
+  synthesizeLocalVideoStoryboard,
+} from './localVideoDirector';
 import { extractDirectTypedCode } from './directCodeRunner';
 import type { VideoScene, VideoStoryboard } from '../types/nexora';
 
@@ -2500,4 +2504,69 @@ test('unlimited owner account rules recognize arryanprratap@gmail.com and format
   assert.equal(formatCreditBalanceLabel(0, true), 'Unlimited');
   assert.equal(formatCreditBalanceLabel(150, false), '15');
   assert.equal(formatCreditBalanceLabel(149), '14.9');
+});
+
+test('Flow director produces multi-act progression, curved banking kinematics, and seamless scene extension', () => {
+  const board = synthesizeLocalVideoStoryboard({
+    topic: 'A neon sports car chases a glowing drone across rainy Tokyo streets',
+    durationSeconds: 120,
+    videoType: '3d_animation',
+    style: 'Cinematic 3D',
+    aspectRatio: '16:9',
+    language: 'English',
+  });
+
+  assert.ok(board.scenes.length >= 4);
+  assert.equal(board.qualityReport?.passed, true);
+  assert.equal(board.qualityReport?.characterConsistent, true);
+
+  // Consecutive scenes vary moods/cameraShots/props instead of repeating identical sets
+  const shots = board.scenes.map((s) => s.cameraShot);
+  assert.ok(new Set(shots).size >= 3);
+  const narrations = board.scenes.map((s) => s.narration);
+  assert.equal(new Set(narrations).size, narrations.length);
+
+  // Curved S-arc interpolation produces tangent yaw + bank during mid-travel
+  const hero = board.scenes[0].actors[0];
+  const mid = interpolateActorTransform(hero, 0.5, board.scenes[0].biome, 4.0);
+  const end = interpolateActorTransform(hero, 1.0, board.scenes[0].biome, 8.0);
+  assert.ok(Number.isFinite(mid.yaw));
+  assert.ok(typeof mid.bank === 'number');
+  assert.ok(Math.hypot(end.x - hero.endPos[0], end.z - hero.endPos[1]) < 0.05);
+
+  // Flow Extend Scene continues smoothly from ending coordinates and increments duration
+  const extended = extendLocalVideoStoryboard(board, 15, 'Rocket boosters ignite into the tunnel');
+  assert.equal(extended.scenes.length, board.scenes.length + 1);
+  assert.equal(extended.totalDurationSeconds, board.totalDurationSeconds + 15);
+  assert.equal(extended.scenes[extended.scenes.length - 1].actors[0].role, board.scenes[0].actors[0].role);
+});
+
+test('dance, party, and Roblox prompts get vibrant concert/cyber worlds and dance motion instead of generic village forest', () => {
+  assert.equal(inferBiomeFromText('A dancing Roblox character'), 'indoor_studio');
+  assert.equal(inferBiomeFromText('Roblox obby parkour world'), 'cyber_arena');
+  assert.equal(inferMoodFromText('A dancing Roblox character', 'indoor_studio'), 'night_neon');
+
+  const board = synthesizeLocalVideoStoryboard({
+    topic: 'A dancing Roblox character',
+    durationSeconds: 30,
+    videoType: '3d_animation',
+    style: 'Cinematic 3D',
+    aspectRatio: '9:16',
+    language: 'English',
+  });
+  assert.ok(board.scenes.length >= 2);
+  assert.equal(board.scenes[0].biome, 'indoor_studio');
+  assert.equal(board.scenes[0].mood, 'night_neon');
+  assert.equal(board.scenes[0].actors[0].action, 'dance');
+
+  const dragonBoard = synthesizeLocalVideoStoryboard({
+    topic: 'Dragon Kingdom Quest',
+    durationSeconds: 120,
+    videoType: '3d_animation',
+    style: 'Cinematic 3D',
+    aspectRatio: '16:9',
+    language: 'English',
+  });
+  assert.equal(dragonBoard.scenes[0].biome, 'fantasy_kingdom');
+  assert.ok(dragonBoard.scenes[0].actors.some((a) => a.role === 'dragon'));
 });

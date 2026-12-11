@@ -237,8 +237,14 @@ function inferBiomeFromText(text, style) {
   if (/\b(space|planet|solar system|astronaut|galaxy|cosmos|nebula|moon|mars|rocket|universe|orbit)\b/.test(lower)) {
     return "space";
   }
-  if (/\b(forest|park|meadow|jungle|garden|village|woods|nature|trees)\b/.test(lower)) {
-    return "forest";
+  if (/\b(dance|dancing|party|club|dj|disco|concert|stage|hip hop|rap|music video|tiktok|reels|singing)\b/.test(lower)) {
+    return "indoor_studio";
+  }
+  if (/\b(cyber|cyberpunk|neon|robot|arena|gaming|esports|mech|futuristic|hologram|virtual|arcade|roblox|obby|minecraft|parkour)\b/.test(lower)) {
+    return "cyber_arena";
+  }
+  if (/\b(dragon|castle|magic|wizard|kingdom|knight|sword|fantasy|fairy|dungeon|portal|spell|enchanted)\b/.test(lower)) {
+    return "fantasy_kingdom";
   }
   if (/\b(city|street|road|car|racing|traffic|urban|building|skyscraper|vlog|downtown|bus|highway|taxi|police|chase)\b/.test(lower)) {
     return "city";
@@ -246,7 +252,7 @@ function inferBiomeFromText(text, style) {
   if (/\b(school|class|classroom|homework|study|math|maths|physics|chemistry|teacher|student|exam|board|desk|lecture|book)\b/.test(lower)) {
     return "classroom";
   }
-  if (/\b(studio|office|coding|programming|python|javascript|ai|youtube|podcast|room|kitchen|living room|stage|concert|music|dance)\b/.test(lower)) {
+  if (/\b(studio|office|coding|programming|python|javascript|ai|youtube|podcast|room|kitchen|living room)\b/.test(lower)) {
     return "indoor_studio";
   }
   if (/\b(ocean|sea|beach|island|boat|ship|water|river|lake|pirate|fish|swim|wave|surf)\b/.test(lower)) {
@@ -258,11 +264,8 @@ function inferBiomeFromText(text, style) {
   if (/\b(mountain|snow|hill|climb|alps|everest|winter|peak|valley)\b/.test(lower)) {
     return "mountain";
   }
-  if (/\b(dragon|castle|magic|wizard|kingdom|knight|sword|fantasy|fairy|dungeon|portal|spell|enchanted)\b/.test(lower)) {
-    return "fantasy_kingdom";
-  }
-  if (/\b(cyber|cyberpunk|neon|robot|arena|gaming|esports|mech|futuristic|hologram|virtual|arcade)\b/.test(lower)) {
-    return "cyber_arena";
+  if (/\b(forest|park|meadow|jungle|garden|village|woods|nature|trees)\b/.test(lower)) {
+    return "forest";
   }
   return "forest";
 }
@@ -15636,7 +15639,7 @@ ${summarizePlainText(prevAssistant.content)}`;
 
 // src/utils/localVideoDirector.ts
 function inferMoodFromTopic(lower, style, biome) {
-  if (/(night|neon|cyber|midnight|dark|rain|city\s*night|raat)/i.test(lower) || biome === "cyber_arena") {
+  if (/(night|neon|cyber|midnight|dark|rain|city\s*night|raat|dance|dancing|party|club|dj|concert|roblox)/i.test(lower) || biome === "cyber_arena" || biome === "indoor_studio") {
     return "night_neon";
   }
   if (/(sunset|golden|dusk|evening|desert|shaam)/i.test(lower)) return "golden_hour";
@@ -15694,140 +15697,296 @@ function inferActorsFromTopic(lower) {
   }
   return found.slice(0, 3);
 }
-function buildPropsForBiome(biome) {
+function buildPropsForAct(biome, actIdx, lower) {
+  const shift = actIdx % 3;
   switch (biome) {
     case "city":
-    case "cyber_arena":
+    case "cyber_arena": {
+      const accent = actIdx % 2 === 0 ? "#38BDF8" : "#EC4899";
+      if (shift === 0) {
+        return [
+          { kind: "building", x: -9, z: -7.8, scale: 1.45, color: "#1E293B" },
+          { kind: "building", x: -1.2, z: -9.5, scale: 1.9, color: "#0F172A" },
+          { kind: "building", x: 8.5, z: -7.5, scale: 1.55, color: "#334155" },
+          { kind: "streetlamp", x: -5.5, z: -3.2, scale: 1.05, color: "#FDE047" },
+          { kind: "streetlamp", x: 5.5, z: -3.2, scale: 1.05, color: accent }
+        ];
+      }
+      if (shift === 1) {
+        return [
+          { kind: "building", x: -10.5, z: -6.5, scale: 1.7, color: "#0F172A" },
+          { kind: "portal", x: 0, z: -7.2, scale: 1.45, color: accent },
+          { kind: "building", x: 10.2, z: -6.8, scale: 1.65, color: "#1E1B4B" },
+          { kind: "streetlamp", x: -6.8, z: 3.4, scale: 1, color: accent },
+          { kind: "streetlamp", x: 6.8, z: 3.4, scale: 1, color: "#FDE047" }
+        ];
+      }
       return [
-        { kind: "building", x: -8.5, z: -7.5, scale: 1.4, color: "#1E293B" },
-        { kind: "building", x: 0, z: -9.5, scale: 1.8, color: "#0F172A" },
-        { kind: "building", x: 8.5, z: -7.5, scale: 1.5, color: "#334155" },
-        { kind: "streetlamp", x: -5, z: -3.5, scale: 1, color: "#FDE047" },
-        { kind: "streetlamp", x: 5, z: -3.5, scale: 1, color: "#38BDF8" }
+        { kind: "stage", x: 0, z: -1.5, scale: 1.4, color: "#0F172A" },
+        { kind: "building", x: -8.2, z: -8.8, scale: 1.85, color: "#312E81" },
+        { kind: "building", x: 8.2, z: -8.8, scale: 1.75, color: "#1E293B" },
+        { kind: "streetlamp", x: -4.2, z: -3.8, scale: 1, color: "#22D3EE" },
+        { kind: "streetlamp", x: 4.2, z: -3.8, scale: 1, color: "#A855F7" }
       ];
-    case "fantasy_kingdom":
+    }
+    case "fantasy_kingdom": {
+      if (shift === 0) {
+        return [
+          { kind: "house", x: -7.2, z: -6.5, scale: 1.25, color: "#7C3AED" },
+          { kind: "tree", x: 6.8, z: -4.8, scale: 1.25, color: "#10B981" },
+          { kind: "fountain", x: 0.5, z: -4.2, scale: 1, color: "#94A3B8" },
+          { kind: "flower", x: -3.2, z: 3.4, scale: 1.15, color: "#EC4899" }
+        ];
+      }
+      if (shift === 1) {
+        return [
+          { kind: "portal", x: 0, z: -6.4, scale: 1.45, color: "#A855F7" },
+          { kind: "rock", x: -6.5, z: -4, scale: 1.35, color: "#475569" },
+          { kind: "pine", x: 7.2, z: -5.4, scale: 1.3, color: "#059669" },
+          { kind: "chest", x: 2.5, z: 2.6, scale: 1, color: "#F59E0B" }
+        ];
+      }
       return [
-        { kind: "house", x: -7.2, z: -6.5, scale: 1.25, color: "#7C3AED" },
-        { kind: "portal", x: 0, z: -6.2, scale: 1.35, color: "#A855F7" },
-        { kind: "tree", x: 7.4, z: -4.8, scale: 1.2, color: "#10B981" },
-        { kind: "chest", x: -2.2, z: 3.1, scale: 0.95, color: "#F59E0B" }
+        { kind: "mountain", x: -8.5, z: -11, scale: 1.8, color: "#4338CA" },
+        { kind: "portal", x: 3.2, z: -6, scale: 1.35, color: "#38BDF8" },
+        { kind: "house", x: -6.2, z: -5.2, scale: 1.15, color: "#6D28D9" },
+        { kind: "chest", x: -1.8, z: 2.8, scale: 0.95, color: "#FBBF24" }
       ];
-    case "ocean":
+    }
+    case "ocean": {
+      if (shift === 0) {
+        return [
+          { kind: "boat", x: -5.8, z: -5.8, scale: 1.25, color: "#EA580C" },
+          { kind: "tree", x: 4.5, z: -3.2, scale: 1.15, color: "#16A34A" },
+          { kind: "rock", x: 7, z: -6.5, scale: 1.4, color: "#64748B" },
+          { kind: "chest", x: 1.8, z: 2.4, scale: 0.95, color: "#F59E0B" }
+        ];
+      }
       return [
-        { kind: "boat", x: -6, z: -5.5, scale: 1.2, color: "#EA580C" },
-        { kind: "rock", x: 6.5, z: -6, scale: 1.4, color: "#64748B" },
-        { kind: "chest", x: 2.2, z: 2.8, scale: 0.9, color: "#F59E0B" }
+        { kind: "boat", x: 5.5, z: -5.2, scale: 1.3, color: "#DC2626" },
+        { kind: "rock", x: -6.5, z: -4.8, scale: 1.5, color: "#475569" },
+        { kind: "tree", x: -2.2, z: -3, scale: 1.05, color: "#22C55E" },
+        { kind: "chest", x: -1.5, z: 2.2, scale: 1, color: "#FBBF24" }
       ];
+    }
     case "classroom":
-    case "indoor_studio":
-      return [
-        { kind: "desk", x: -4.2, z: -1.8, scale: 1.1, color: "#B45309" },
-        { kind: "desk", x: 4.2, z: -1.8, scale: 1.1, color: "#B45309" },
+      return shift === 0 ? [
+        { kind: "desk", x: -4.2, z: -2, scale: 1.05, color: "#B45309" },
+        { kind: "desk", x: 0, z: -2, scale: 1.05, color: "#B45309" },
+        { kind: "desk", x: 4.2, z: -2, scale: 1.05, color: "#B45309" },
         { kind: "bookshelf", x: -8, z: -5.5, scale: 1.2, color: "#78350F" }
+      ] : [
+        { kind: "stage", x: 0, z: -0.6, scale: 1.05, color: "#1E293B" },
+        { kind: "desk", x: -5.5, z: -3.6, scale: 1, color: "#92400E" },
+        { kind: "bookshelf", x: 7.5, z: -5.6, scale: 1.2, color: "#78350F" },
+        { kind: "streetlamp", x: -4.8, z: -3.2, scale: 0.9, color: "#38BDF8" }
+      ];
+    case "indoor_studio":
+      return shift === 0 ? [
+        { kind: "stage", x: 0, z: -1.4, scale: 1.25, color: "#0F172A" },
+        { kind: "streetlamp", x: -5.6, z: -3.6, scale: 1, color: "#EC4899" },
+        { kind: "streetlamp", x: 5.6, z: -3.6, scale: 1, color: "#22D3EE" },
+        { kind: "portal", x: 0, z: -7, scale: 1.25, color: "#A855F7" }
+      ] : [
+        { kind: "stage", x: 0, z: -1, scale: 1.35, color: "#1E1B4B" },
+        { kind: "building", x: -8.5, z: -7.5, scale: 1.35, color: "#0F172A" },
+        { kind: "building", x: 8.5, z: -7.5, scale: 1.35, color: "#1E1B4B" },
+        { kind: "streetlamp", x: -4.5, z: 2.8, scale: 0.95, color: "#38BDF8" }
       ];
     case "mountain":
     case "desert":
-      return [
-        { kind: "mountain", x: -8, z: -10, scale: 1.7, color: "#64748B" },
-        { kind: "mountain", x: 8, z: -10, scale: 1.9, color: "#475569" },
-        { kind: "rock", x: -4, z: -3.5, scale: 1.1, color: "#94A3B8" }
+      return shift === 0 ? [
+        { kind: "mountain", x: -8.5, z: -11, scale: 1.8, color: "#64748B" },
+        { kind: "mountain", x: 8.5, z: -11, scale: 2, color: "#475569" },
+        { kind: "rock", x: -4.2, z: -3.5, scale: 1.15, color: "#94A3B8" },
+        { kind: "pine", x: 5.5, z: -4.2, scale: 1.2, color: "#15803D" }
+      ] : [
+        { kind: "mountain", x: 0, z: -12.5, scale: 2.1, color: "#475569" },
+        { kind: "house", x: -6.5, z: -5.5, scale: 1.05, color: "#92400E" },
+        { kind: "pine", x: 6.2, z: -4.5, scale: 1.25, color: "#166534" },
+        { kind: "rock", x: 2.5, z: 3, scale: 1, color: "#64748B" }
       ];
     case "space":
-      return [
+      return shift === 0 ? [
         { kind: "portal", x: 0, z: -7.2, scale: 1.45, color: "#38BDF8" },
-        { kind: "rock", x: -7, z: -5.2, scale: 1.3, color: "#475569" },
-        { kind: "rock", x: 7, z: -4.5, scale: 1.2, color: "#64748B" }
+        { kind: "rock", x: -7.2, z: -5.2, scale: 1.35, color: "#475569" },
+        { kind: "rock", x: 7.2, z: -4.5, scale: 1.25, color: "#64748B" }
+      ] : [
+        { kind: "stage", x: 0, z: -1, scale: 1.3, color: "#1E293B" },
+        { kind: "portal", x: -4.5, z: -6.5, scale: 1.25, color: "#A855F7" },
+        { kind: "rock", x: 6.8, z: -5, scale: 1.5, color: "#334155" }
       ];
-    default:
-      return [
+    default: {
+      if (/\b(football|soccer|goal|match)\b/.test(lower)) {
+        return [
+          { kind: "goalpost", x: 7.2, z: 0, scale: 1.15, color: "#F8FAFC" },
+          { kind: "ball", x: actIdx % 2 === 0 ? 1 : 4.2, z: 0.4, scale: 1, color: "#F8FAFC" },
+          { kind: "tree", x: -7.5, z: -5.2, scale: 1.2, color: "#16A34A" },
+          { kind: "tree", x: 6, z: -6.4, scale: 1.15, color: "#22C55E" }
+        ];
+      }
+      return shift === 0 ? [
         { kind: "house", x: -7, z: -6, scale: 1.15, color: "#EA580C" },
         { kind: "tree", x: 6, z: -5, scale: 1.25, color: "#16A34A" },
         { kind: "fountain", x: 0, z: -4.5, scale: 1, color: "#94A3B8" },
         { kind: "flower", x: -3, z: 3.4, scale: 1.1, color: "#EC4899" }
+      ] : [
+        { kind: "pine", x: -6.5, z: -5.2, scale: 1.25, color: "#15803D" },
+        { kind: "tree", x: 5.2, z: -5.5, scale: 1.3, color: "#22C55E" },
+        { kind: "rock", x: -1.8, z: -3.8, scale: 1, color: "#64748B" },
+        { kind: "flower", x: 3.8, z: 3.2, scale: 1.1, color: "#F59E0B" }
       ];
+    }
   }
 }
 var CAMERA_SEQUENCE = [
   "establish-orbit",
   "tracking",
-  "dolly-in",
   "low-angle",
-  "aerial",
-  "dialogue-pan"
+  "dolly-in",
+  "zoom-sweep",
+  "aerial-flyover"
 ];
-function splitTopicIntoBeats(topic, count) {
-  const clean = topic.trim();
-  const sentences = clean.split(/[.!?;\n]+/).map((s) => s.trim()).filter((s) => s.length > 3);
-  if (sentences.length >= count) {
-    return sentences.slice(0, count);
+function buildActArcProgression(primaryBiome, baseMood, baseWeather, sceneCount, lower) {
+  const acts = [];
+  for (let i = 0; i < sceneCount; i++) {
+    let biome = primaryBiome;
+    let mood = baseMood;
+    let weather = baseWeather;
+    if (sceneCount >= 4) {
+      if (i === 0) {
+        mood = baseMood === "stormy" ? "golden_hour" : baseMood;
+      } else if (i === 1) {
+        if (primaryBiome === "forest" && /(city|chase|street|car)/i.test(lower)) {
+          biome = "city";
+        }
+      } else if (i === sceneCount - 2) {
+        mood = baseMood === "daylight" ? "golden_hour" : baseMood;
+        if (baseWeather === "clear" && (biome === "city" || biome === "cyber_arena")) {
+          weather = "rain";
+        }
+      } else if (i === sceneCount - 1) {
+        mood = biome === "cyber_arena" || biome === "space" ? "night_neon" : "golden_hour";
+        if (biome === "fantasy_kingdom") weather = "embers";
+      }
+    }
+    acts.push({ biome, mood, weather });
   }
-  const shortTitle = clean.length > 68 ? `${clean.slice(0, 65)}...` : clean;
-  const templates = [
-    `Opening establishing shot: ${shortTitle} comes alive across a rich 3D world.`,
-    `Action builds as characters move forward through ${shortTitle}.`,
-    `A dramatic close-up reveals dynamic motion and shifting lighting.`,
-    `High-speed tracking shot captures the climax of ${shortTitle}.`,
-    `Aerial flyover wraps up the journey with a cinematic finale.`
+  return acts;
+}
+function buildCinematicBeats(topic, count, primaryBiome, language) {
+  const clean = topic.trim();
+  const sentences = clean.split(/[.!?;\n]+/).map((s) => s.trim()).filter((s) => s.length > 5);
+  const shortSubject = clean.replace(/^(create|make|generate|a|an|the|explain)\s+/i, "").split(/\s+/).slice(0, 7).join(" ") || "the journey";
+  const isHindi = language === "Hindi" || language === "Hinglish";
+  const actBlueprints = [
+    {
+      title: "Act I: Wide Horizon",
+      narration: isHindi ? `Kahani ki shuruat hoti hai \u2014 ${shortSubject} ek shandaar drishya mein jeevant ho uthta hai.` : `Sweeping wide across the horizon as ${shortSubject} steps into motion under dramatic light.`,
+      keyPoint: "Wide establishing reveal"
+    },
+    {
+      title: "Act II: Velocity & Pursuit",
+      narration: isHindi ? `Raftar tez hoti hai jab mukhya kirdar aage badhte hain aur camera saath track karta hai.` : `Momentum surges forward through the world as the camera locks into a fluid tracking pursuit.`,
+      keyPoint: "Continuous tracking chase"
+    },
+    {
+      title: "Act III: Dramatic Tension",
+      narration: isHindi ? `Mausam aur roshni badalti hai \u2014 ab har kadam par romanch aur gehrai dikhayi deti hai.` : `Atmosphere deepens and shadows stretch as a low-angle push brings every detail into sharp focus.`,
+      keyPoint: "Atmospheric lighting shift"
+    },
+    {
+      title: "Act IV: Peak Climax",
+      narration: isHindi ? `Sabse bada mod \u2014 tez movement aur roshan energy ke beech mukhya kirdar aage nikalte hain.` : `At peak velocity, light trails and dynamic motion converge in a high-energy cinematic breakthrough.`,
+      keyPoint: "Climax breakthrough sequence"
+    },
+    {
+      title: "Act V: Golden Crane Finale",
+      narration: isHindi ? `Oonchai se aakhiri drishya \u2014 sunahri roshni mein poori duniya chamak uthti hai.` : `Rising into a sweeping aerial crane shot, golden light bathes the landscape as the finale unfolds.`,
+      keyPoint: "Aerial crane resolution"
+    },
+    {
+      title: "Epilogue: Horizon Fade",
+      narration: isHindi ? `Safar poora hota hai, aur ek yaadgar nazara screen par chhod jaata hai.` : `A serene horizon sweep closes the sequence with lingering reflections and glowing atmosphere.`,
+      keyPoint: "Closing horizon sweep"
+    }
   ];
-  return Array.from({ length: count }, (_, idx) => sentences[idx] || templates[idx % templates.length]);
+  return Array.from({ length: count }, (_, idx) => {
+    const bp = actBlueprints[idx % actBlueprints.length];
+    const narration = sentences[idx] || bp.narration;
+    return {
+      title: bp.title,
+      narration,
+      subtitle: narration.length > 82 ? `${narration.slice(0, 79).trimEnd()}...` : narration,
+      keyPoint: sentences[idx] && sentences[idx].length <= 48 ? sentences[idx] : `${bp.keyPoint} \xB7 ${primaryBiome.replace("_", " ")}`
+    };
+  });
 }
 function synthesizeLocalVideoStoryboard(params) {
   const rawTopic = params.topic.trim() || "A cinematic 3D adventure across living worlds";
+  const rawLower = rawTopic.toLowerCase();
   const normalized = normalizeMultilingualPrompt(rawTopic);
   const lower = `${rawTopic} ${normalized}`.toLowerCase();
-  const primaryBiome = inferBiomeFromText(lower, params.style);
-  const mood = inferMoodFromTopic(lower, params.style, primaryBiome);
-  const weather = inferWeatherFromText(lower, primaryBiome, mood);
-  const actorTemplates = inferActorsFromTopic(lower);
+  const rawBiome = inferBiomeFromText(rawLower, params.style);
+  const primaryBiome = rawBiome !== "forest" || /\b(forest|park|meadow|jungle|garden|village|woods|nature|trees)\b/.test(rawLower) ? rawBiome : inferBiomeFromText(lower, params.style);
+  const baseMood = inferMoodFromTopic(rawLower, params.style, primaryBiome);
+  const baseWeather = inferWeatherFromText(rawLower, primaryBiome, baseMood);
+  const actorTemplates = inferActorsFromTopic(rawLower);
   const sceneCount = params.durationSeconds >= 180 ? 6 : params.durationSeconds >= 90 ? 5 : 4;
-  const beats = splitTopicIntoBeats(rawTopic, sceneCount);
+  const beats = buildCinematicBeats(rawTopic, sceneCount, primaryBiome, params.language);
+  const actArcs = buildActArcProgression(primaryBiome, baseMood, baseWeather, sceneCount, lower);
   const sceneMotionPlans = [
-    { start: [-7.5, 1.5], end: [6.5, 0.8] },
-    { start: [6.5, 2], end: [-6.5, -0.5] },
-    { start: [-6, -1.8], end: [6.2, 2.2] },
-    { start: [-8, 0], end: [8, 0] },
-    { start: [5.5, -2.5], end: [-5.5, 2.5] },
-    { start: [-5, 1.2], end: [5, -1.2] }
+    { start: [-8.2, 2.4], end: [6.8, -1.6] },
+    { start: [-5.5, -4.2], end: [7.6, 2.8] },
+    { start: [7.2, 3.2], end: [-6.4, -2.1] },
+    { start: [-9, 0.4], end: [8.6, 0.2] },
+    { start: [4.8, -4.6], end: [-5.6, 3.6] },
+    { start: [-6, 2.2], end: [5.5, -2.4] }
   ];
-  const scenesRaw = beats.map((beatText, idx) => {
+  const scenesRaw = beats.map((beat, idx) => {
     const plan = sceneMotionPlans[idx % sceneMotionPlans.length];
+    const arc = actArcs[idx];
     const shot = params.cameraOverride && params.cameraOverride !== "auto" ? params.cameraOverride : CAMERA_SEQUENCE[idx % CAMERA_SEQUENCE.length];
+    const wantsDance = /\b(dance|dancing|party|disco|club|concert|dj|hip hop|tiktok)\b/.test(lower);
     const actors = actorTemplates.map((t, aIdx) => {
-      const action = t.role === "car" ? "drive" : t.role === "drone" || t.role === "bird" || t.role === "dragon" || t.role === "rocket" ? "fly" : idx % 2 === 1 ? "run" : "walk";
-      const offsetZ = (aIdx - 0.5) * 1.9;
+      const action = t.role === "car" ? "drive" : t.role === "drone" || t.role === "bird" || t.role === "dragon" || t.role === "rocket" ? "fly" : wantsDance && (t.role === "human" || t.role === "robot" || t.role === "student") ? "dance" : t.role === "wizard" && idx === sceneCount - 2 ? "cast-spell" : idx === 1 || idx === 3 ? "run" : idx === sceneCount - 1 && t.role !== "robot" ? "wave" : "walk";
+      const offsetZ = (aIdx - 0.5) * 2.1;
+      const offsetX = aIdx * -1.1;
       return {
         id: `actor_${t.role}_${aIdx}`,
         role: t.role,
         color: t.color,
         accentColor: t.accent,
         action,
-        expression: idx === sceneCount - 1 ? "happy" : idx === 2 ? "excited" : "focused",
-        startPos: [plan.start[0], plan.start[1] + offsetZ],
-        endPos: [plan.end[0], plan.end[1] + offsetZ],
-        scale: t.role === "car" || t.role === "dragon" ? 1.08 : 1.02
+        expression: idx === sceneCount - 1 ? "happy" : idx === sceneCount - 2 ? "excited" : "focused",
+        startPos: [plan.start[0] + offsetX, plan.start[1] + offsetZ],
+        endPos: [plan.end[0] + offsetX * 0.5, plan.end[1] + offsetZ],
+        scale: t.role === "car" || t.role === "dragon" ? 1.12 : 1.04
       };
     });
+    const isNight = arc.mood === "night_neon" || arc.biome === "space" || arc.biome === "cyber_arena";
+    const isGolden = arc.mood === "golden_hour";
     return {
       id: `local_sc_${idx + 1}`,
-      title: `Scene ${idx + 1}: ${idx === 0 ? "Establishing World" : idx === sceneCount - 1 ? "Cinematic Finale" : `Chapter ${idx + 1}`}`,
-      narration: beatText,
-      subtitle: beatText.length > 86 ? `${beatText.slice(0, 83)}...` : beatText,
-      keyPoints: [beatText.slice(0, 56)],
+      title: beat.title,
+      narration: beat.narration,
+      subtitle: beat.subtitle,
+      keyPoints: [beat.keyPoint],
       durationSeconds: 10,
-      biome: primaryBiome,
-      mood,
-      weather,
+      biome: arc.biome,
+      mood: arc.mood,
+      weather: arc.weather,
       cameraShot: shot,
       cameraMotion: idx % 2 === 0 ? "orbit" : "zoom-in",
-      transition: "crossfade",
+      transition: idx === sceneCount - 2 ? "zoom" : "crossfade",
       background: {
-        topColor: mood === "night_neon" ? "#0F172A" : "#0284C7",
-        bottomColor: mood === "night_neon" ? "#1E1B4B" : "#BAE6FD",
+        topColor: isNight ? "#070B18" : isGolden ? "#312E81" : "#0284C7",
+        bottomColor: isNight ? "#1E1B4B" : isGolden ? "#FDBA74" : "#BAE6FD",
         accentColor: actorTemplates[0]?.accent || "#38BDF8",
-        atmosphere: primaryBiome === "space" ? "stars" : "minimal"
+        atmosphere: arc.biome === "space" || isNight ? "stars" : isGolden ? "bokeh" : "minimal"
       },
       actors,
-      props: buildPropsForBiome(primaryBiome),
+      props: buildPropsForAct(arc.biome, idx, lower),
       elements: []
     };
   });
@@ -15838,7 +15997,7 @@ function synthesizeLocalVideoStoryboard(params) {
   const titleWords = rawTopic.split(/\s+/).slice(0, 6).join(" ");
   const draft = {
     id: `vid_local_${Date.now()}`,
-    title: titleWords.length > 4 ? titleWords : "NEXORA 3D Cinema Movie",
+    title: titleWords.length > 4 ? titleWords : "NEXORA Flow Cinema",
     videoType: params.videoType,
     style: params.style,
     aspectRatio: params.aspectRatio,
@@ -17456,8 +17615,8 @@ app.post("/api/video/storyboard", async (req, res) => {
     const sceneCount = durationSeconds <= 45 ? 4 : durationSeconds <= 120 ? 5 : 6;
     const perScene = Math.max(5, Math.round(durationSeconds / sceneCount));
     const formatDirective = videoType === "whiteboard_explainer" ? 'Format: Whiteboard Explainer Video \u2014 focus on crisp educational breakdown with 2-3 short punchy "keyPoints" per scene for on-screen diagram callouts plus supporting characters.' : videoType === "2d_motion" ? 'Format: 2D Motion Graphics Video \u2014 crisp visual storytelling with 2 short "keyPoints" callouts per scene, dynamic vector characters, and vibrant color palettes.' : videoType === "cinematic_story" ? 'Format: Cinematic Story / Documentary \u2014 dramatic film-grade storytelling, moody lighting moods ("golden_hour", "dramatic", "stormy"), wide camera framing, and poignant keyPoints.' : videoType === "3d_animation" ? "Format: Real-Time 3D Animated Movie \u2014 dynamic 3D world biomes, moving articulated 3D actors, vehicles/animals, and expressive camera cinematography." : 'Format: Auto \u2014 decide the best format ("3d_animation", "2d_motion", "whiteboard_explainer", or "cinematic_story") for this exact topic.';
-    const cameraRule = cameraOverride && cameraOverride !== "auto" ? `3. Use "${cameraOverride}" for cameraShot across scenes to honor the user's requested camera direction.` : '3. Vary dynamic "cameraShot" across scenes for genuine cinema pacing: open with "establish-orbit", cut to "tracking" or "low-angle" during peak action, use "dolly-in" for dramatic beats, and finish with "aerial" or "zoom-sweep". Never repeat the same shot twice in a row.';
-    const prompt = `Direct a continuous, visually vivid ${durationSeconds}-second (${Math.round(durationSeconds / 60 * 10) / 10} minute) animated video about: "${cleanTopic}".
+    const cameraRule = cameraOverride && cameraOverride !== "auto" ? `3. Use "${cameraOverride}" for cameraShot across scenes to honor the user's requested camera direction.` : '3. Vary dynamic "cameraShot" across scenes for Google Flow cinema pacing: open with "establish-orbit", transition through "tracking" or "low-angle-push", build climax with "dolly-in" or "aerial-flyover", and finish with "zoom-sweep". Never repeat the same shot twice in a row.';
+    const prompt = `Direct a continuous, visually vivid, film-grade ${durationSeconds}-second (${Math.round(durationSeconds / 60 * 10) / 10} minute) animated video about: "${cleanTopic}".
 ${formatDirective}
 Direction Style: ${style}
 Animation Intensity: ${animationIntensity}
@@ -17465,15 +17624,16 @@ Aspect Ratio: ${aspectRatio}
 Language for title, narration, keyPoints, and subtitles: ${language}
 
 CRITICAL SITUATIONAL & CONTINUITY RULES:
-1. Choose the world "biome" for EACH scene dynamically to match the exact situation of the story (and transition biomes naturally if the story moves locations):
+1. Choose the world "biome" for EACH scene dynamically to match the exact situation of the story AND evolve locations across acts so consecutive scenes look visually distinct:
    - Allowed biomes: "forest" (parks, meadows, villages, sports fields, nature), "city" (streets, racing cars, buildings, vlogs), "classroom" (school, math, science, homework), "indoor_studio" (coding, YouTube, podcast, music, stage, home), "ocean" (beach, island, sea, pirates, boats), "desert" (dunes, pyramids, safari), "mountain" (snow peaks, valley, winter), "fantasy_kingdom" (castles, magic, dragons, wizards), "cyber_arena" (esports, robots, sci-fi arena), "space" (ONLY if the prompt explicitly asks about planets, stars, rockets, astronauts, or outer space!).
    - NEVER use "space" as a default for everyday stories, comedy, sports, cars, coding, school, or animals!
-2. Choose scene "mood": "daylight", "golden_hour", "night_neon", "stormy", "cozy", or "dramatic".
-   Also choose "weather": "clear", "rain", "snow", "embers", or "wind" fitting the biome and mood.
+2. Evolve scene "mood" and "weather" naturally as a dramatic 3-act lighting arc (e.g., daylight/clear -> golden_hour/wind -> night_neon/rain or embers):
+   - mood: "daylight", "golden_hour", "night_neon", "stormy", "cozy", or "dramatic".
+   - weather: "clear", "rain", "snow", "embers", or "wind".
 ${cameraRule}
 4. CHARACTER CONSISTENCY, CHOREOGRAPHY & EXPRESSIONS:
    - Keep the main hero actor (same "role", same "color", same "accentColor") consistent across every scene in the story so viewers follow one unified protagonist.
-   - Stage 2 to 3 actively moving "actors" per scene with dynamic interacting choreography (e.g., hero + companion/rival/vehicle/bird/drone crossing paths or moving together across the terrain).
+   - Stage 2 to 3 actively moving "actors" per scene with distinct blocking coordinates across acts (varying travel directions\u2014left-to-right, diagonal depth sweeps, counter-crossings\u2014never identical coordinates in consecutive scenes).
    - Create ${sceneCount} progressive scenes (~${perScene}s each, summing to ${durationSeconds}s) that advance the story smoothly:
    - Keep narration vivid, expressive, and cinematic (1-2 crisp spoken sentences ~15-26 words) and subtitle under 78 characters.
    - Include "keyPoints": 2 to 3 punchy 3-to-6 word visual callouts per scene.
@@ -18041,33 +18201,59 @@ app.post("/api/video/veo", async (req, res) => {
       durationSeconds = 8,
       aspectRatio = "16:9",
       resolution = "720p",
-      style = "Realistic 3D",
-      cameraOverride = "auto"
+      style = "Cinematic 3D",
+      cameraOverride = "auto",
+      filmGrade = "auto",
+      previousInteractionId = "",
+      referenceImages = []
     } = req.body;
     const cleanPrompt = prompt.trim();
-    if (!cleanPrompt) {
+    const cleanPrevId = typeof previousInteractionId === "string" ? previousInteractionId.trim() : "";
+    if (!cleanPrompt && !cleanPrevId) {
       res.status(400).json({ error: "Please describe your video prompt." });
       return;
     }
-    const clampedSecs = Math.max(3, Math.min(15, Math.round(Number(durationSeconds) || 8)));
+    const isExtend = Boolean(cleanPrevId);
+    const maxAllowed = isExtend ? 10 : 15;
+    const clampedSecs = Math.max(3, Math.min(maxAllowed, Math.round(Number(durationSeconds) || 8)));
     const veoRatio = aspectRatio === "9:16" ? "9:16" : "16:9";
     const veoRes = resolution === "1080p" ? "1080p" : "720p";
-    const camDirective = cameraOverride && cameraOverride !== "auto" ? ` Use ${cameraOverride} cinematography.` : " Use dynamic continuous camera motion (tracking, dolly, or orbit).";
-    const directedPrompt = `${cleanPrompt}. Style: ${style}.${camDirective} Continuous fluid action, natural lighting, no static slideshow cuts.`;
-    const interaction = await ai.interactions.create(
+    const camDirective = cameraOverride && cameraOverride !== "auto" ? ` Use ${cameraOverride} cinematography.` : " Use continuous fluid camera choreography (tracking shot, dolly push, or orbital sweep).";
+    const gradeDirective = filmGrade && filmGrade !== "auto" && filmGrade !== "clean" ? ` Color grade: ${filmGrade.replace("_", " ")} film look with volumetric atmospheric depth.` : " Film-grade lighting, shallow depth of field, and atmospheric depth.";
+    const baseText = cleanPrompt || "Continue the scene smoothly with continuous camera motion and natural lighting.";
+    const directedPrompt = isExtend ? `Continue the scene seamlessly from the previous shot: ${baseText}.${camDirective}${gradeDirective}` : `${baseText}. Style: ${style}.${camDirective}${gradeDirective} Continuous fluid action, natural physics, zero static slideshow cuts.`;
+    const validImages = Array.isArray(referenceImages) ? referenceImages.filter(
+      (img) => img && typeof img.dataBase64 === "string" && img.dataBase64.trim().length > 32
+    ).slice(0, 3) : [];
+    const interactionInput = validImages.length > 0 ? [
+      ...validImages.map((img) => ({
+        type: "image",
+        mime_type: img.mimeType && img.mimeType.startsWith("image/") ? img.mimeType : "image/png",
+        data: img.dataBase64.replace(/^data:image\/[^;]+;base64,/, "")
+      })),
       {
-        model: "gemini-omni-1.2-flash",
-        input: directedPrompt,
-        background: false,
-        store: false,
-        stream: false,
-        response_format: {
-          type: "video",
-          aspect_ratio: veoRatio,
-          duration: `${clampedSecs}s`,
-          resolution: veoRes
-        }
-      },
+        type: "text",
+        text: directedPrompt
+      }
+    ] : directedPrompt;
+    const createPayload = {
+      model: "gemini-omni-1.2-flash",
+      input: interactionInput,
+      background: false,
+      store: true,
+      stream: false,
+      response_format: {
+        type: "video",
+        aspect_ratio: veoRatio,
+        duration: `${clampedSecs}s`,
+        resolution: veoRes
+      }
+    };
+    if (cleanPrevId) {
+      createPayload.previous_interaction_id = cleanPrevId;
+    }
+    const interaction = await ai.interactions.create(
+      createPayload,
       { timeout: 3e5 }
     );
     const videoPart = interaction.output_video;
@@ -18083,7 +18269,8 @@ app.post("/api/video/veo", async (req, res) => {
       model: "gemini-omni-1.2-flash",
       durationSeconds: clampedSecs,
       aspectRatio: veoRatio,
-      resolution: veoRes
+      resolution: veoRes,
+      interactionId: interaction.id || null
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -18095,6 +18282,132 @@ app.post("/api/video/veo", async (req, res) => {
       });
       return;
     }
+    res.status(info.status).json({ error: info.message });
+  }
+});
+app.post("/api/video/luma", async (req, res) => {
+  try {
+    const lumaKey = (process.env.LUMAAI_API_KEY || process.env.LUMA_API_KEY || "").trim();
+    if (!lumaKey || lumaKey === "MY_LUMA_API_KEY") {
+      res.status(503).json({
+        error: "Luma Labs Dream Machine requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key or switch to NEXORA Flow 3D Cinema for instant unlimited 3D motion."
+      });
+      return;
+    }
+    const {
+      prompt,
+      durationSeconds = 5,
+      aspectRatio = "16:9",
+      resolution = "720p",
+      style = "Cinematic 3D",
+      cameraOverride = "auto",
+      filmGrade = "auto",
+      model = "ray-2",
+      previousGenerationId
+    } = req.body;
+    const cleanPrevId = typeof previousGenerationId === "string" ? previousGenerationId.trim() : "";
+    const isExtend = Boolean(cleanPrevId);
+    const cleanPrompt = typeof prompt === "string" ? prompt.trim() : "";
+    if (!cleanPrompt && !isExtend) {
+      res.status(400).json({ error: "Prompt is required for Luma Labs generation." });
+      return;
+    }
+    const lumaRatio = aspectRatio === "9:16" ? "9:16" : aspectRatio === "1:1" ? "1:1" : "16:9";
+    const lumaRes = resolution === "1080p" ? "1080p" : resolution === "540p" ? "540p" : "720p";
+    const clampedSecs = Number(durationSeconds) >= 8 ? 9 : 5;
+    const lumaModel = model === "ray-flash-2" ? "ray-flash-2" : "ray-2";
+    const camDirective = cameraOverride && cameraOverride !== "auto" ? ` Camera movement: ${cameraOverride.replace("-", " ")}.` : "";
+    const gradeDirective = filmGrade && filmGrade !== "auto" && filmGrade !== "clean" ? ` Color grade: ${filmGrade.replace("_", " ")} cinema look.` : "";
+    const directedPrompt = isExtend ? `${cleanPrompt || "Continue seamlessly with continuous cinematic camera motion"}.${camDirective}${gradeDirective}` : `${cleanPrompt}. Style: ${style}.${camDirective}${gradeDirective} Photorealistic continuous cinema motion.`;
+    const createBody = {
+      model: lumaModel,
+      prompt: directedPrompt,
+      aspect_ratio: lumaRatio,
+      resolution: lumaRes,
+      duration: `${clampedSecs}s`
+    };
+    if (cleanPrevId) {
+      createBody.keyframes = {
+        frame0: {
+          type: "generation",
+          id: cleanPrevId
+        }
+      };
+    }
+    const createRes = await fetch("https://api.lumalabs.ai/dream-machine/v1/generations", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${lumaKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      },
+      body: JSON.stringify(createBody)
+    });
+    const createdJson = await createRes.json().catch(() => ({}));
+    if (!createRes.ok || !createdJson.id) {
+      const errMsg = createdJson.failure_reason || createdJson.detail || createdJson.error || `Luma API error (HTTP ${createRes.status})`;
+      res.status(createRes.status >= 400 ? createRes.status : 502).json({ error: errMsg });
+      return;
+    }
+    const generationId = createdJson.id;
+    let finalVideoUrl = "";
+    const startedAt = Date.now();
+    const maxWaitMs = 18e4;
+    while (Date.now() - startedAt < maxWaitMs) {
+      const pollRes = await fetch(
+        `https://api.lumalabs.ai/dream-machine/v1/generations/${encodeURIComponent(generationId)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${lumaKey}`,
+            Accept: "application/json"
+          }
+        }
+      );
+      const pollJson = await pollRes.json().catch(() => ({}));
+      if (pollJson.state === "completed" && pollJson.assets?.video) {
+        finalVideoUrl = pollJson.assets.video;
+        break;
+      }
+      if (pollJson.state === "failed") {
+        res.status(502).json({
+          error: pollJson.failure_reason || "Luma Dream Machine generation failed."
+        });
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 3500));
+    }
+    if (!finalVideoUrl) {
+      res.status(504).json({
+        error: "Luma Labs rendering timed out before completion. Please try a shorter 5s clip."
+      });
+      return;
+    }
+    let videoBase64 = "";
+    try {
+      const vidFetch = await fetch(finalVideoUrl);
+      if (vidFetch.ok) {
+        const len = Number(vidFetch.headers.get("content-length") || "0");
+        if (!len || len < 18 * 1024 * 1024) {
+          const buf = Buffer.from(await vidFetch.arrayBuffer());
+          if (buf.length < 18 * 1024 * 1024) {
+            videoBase64 = buf.toString("base64");
+          }
+        }
+      }
+    } catch {
+    }
+    res.json({
+      videoUrl: finalVideoUrl,
+      videoBase64: videoBase64 || void 0,
+      mimeType: "video/mp4",
+      model: lumaModel,
+      durationSeconds: clampedSecs,
+      aspectRatio: lumaRatio,
+      resolution: lumaRes,
+      generationId
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
     res.status(info.status).json({ error: info.message });
   }
 });

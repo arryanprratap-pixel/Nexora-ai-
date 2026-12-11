@@ -2049,9 +2049,9 @@ app.post('/api/video/storyboard', async (req, res) => {
     const cameraRule =
       cameraOverride && cameraOverride !== 'auto'
         ? `3. Use "${cameraOverride}" for cameraShot across scenes to honor the user's requested camera direction.`
-        : '3. Vary dynamic "cameraShot" across scenes for genuine cinema pacing: open with "establish-orbit", cut to "tracking" or "low-angle" during peak action, use "dolly-in" for dramatic beats, and finish with "aerial" or "zoom-sweep". Never repeat the same shot twice in a row.';
+        : '3. Vary dynamic "cameraShot" across scenes for Google Flow cinema pacing: open with "establish-orbit", transition through "tracking" or "low-angle-push", build climax with "dolly-in" or "aerial-flyover", and finish with "zoom-sweep". Never repeat the same shot twice in a row.';
 
-    const prompt = `Direct a continuous, visually vivid ${durationSeconds}-second (${Math.round((durationSeconds / 60) * 10) / 10} minute) animated video about: "${cleanTopic}".
+    const prompt = `Direct a continuous, visually vivid, film-grade ${durationSeconds}-second (${Math.round((durationSeconds / 60) * 10) / 10} minute) animated video about: "${cleanTopic}".
 ${formatDirective}
 Direction Style: ${style}
 Animation Intensity: ${animationIntensity}
@@ -2059,15 +2059,16 @@ Aspect Ratio: ${aspectRatio}
 Language for title, narration, keyPoints, and subtitles: ${language}
 
 CRITICAL SITUATIONAL & CONTINUITY RULES:
-1. Choose the world "biome" for EACH scene dynamically to match the exact situation of the story (and transition biomes naturally if the story moves locations):
+1. Choose the world "biome" for EACH scene dynamically to match the exact situation of the story AND evolve locations across acts so consecutive scenes look visually distinct:
    - Allowed biomes: "forest" (parks, meadows, villages, sports fields, nature), "city" (streets, racing cars, buildings, vlogs), "classroom" (school, math, science, homework), "indoor_studio" (coding, YouTube, podcast, music, stage, home), "ocean" (beach, island, sea, pirates, boats), "desert" (dunes, pyramids, safari), "mountain" (snow peaks, valley, winter), "fantasy_kingdom" (castles, magic, dragons, wizards), "cyber_arena" (esports, robots, sci-fi arena), "space" (ONLY if the prompt explicitly asks about planets, stars, rockets, astronauts, or outer space!).
    - NEVER use "space" as a default for everyday stories, comedy, sports, cars, coding, school, or animals!
-2. Choose scene "mood": "daylight", "golden_hour", "night_neon", "stormy", "cozy", or "dramatic".
-   Also choose "weather": "clear", "rain", "snow", "embers", or "wind" fitting the biome and mood.
+2. Evolve scene "mood" and "weather" naturally as a dramatic 3-act lighting arc (e.g., daylight/clear -> golden_hour/wind -> night_neon/rain or embers):
+   - mood: "daylight", "golden_hour", "night_neon", "stormy", "cozy", or "dramatic".
+   - weather: "clear", "rain", "snow", "embers", or "wind".
 ${cameraRule}
 4. CHARACTER CONSISTENCY, CHOREOGRAPHY & EXPRESSIONS:
    - Keep the main hero actor (same "role", same "color", same "accentColor") consistent across every scene in the story so viewers follow one unified protagonist.
-   - Stage 2 to 3 actively moving "actors" per scene with dynamic interacting choreography (e.g., hero + companion/rival/vehicle/bird/drone crossing paths or moving together across the terrain).
+   - Stage 2 to 3 actively moving "actors" per scene with distinct blocking coordinates across acts (varying travel directions—left-to-right, diagonal depth sweeps, counter-crossings—never identical coordinates in consecutive scenes).
    - Create ${sceneCount} progressive scenes (~${perScene}s each, summing to ${durationSeconds}s) that advance the story smoothly:
    - Keep narration vivid, expressive, and cinematic (1-2 crisp spoken sentences ~15-26 words) and subtitle under 78 characters.
    - Include "keyPoints": 2 to 3 punchy 3-to-6 word visual callouts per scene.
@@ -2754,7 +2755,7 @@ app.post('/api/captions', async (req, res) => {
   }
 });
 
-// 10. Genuine Pixel Video Generation (Veo / gemini-omni-1.2-flash via Interactions API — requires billing-enabled API key)
+// 10. Genuine Pixel Video Generation (Veo / gemini-omni-1.2-flash via Interactions API — supports Google Flow reference frames & multi-turn Extend Clip)
 app.post('/api/video/veo', async (req, res) => {
   try {
     const ai = getGeminiClient();
@@ -2763,8 +2764,11 @@ app.post('/api/video/veo', async (req, res) => {
       durationSeconds = 8,
       aspectRatio = '16:9',
       resolution = '720p',
-      style = 'Realistic 3D',
+      style = 'Cinematic 3D',
       cameraOverride = 'auto',
+      filmGrade = 'auto',
+      previousInteractionId = '',
+      referenceImages = [],
     } = req.body as {
       prompt: string;
       durationSeconds?: number;
@@ -2772,39 +2776,89 @@ app.post('/api/video/veo', async (req, res) => {
       resolution?: string;
       style?: string;
       cameraOverride?: string;
+      filmGrade?: string;
+      previousInteractionId?: string;
+      referenceImages?: Array<{ mimeType?: string; dataBase64?: string }>;
     };
 
     const cleanPrompt = prompt.trim();
-    if (!cleanPrompt) {
+    const cleanPrevId = typeof previousInteractionId === 'string' ? previousInteractionId.trim() : '';
+    if (!cleanPrompt && !cleanPrevId) {
       res.status(400).json({ error: 'Please describe your video prompt.' });
       return;
     }
 
-    const clampedSecs = Math.max(3, Math.min(15, Math.round(Number(durationSeconds) || 8)));
+    const isExtend = Boolean(cleanPrevId);
+    const maxAllowed = isExtend ? 10 : 15;
+    const clampedSecs = Math.max(3, Math.min(maxAllowed, Math.round(Number(durationSeconds) || 8)));
     const veoRatio = aspectRatio === '9:16' ? '9:16' : '16:9';
     const veoRes = resolution === '1080p' ? '1080p' : '720p';
     const camDirective =
       cameraOverride && cameraOverride !== 'auto'
         ? ` Use ${cameraOverride} cinematography.`
-        : ' Use dynamic continuous camera motion (tracking, dolly, or orbit).';
-    const directedPrompt = `${cleanPrompt}. Style: ${style}.${camDirective} Continuous fluid action, natural lighting, no static slideshow cuts.`;
+        : ' Use continuous fluid camera choreography (tracking shot, dolly push, or orbital sweep).';
+    const gradeDirective =
+      filmGrade && filmGrade !== 'auto' && filmGrade !== 'clean'
+        ? ` Color grade: ${filmGrade.replace('_', ' ')} film look with volumetric atmospheric depth.`
+        : ' Film-grade lighting, shallow depth of field, and atmospheric depth.';
 
-    const interaction = await ai.interactions.create(
-      {
-        model: 'gemini-omni-1.2-flash',
-        input: directedPrompt,
-        background: false,
-        store: false,
-        stream: false,
-        response_format: {
-          type: 'video',
-          aspect_ratio: veoRatio,
-          duration: `${clampedSecs}s`,
-          resolution: veoRes,
-        },
+    const baseText =
+      cleanPrompt || 'Continue the scene smoothly with continuous camera motion and natural lighting.';
+    const directedPrompt = isExtend
+      ? `Continue the scene seamlessly from the previous shot: ${baseText}.${camDirective}${gradeDirective}`
+      : `${baseText}. Style: ${style}.${camDirective}${gradeDirective} Continuous fluid action, natural physics, zero static slideshow cuts.`;
+
+    const validImages = Array.isArray(referenceImages)
+      ? referenceImages
+          .filter(
+            (img) =>
+              img &&
+              typeof img.dataBase64 === 'string' &&
+              img.dataBase64.trim().length > 32
+          )
+          .slice(0, 3)
+      : [];
+
+    const interactionInput: unknown =
+      validImages.length > 0
+        ? [
+            ...validImages.map((img) => ({
+              type: 'image',
+              mime_type:
+                img.mimeType && img.mimeType.startsWith('image/') ? img.mimeType : 'image/png',
+              data: img.dataBase64!.replace(/^data:image\/[^;]+;base64,/, ''),
+            })),
+            {
+              type: 'text',
+              text: directedPrompt,
+            },
+          ]
+        : directedPrompt;
+
+    const createPayload: Record<string, unknown> = {
+      model: 'gemini-omni-1.2-flash',
+      input: interactionInput,
+      background: false,
+      store: true,
+      stream: false,
+      response_format: {
+        type: 'video',
+        aspect_ratio: veoRatio,
+        duration: `${clampedSecs}s`,
+        resolution: veoRes,
       },
+    };
+    if (cleanPrevId) {
+      createPayload.previous_interaction_id = cleanPrevId;
+    }
+
+    const interaction = (await ai.interactions.create(
+      createPayload as Parameters<typeof ai.interactions.create>[0],
       { timeout: 300000 }
-    );
+    )) as {
+      id?: string;
+      output_video?: { data?: string; mime_type?: string };
+    };
 
     const videoPart = interaction.output_video;
     if (!videoPart || !videoPart.data) {
@@ -2822,6 +2876,7 @@ app.post('/api/video/veo', async (req, res) => {
       durationSeconds: clampedSecs,
       aspectRatio: veoRatio,
       resolution: veoRes,
+      interactionId: interaction.id || null,
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -2839,6 +2894,193 @@ app.post('/api/video/veo', async (req, res) => {
       });
       return;
     }
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+// 10b. Luma Labs Dream Machine Video Generation & Extension (ray-2 / ray-flash-2)
+app.post('/api/video/luma', async (req, res) => {
+  try {
+    const lumaKey = (process.env.LUMAAI_API_KEY || process.env.LUMA_API_KEY || '').trim();
+    if (!lumaKey || lumaKey === 'MY_LUMA_API_KEY') {
+      res.status(503).json({
+        error:
+          'Luma Labs Dream Machine requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key or switch to NEXORA Flow 3D Cinema for instant unlimited 3D motion.',
+      });
+      return;
+    }
+
+    const {
+      prompt,
+      durationSeconds = 5,
+      aspectRatio = '16:9',
+      resolution = '720p',
+      style = 'Cinematic 3D',
+      cameraOverride = 'auto',
+      filmGrade = 'auto',
+      model = 'ray-2',
+      previousGenerationId,
+    } = req.body as {
+      prompt?: string;
+      durationSeconds?: number;
+      aspectRatio?: string;
+      resolution?: string;
+      style?: string;
+      cameraOverride?: string;
+      filmGrade?: string;
+      model?: 'ray-2' | 'ray-flash-2';
+      previousGenerationId?: string;
+    };
+
+    const cleanPrevId = typeof previousGenerationId === 'string' ? previousGenerationId.trim() : '';
+    const isExtend = Boolean(cleanPrevId);
+    const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+
+    if (!cleanPrompt && !isExtend) {
+      res.status(400).json({ error: 'Prompt is required for Luma Labs generation.' });
+      return;
+    }
+
+    const lumaRatio =
+      aspectRatio === '9:16'
+        ? '9:16'
+        : aspectRatio === '1:1'
+          ? '1:1'
+          : '16:9';
+    const lumaRes =
+      resolution === '1080p'
+        ? '1080p'
+        : resolution === '540p'
+          ? '540p'
+          : '720p';
+    const clampedSecs = Number(durationSeconds) >= 8 ? 9 : 5;
+    const lumaModel = model === 'ray-flash-2' ? 'ray-flash-2' : 'ray-2';
+
+    const camDirective =
+      cameraOverride && cameraOverride !== 'auto'
+        ? ` Camera movement: ${cameraOverride.replace('-', ' ')}.`
+        : '';
+    const gradeDirective =
+      filmGrade && filmGrade !== 'auto' && filmGrade !== 'clean'
+        ? ` Color grade: ${filmGrade.replace('_', ' ')} cinema look.`
+        : '';
+    const directedPrompt = isExtend
+      ? `${cleanPrompt || 'Continue seamlessly with continuous cinematic camera motion'}.${camDirective}${gradeDirective}`
+      : `${cleanPrompt}. Style: ${style}.${camDirective}${gradeDirective} Photorealistic continuous cinema motion.`;
+
+    const createBody: Record<string, unknown> = {
+      model: lumaModel,
+      prompt: directedPrompt,
+      aspect_ratio: lumaRatio,
+      resolution: lumaRes,
+      duration: `${clampedSecs}s`,
+    };
+    if (cleanPrevId) {
+      createBody.keyframes = {
+        frame0: {
+          type: 'generation',
+          id: cleanPrevId,
+        },
+      };
+    }
+
+    const createRes = await fetch('https://api.lumalabs.ai/dream-machine/v1/generations', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${lumaKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(createBody),
+    });
+
+    const createdJson = (await createRes.json().catch(() => ({}))) as {
+      id?: string;
+      state?: string;
+      failure_reason?: string;
+      detail?: string;
+      error?: string;
+    };
+
+    if (!createRes.ok || !createdJson.id) {
+      const errMsg =
+        createdJson.failure_reason ||
+        createdJson.detail ||
+        createdJson.error ||
+        `Luma API error (HTTP ${createRes.status})`;
+      res.status(createRes.status >= 400 ? createRes.status : 502).json({ error: errMsg });
+      return;
+    }
+
+    const generationId = createdJson.id;
+    let finalVideoUrl = '';
+    const startedAt = Date.now();
+    const maxWaitMs = 180000;
+
+    while (Date.now() - startedAt < maxWaitMs) {
+      const pollRes = await fetch(
+        `https://api.lumalabs.ai/dream-machine/v1/generations/${encodeURIComponent(generationId)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${lumaKey}`,
+            Accept: 'application/json',
+          },
+        }
+      );
+      const pollJson = (await pollRes.json().catch(() => ({}))) as {
+        state?: string;
+        failure_reason?: string;
+        assets?: { video?: string };
+      };
+      if (pollJson.state === 'completed' && pollJson.assets?.video) {
+        finalVideoUrl = pollJson.assets.video;
+        break;
+      }
+      if (pollJson.state === 'failed') {
+        res.status(502).json({
+          error: pollJson.failure_reason || 'Luma Dream Machine generation failed.',
+        });
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 3500));
+    }
+
+    if (!finalVideoUrl) {
+      res.status(504).json({
+        error: 'Luma Labs rendering timed out before completion. Please try a shorter 5s clip.',
+      });
+      return;
+    }
+
+    // Attempt small-clip base64 relay (<18MB) for direct download without CORS blocks, falling back to signed URL
+    let videoBase64 = '';
+    try {
+      const vidFetch = await fetch(finalVideoUrl);
+      if (vidFetch.ok) {
+        const len = Number(vidFetch.headers.get('content-length') || '0');
+        if (!len || len < 18 * 1024 * 1024) {
+          const buf = Buffer.from(await vidFetch.arrayBuffer());
+          if (buf.length < 18 * 1024 * 1024) {
+            videoBase64 = buf.toString('base64');
+          }
+        }
+      }
+    } catch {
+      // Keep direct CDN videoUrl
+    }
+
+    res.json({
+      videoUrl: finalVideoUrl,
+      videoBase64: videoBase64 || undefined,
+      mimeType: 'video/mp4',
+      model: lumaModel,
+      durationSeconds: clampedSecs,
+      aspectRatio: lumaRatio,
+      resolution: lumaRes,
+      generationId,
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
     res.status(info.status).json({ error: info.message });
   }
 });

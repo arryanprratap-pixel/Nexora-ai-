@@ -247,12 +247,16 @@ export async function generateVideoStoryboard(
     animationIntensity?: VideoAnimationIntensity;
     cameraOverride?: VideoCameraOverride;
   },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { skipCreditCharge?: boolean }
 ): Promise<{
   title: string;
   videoType?: VideoFormatType;
   scenes: VideoScene[];
 }> {
+  if (options?.skipCreditCharge) {
+    return postJson('/api/video/storyboard', params, signal);
+  }
   return withCreditRefund('video', () => postJson('/api/video/storyboard', params, signal));
 }
 
@@ -264,8 +268,12 @@ export async function generateVeoVideo(
     resolution: VideoResolution;
     style?: VideoVisualStyle;
     cameraOverride?: VideoCameraOverride;
+    filmGrade?: string;
+    previousInteractionId?: string;
+    referenceImages?: Array<{ mimeType: string; dataBase64: string }>;
   },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { skipCreditCharge?: boolean }
 ): Promise<{
   videoBase64: string;
   mimeType: string;
@@ -273,8 +281,42 @@ export async function generateVeoVideo(
   durationSeconds: number;
   aspectRatio: string;
   resolution: string;
+  interactionId?: string | null;
 }> {
+  if (options?.skipCreditCharge) {
+    return postJson('/api/video/veo', params, signal);
+  }
   return withCreditRefund('video', () => postJson('/api/video/veo', params, signal));
+}
+
+export async function generateLumaVideo(
+  params: {
+    prompt: string;
+    durationSeconds: number;
+    aspectRatio: VideoAspectRatio;
+    resolution: VideoResolution;
+    style?: VideoVisualStyle;
+    cameraOverride?: VideoCameraOverride;
+    filmGrade?: string;
+    model?: 'ray-2' | 'ray-flash-2';
+    previousGenerationId?: string;
+  },
+  signal?: AbortSignal,
+  options?: { skipCreditCharge?: boolean }
+): Promise<{
+  videoUrl: string;
+  videoBase64?: string;
+  mimeType: string;
+  model: string;
+  durationSeconds: number;
+  aspectRatio: string;
+  resolution: string;
+  generationId?: string | null;
+}> {
+  if (options?.skipCreditCharge) {
+    return postJson('/api/video/luma', params, signal);
+  }
+  return withCreditRefund('video', () => postJson('/api/video/luma', params, signal));
 }
 
 export async function fetchElevenLabsVoices(): Promise<{

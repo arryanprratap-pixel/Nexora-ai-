@@ -136,6 +136,8 @@ export class Motion2DEngine implements VideoEngineController {
     animationIntensity: 'dynamic',
     visualStyle: 'Auto (AI Decides)',
     aspectRatio: '16:9',
+    filmGrade: 'auto',
+    cinemaBars: false,
     isSpeaking: false,
   };
 
@@ -275,26 +277,53 @@ export class Motion2DEngine implements VideoEngineController {
       this.drawMotionGraphics2D(ctx, w, h, scene, sceneProgress, timeSeconds);
     }
 
+    // Subtle cinema color grade tint + optical vignette for Flow polish
+    const grade = this.renderOptions.filmGrade;
+    if (grade !== 'clean' && this.mode !== 'whiteboard_explainer') {
+      ctx.save();
+      if (grade === 'noir') {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+        ctx.fillRect(0, 0, w, h);
+      } else if (grade === 'kodak_gold') {
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
+        ctx.fillRect(0, 0, w, h);
+      } else if (grade === 'neon_cyber') {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.07)';
+        ctx.fillRect(0, 0, w, h);
+      }
+      const vig = ctx.createRadialGradient(w / 2, h / 2, w * 0.28, w / 2, h / 2, w * 0.72);
+      vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vig.addColorStop(1, 'rgba(3, 6, 14, 0.34)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    if ((this.renderOptions.cinemaBars || storyboard.cinemaBars) && this.mode !== 'cinematic_story') {
+      const barH = Math.max(18, Math.round(h * 0.085));
+      ctx.fillStyle = '#04060A';
+      ctx.fillRect(0, 0, w, barH);
+      ctx.fillRect(0, h - barH, w, barH);
+    }
+
     if (burnOverlays) {
       ctx.save();
-      ctx.fillStyle = 'rgba(9, 13, 22, 0.78)';
-      ctx.beginPath();
-      ctx.roundRect(22, 20, Math.min(w - 44, 420), 38, 10);
-      ctx.fill();
-      ctx.font = '600 14px "Plus Jakarta Sans", sans-serif';
-      ctx.fillStyle = '#F8FAFC';
-      ctx.fillText(scene.title, 36, 44);
-
       const subText = scene.subtitle || scene.narration;
       if (subText) {
-        ctx.fillStyle = 'rgba(9, 13, 22, 0.84)';
-        ctx.beginPath();
-        ctx.roundRect(36, h - 74, w - 72, 48, 12);
-        ctx.fill();
-        ctx.font = '500 15px "DM Sans", sans-serif';
-        ctx.fillStyle = '#F1F5F9';
+        const yBase =
+          this.renderOptions.cinemaBars || storyboard.cinemaBars || this.mode === 'cinematic_story'
+            ? h - Math.max(32, Math.round(h * 0.115))
+            : h - 30;
+        ctx.font = `600 ${Math.max(14, Math.round(w * 0.017))}px "DM Sans", sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText(subText.slice(0, 86), w / 2, h - 44);
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 2;
+        ctx.fillStyle = this.mode === 'whiteboard_explainer' ? '#0F172A' : '#F8FAFC';
+        if (this.mode === 'whiteboard_explainer') {
+          ctx.shadowColor = 'rgba(255, 255, 255, 0.9)';
+        }
+        ctx.fillText(subText.slice(0, 86), w / 2, yBase);
       }
       ctx.restore();
     }

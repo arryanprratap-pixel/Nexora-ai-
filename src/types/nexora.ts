@@ -211,7 +211,15 @@ export type VideoFps = 24 | 30 | 60;
 
 export type VideoAnimationIntensity = 'subtle' | 'dynamic' | 'cinematic';
 
-export type VideoEngineMode = 'nexora_cinema' | 'veo_ai';
+export type VideoEngineMode = 'nexora_cinema' | 'veo_ai' | 'luma_ai';
+
+export type VideoFilmGrade =
+  | 'auto'
+  | 'anamorphic'
+  | 'neon_cyber'
+  | 'kodak_gold'
+  | 'noir'
+  | 'clean';
 
 export type VideoFormatType =
   | 'auto'
@@ -433,6 +441,8 @@ export interface VideoStoryboard {
   videoType: Exclude<VideoFormatType, 'auto'>;
   style: VideoVisualStyle;
   aspectRatio: VideoAspectRatio;
+  filmGrade?: VideoFilmGrade;
+  cinemaBars?: boolean;
   totalDurationSeconds: number;
   createdAt: number;
   scenes: VideoScene[];

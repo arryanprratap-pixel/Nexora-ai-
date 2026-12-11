@@ -910,8 +910,14 @@ export function inferBiomeFromText(text: string, style?: VideoVisualStyle | stri
   if (/\b(space|planet|solar system|astronaut|galaxy|cosmos|nebula|moon|mars|rocket|universe|orbit)\b/.test(lower)) {
     return 'space';
   }
-  if (/\b(forest|park|meadow|jungle|garden|village|woods|nature|trees)\b/.test(lower)) {
-    return 'forest';
+  if (/\b(dance|dancing|party|club|dj|disco|concert|stage|hip hop|rap|music video|tiktok|reels|singing)\b/.test(lower)) {
+    return 'indoor_studio';
+  }
+  if (/\b(cyber|cyberpunk|neon|robot|arena|gaming|esports|mech|futuristic|hologram|virtual|arcade|roblox|obby|minecraft|parkour)\b/.test(lower)) {
+    return 'cyber_arena';
+  }
+  if (/\b(dragon|castle|magic|wizard|kingdom|knight|sword|fantasy|fairy|dungeon|portal|spell|enchanted)\b/.test(lower)) {
+    return 'fantasy_kingdom';
   }
   if (/\b(city|street|road|car|racing|traffic|urban|building|skyscraper|vlog|downtown|bus|highway|taxi|police|chase)\b/.test(lower)) {
     return 'city';
@@ -919,7 +925,7 @@ export function inferBiomeFromText(text: string, style?: VideoVisualStyle | stri
   if (/\b(school|class|classroom|homework|study|math|maths|physics|chemistry|teacher|student|exam|board|desk|lecture|book)\b/.test(lower)) {
     return 'classroom';
   }
-  if (/\b(studio|office|coding|programming|python|javascript|ai|youtube|podcast|room|kitchen|living room|stage|concert|music|dance)\b/.test(lower)) {
+  if (/\b(studio|office|coding|programming|python|javascript|ai|youtube|podcast|room|kitchen|living room)\b/.test(lower)) {
     return 'indoor_studio';
   }
   if (/\b(ocean|sea|beach|island|boat|ship|water|river|lake|pirate|fish|swim|wave|surf)\b/.test(lower)) {
@@ -931,11 +937,8 @@ export function inferBiomeFromText(text: string, style?: VideoVisualStyle | stri
   if (/\b(mountain|snow|hill|climb|alps|everest|winter|peak|valley)\b/.test(lower)) {
     return 'mountain';
   }
-  if (/\b(dragon|castle|magic|wizard|kingdom|knight|sword|fantasy|fairy|dungeon|portal|spell|enchanted)\b/.test(lower)) {
-    return 'fantasy_kingdom';
-  }
-  if (/\b(cyber|cyberpunk|neon|robot|arena|gaming|esports|mech|futuristic|hologram|virtual|arcade)\b/.test(lower)) {
-    return 'cyber_arena';
+  if (/\b(forest|park|meadow|jungle|garden|village|woods|nature|trees)\b/.test(lower)) {
+    return 'forest';
   }
   // Default grounded outdoor world (park/village/forest) — never space by default!
   return 'forest';
@@ -943,7 +946,7 @@ export function inferBiomeFromText(text: string, style?: VideoVisualStyle | stri
 
 export function inferMoodFromText(text: string, biome: VideoBiome): VideoMood {
   const lower = (text || '').toLowerCase();
-  if (/\b(night|neon|midnight|dark|cyber|concert|club|spooky|horror|moonlight)\b/.test(lower)) {
+  if (/\b(night|neon|midnight|dark|cyber|concert|club|dance|dancing|party|dj|roblox|spooky|horror|moonlight)\b/.test(lower)) {
     return 'night_neon';
   }
   if (/\b(sunset|golden|sunrise|evening|dusk|warm)\b/.test(lower)) {
@@ -955,9 +958,9 @@ export function inferMoodFromText(text: string, biome: VideoBiome): VideoMood {
   if (/\b(cozy|study|home|story|warmth|cafe|library)\b/.test(lower)) {
     return 'cozy';
   }
-  if (biome === 'cyber_arena' || biome === 'space') return 'night_neon';
+  if (biome === 'cyber_arena' || biome === 'space' || biome === 'indoor_studio') return 'night_neon';
   if (biome === 'desert' || biome === 'fantasy_kingdom') return 'golden_hour';
-  if (biome === 'classroom' || biome === 'indoor_studio') return 'cozy';
+  if (biome === 'classroom') return 'cozy';
   return 'daylight';
 }
 
@@ -998,37 +1001,75 @@ export function interpolateActorTransform(
   sceneProgress: number,
   biome: VideoBiome,
   elapsedSeconds: number
-): { x: number; y: number; z: number; yaw: number } {
+): { x: number; y: number; z: number; yaw: number; bank?: number } {
   const t = Math.max(0, Math.min(1, sceneProgress));
-  // Smooth ease-in-out curve for natural movement
-  const smooth = t * t * (3 - 2 * t);
+  // Cinematic quintic smootherstep for buttery acceleration & deceleration
+  const smooth = t * t * t * (t * (t * 6 - 15) + 10);
   const sx = actor.startPos?.[0] ?? -4;
   const sz = actor.startPos?.[1] ?? 0;
   const ex = actor.endPos?.[0] ?? 4;
   const ez = actor.endPos?.[1] ?? 0;
 
-  const x = sx + (ex - sx) * smooth;
-  const z = sz + (ez - sz) * smooth;
+  const dx = ex - sx;
+  const dz = ez - sz;
+  const dist = Math.hypot(dx, dz);
+
+  // Subtle curved lateral arc so characters/vehicles steer organically rather than sliding on rails
+  let curveAmp = 0;
+  if (dist > 2.0) {
+    const idSeed = (actor.id || '').split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    const dir = idSeed % 2 === 0 ? 1 : -1;
+    const maxCurve = actor.role === 'car' ? 1.15 : actor.action === 'fly' ? 1.65 : 0.85;
+    curveAmp = Math.sin(smooth * Math.PI) * Math.min(maxCurve, dist * 0.14) * dir;
+  }
+  const perpX = dist > 0.01 ? -dz / dist : 0;
+  const perpZ = dist > 0.01 ? dx / dist : 1;
+
+  const x = sx + dx * smooth + perpX * curveAmp;
+  const z = sz + dz * smooth + perpZ * curveAmp;
   const floorY = groundHeightAt(biome, x, z);
 
+  // Compute instantaneous tangent for true steering / facing orientation
+  const dCurveDt =
+    dist > 2.0
+      ? Math.cos(smooth * Math.PI) *
+        Math.PI *
+        Math.min(
+          actor.role === 'car' ? 1.15 : actor.action === 'fly' ? 1.65 : 0.85,
+          dist * 0.14
+        ) *
+        (((actor.id || '').split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % 2 === 0)
+          ? 1
+          : -1)
+      : 0;
+  const tx = dx + perpX * dCurveDt;
+  const tz = dz + perpZ * dCurveDt;
+  const yaw = Math.hypot(tx, tz) > 0.12 ? Math.atan2(tx, tz) : 0;
+  const bank = Math.max(-0.28, Math.min(0.28, -dCurveDt * 0.06));
+
   let yOffset = 0;
-  if (actor.action === 'fly' || actor.role === 'drone' || actor.role === 'bird' || actor.role === 'dragon' || actor.role === 'rocket') {
-    yOffset = 2.4 + Math.sin(elapsedSeconds * 2.4 + x * 0.3) * 0.45;
+  if (
+    actor.action === 'fly' ||
+    actor.role === 'drone' ||
+    actor.role === 'bird' ||
+    actor.role === 'dragon' ||
+    actor.role === 'rocket'
+  ) {
+    yOffset =
+      2.35 +
+      Math.sin(t * Math.PI) * 0.55 +
+      Math.sin(elapsedSeconds * 2.1 + x * 0.25) * 0.38;
   } else if (actor.action === 'jump') {
     yOffset = Math.abs(Math.sin(elapsedSeconds * 3.8)) * 1.15;
   } else if (actor.action === 'run') {
-    yOffset = Math.abs(Math.sin(elapsedSeconds * 7.5)) * 0.14;
+    yOffset = Math.abs(Math.sin(elapsedSeconds * 7.5)) * 0.13;
   } else if (actor.action === 'walk') {
-    yOffset = Math.abs(Math.sin(elapsedSeconds * 4.5)) * 0.08;
+    yOffset = Math.abs(Math.sin(elapsedSeconds * 4.5)) * 0.07;
   } else if (actor.action === 'dance') {
-    yOffset = Math.abs(Math.sin(elapsedSeconds * 5.2)) * 0.25;
+    yOffset = Math.abs(Math.sin(elapsedSeconds * 5.2)) * 0.22;
   }
 
-  const dx = ex - sx;
-  const dz = ez - sz;
-  const yaw = Math.hypot(dx, dz) > 0.15 ? Math.atan2(dx, dz) : 0;
-
-  return { x, y: floorY + yOffset, z, yaw };
+  return { x, y: floorY + yOffset, z, yaw, bank };
 }
 
 function buildDefaultActorsForBiome(biome: VideoBiome, topicHint: string): VideoActorSpec[] {
@@ -1660,7 +1701,8 @@ export function sanitizeGeneratedScenes(
       const sceneText = `${title} ${narration}`;
       const combinedText = `${sceneText} ${topicHint}`;
       const explicitSceneBiome = inferBiomeFromText(sceneText, style);
-      const fallbackText = explicitSceneBiome !== 'forest' ? sceneText : combinedText;
+      const hasExplicitForestWords = /\b(forest|park|meadow|jungle|garden|village|woods|nature|trees)\b/i.test(sceneText);
+      const fallbackText = explicitSceneBiome !== 'forest' || hasExplicitForestWords ? sceneText : combinedText;
       const biome = resolveBiomeValue(s.biome ?? s.setting ?? s.environment, fallbackText, style);
 
       const rawMood = String(s.mood ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -1944,117 +1986,129 @@ export function resolveCameraTransform(
   intensity: VideoAnimationIntensity = 'dynamic',
   aspectRatio: VideoAspectRatio = '16:9'
 ): CameraTransformGoal {
-  const t = Math.max(0, Math.min(1, sceneProgress));
-  const amp = intensity === 'subtle' ? 0.65 : intensity === 'cinematic' ? 1.35 : 1.0;
-  const baseFov = aspectRatio === '9:16' ? 54 : aspectRatio === '1:1' ? 50 : 48;
+  const rawT = Math.max(0, Math.min(1, sceneProgress));
+  // Smooth cinematic ease-in-out curve for Fluid Flow camera sweeps
+  const t = rawT * rawT * (3 - 2 * rawT);
+  const amp = intensity === 'subtle' ? 0.65 : intensity === 'cinematic' ? 1.32 : 1.0;
+  const baseFov = aspectRatio === '9:16' ? 50 : aspectRatio === '1:1' ? 46 : 44;
+  // Subtle optical handheld/breathing micro-drift (never robotic)
+  const breathY = Math.sin(elapsedSeconds * 1.35) * 0.045 * amp;
+  const breathX = Math.cos(elapsedSeconds * 0.95) * 0.05 * amp;
 
   switch (shot) {
     case 'first-person': {
       const fwdX = Math.sin(heroPos.yaw);
       const fwdZ = Math.cos(heroPos.yaw);
-      const bob = Math.sin(elapsedSeconds * 6.5) * 0.08 * amp;
+      const bob = Math.sin(elapsedSeconds * 5.8) * 0.065 * amp;
       return {
-        camX: heroPos.x + fwdX * 0.35,
-        camY: heroPos.y + 1.85 + bob,
-        camZ: heroPos.z + fwdZ * 0.35,
-        lookX: heroPos.x + fwdX * 7.5 + Math.sin(elapsedSeconds * 1.2) * 0.35,
-        lookY: heroPos.y + 1.55 + bob * 0.6,
-        lookZ: heroPos.z + fwdZ * 7.5,
-        rollZ: Math.sin(elapsedSeconds * 3.2) * 0.018 * amp,
+        camX: heroPos.x + fwdX * 0.45,
+        camY: heroPos.y + 1.88 + bob,
+        camZ: heroPos.z + fwdZ * 0.45,
+        lookX: heroPos.x + fwdX * 8.5 + Math.sin(elapsedSeconds * 0.9) * 0.25,
+        lookY: heroPos.y + 1.55 + bob * 0.5,
+        lookZ: heroPos.z + fwdZ * 8.5,
+        rollZ: Math.sin(elapsedSeconds * 2.4) * 0.014 * amp,
         fov: baseFov + 8,
       };
     }
     case 'handheld': {
-      const shakeX = (Math.sin(elapsedSeconds * 4.7) * 0.22 + Math.cos(elapsedSeconds * 9.1) * 0.09) * amp;
-      const shakeY = (Math.cos(elapsedSeconds * 5.3) * 0.16 + Math.sin(elapsedSeconds * 11.3) * 0.06) * amp;
+      const shakeX =
+        (Math.sin(elapsedSeconds * 3.9) * 0.16 + Math.cos(elapsedSeconds * 7.7) * 0.07) * amp;
+      const shakeY =
+        (Math.cos(elapsedSeconds * 4.4) * 0.12 + Math.sin(elapsedSeconds * 9.3) * 0.05) * amp;
       return {
-        camX: heroPos.x * 0.65 - 2.2 * (1 - t) + shakeX,
-        camY: heroPos.y + 1.85 + shakeY,
-        camZ: heroPos.z + 6.4 - t * 1.2,
-        lookX: heroPos.x + shakeX * 0.4,
-        lookY: heroPos.y + 1.15 + shakeY * 0.4,
+        camX: heroPos.x * 0.72 - 2.6 * (1 - t) + shakeX,
+        camY: heroPos.y + 1.75 + shakeY,
+        camZ: heroPos.z + 6.2 - t * 1.4,
+        lookX: heroPos.x + shakeX * 0.35,
+        lookY: heroPos.y + 1.15 + shakeY * 0.35,
         lookZ: heroPos.z,
-        rollZ: Math.sin(elapsedSeconds * 3.8) * 0.032 * amp,
-        fov: baseFov,
+        rollZ: Math.sin(elapsedSeconds * 3.1) * 0.024 * amp,
+        fov: baseFov - 2,
       };
     }
     case 'dolly-in': {
       return {
-        camX: heroPos.x * 0.45 + (0.5 - t) * 1.4,
-        camY: heroPos.y + 2.4 - t * 0.45,
-        camZ: heroPos.z + 11.4 - t * 5.6 * Math.min(1.15, amp),
-        lookX: heroPos.x * 0.85,
-        lookY: heroPos.y + 1.15,
+        camX: heroPos.x * 0.65 + (0.5 - t) * 1.8 + breathX,
+        camY: heroPos.y + 2.35 - t * 0.6 + breathY,
+        camZ: heroPos.z + 10.8 - t * 5.8 * Math.min(1.15, amp),
+        lookX: heroPos.x * 0.92,
+        lookY: heroPos.y + 1.22,
         lookZ: heroPos.z,
         rollZ: 0,
-        fov: baseFov - t * 3.5 * amp,
+        fov: baseFov - t * 6.5 * amp,
       };
     }
     case 'tracking':
     case 'follow-hero': {
+      const fwdX = Math.sin(heroPos.yaw);
+      const fwdZ = Math.cos(heroPos.yaw);
+      const chaseDist = 6.2;
+      const sideOffset = -1.65 + t * 2.2;
       return {
-        camX: heroPos.x - 3.6 + t * 1.4,
-        camY: heroPos.y + 2.45 + Math.sin(t * Math.PI) * 0.45 * amp,
-        camZ: heroPos.z + 6.9,
-        lookX: heroPos.x + 0.5,
-        lookY: heroPos.y + 1.1,
-        lookZ: heroPos.z,
-        rollZ: 0,
-        fov: baseFov,
+        camX: heroPos.x - fwdX * chaseDist + sideOffset + breathX,
+        camY: heroPos.y + 2.15 + Math.sin(t * Math.PI) * 0.45 * amp + breathY,
+        camZ: heroPos.z - fwdZ * chaseDist * 0.35 + 5.4,
+        lookX: heroPos.x + fwdX * 2.2,
+        lookY: heroPos.y + 1.15,
+        lookZ: heroPos.z + fwdZ * 1.8,
+        rollZ: Math.sin(t * Math.PI) * 0.012 * amp,
+        fov: baseFov + 2,
       };
     }
     case 'low-angle':
     case 'low-angle-push': {
       return {
-        camX: heroPos.x + (0.5 - t) * 3.2 * amp,
-        camY: Math.max(0.95, heroPos.y + 0.45),
-        camZ: heroPos.z + 7.8 - t * 2.6,
+        camX: heroPos.x + (0.5 - t) * 3.8 * amp + breathX,
+        camY: Math.max(0.75, heroPos.y + 0.38 + breathY * 0.5),
+        camZ: heroPos.z + 7.2 - t * 2.8,
         lookX: heroPos.x,
-        lookY: heroPos.y + 1.45,
+        lookY: heroPos.y + 1.55,
         lookZ: heroPos.z,
-        rollZ: 0,
-        fov: baseFov + 4,
+        rollZ: -0.025 * amp,
+        fov: baseFov + 4 - t * 3.0,
       };
     }
     case 'aerial':
     case 'aerial-flyover': {
+      const craneAng = -0.45 + t * 0.95;
       return {
-        camX: -6.2 * amp + t * 12.4 * amp,
-        camY: 8.2 - Math.sin(t * Math.PI) * 1.4 * amp,
-        camZ: 10.6 - t * 3.0,
-        lookX: heroPos.x * 0.55,
-        lookY: 1.0,
-        lookZ: heroPos.z * 0.4,
-        rollZ: Math.sin(t * Math.PI) * 0.025 * amp,
-        fov: baseFov + 3,
+        camX: Math.sin(craneAng) * 12.5 * amp + breathX,
+        camY: 7.4 + Math.sin(t * Math.PI) * 2.2 * amp,
+        camZ: Math.cos(craneAng) * 11.8 - t * 2.2,
+        lookX: heroPos.x * 0.6,
+        lookY: 1.05,
+        lookZ: heroPos.z * 0.45,
+        rollZ: Math.sin(t * Math.PI) * 0.02 * amp,
+        fov: baseFov + 6,
       };
     }
     case 'zoom-sweep':
     case 'dialogue-pan': {
       return {
-        camX: (-4.8 + t * 9.6) * amp,
-        camY: 2.9 + Math.sin(t * Math.PI) * 0.5,
-        camZ: 8.8 - t * 2.1,
-        lookX: heroPos.x * 0.4,
+        camX: (-5.4 + t * 10.8) * amp + breathX,
+        camY: 2.55 + Math.sin(t * Math.PI) * 0.55 + breathY,
+        camZ: 8.2 - Math.sin(t * Math.PI) * 2.4,
+        lookX: heroPos.x * 0.55,
         lookY: 1.2,
-        lookZ: heroPos.z * 0.3,
+        lookZ: heroPos.z * 0.35,
         rollZ: 0,
-        fov: baseFov - Math.sin(t * Math.PI) * 6 * amp,
+        fov: baseFov - Math.sin(t * Math.PI) * 7.5 * amp,
       };
     }
     case 'orbit':
     case 'establish-orbit':
     default: {
-      const ang = -0.68 + t * 1.36 * amp;
+      const ang = -0.82 + t * 1.64 * amp;
       return {
-        camX: Math.sin(ang) * 11.2,
-        camY: 4.5 + Math.sin(t * Math.PI) * 0.9 * amp,
-        camZ: Math.cos(ang) * 11.2,
-        lookX: heroPos.x * 0.5,
-        lookY: 1.15,
-        lookZ: heroPos.z * 0.5,
+        camX: Math.sin(ang) * 11.4 + breathX,
+        camY: 4.1 + Math.sin(t * Math.PI) * 1.15 * amp + breathY,
+        camZ: Math.cos(ang) * 11.4,
+        lookX: heroPos.x * 0.55,
+        lookY: 1.18,
+        lookZ: heroPos.z * 0.55,
         rollZ: 0,
-        fov: baseFov,
+        fov: baseFov + 2 - t * 3.5,
       };
     }
   }
