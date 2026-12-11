@@ -5,6 +5,7 @@ import {
   Coins,
   Lock,
   LogOut,
+  Minus,
   RefreshCw,
   Search,
   Send,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  adminDeductCreditsOnServer,
   adminLoginOnServer,
   adminResolvePaymentOnServer,
   adminSendCreditsOnServer,
@@ -126,6 +128,26 @@ export const AdminDashboardView: React.FC = () => {
       await loadOverview(adminToken);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not send credits.');
+    }
+  };
+
+  const handleDeductCredits = async (uid: string, amountOverride?: number) => {
+    const raw = amountOverride ?? Number(creditInputs[uid] || '10');
+    if (!Number.isFinite(raw) || raw <= 0) {
+      setActionError('Enter a valid positive number of credits to deduct.');
+      return;
+    }
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const res = await adminDeductCreditsOnServer(adminToken, { uid, credits: raw });
+      setActionNotice(
+        `Deducted ${res.deductedCredits} credits from ${res.account.displayName} (${res.account.email}).`
+      );
+      setCreditInputs((prev) => ({ ...prev, [uid]: '' }));
+      await loadOverview(adminToken);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not deduct credits.');
     }
   };
 
@@ -312,7 +334,7 @@ export const AdminDashboardView: React.FC = () => {
               <span>Admin Dashboard · {adminIdInput}</span>
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Approve QR payment confirmations, send credits to users, and manage account suspensions until any date.
+              Approve QR payment confirmations, send or deduct user credits, and manage account suspensions until any date.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -535,14 +557,14 @@ export const AdminDashboardView: React.FC = () => {
                       <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-900">
                         <input
                           type="number"
-                          min={1}
-                          step={1}
+                          min={0.1}
+                          step="any"
                           value={creditInputs[u.uid] ?? ''}
                           onChange={(e) =>
                             setCreditInputs((prev) => ({ ...prev, [u.uid]: e.target.value }))
                           }
                           placeholder="10"
-                          aria-label={`Credits to send to ${u.displayName}`}
+                          aria-label={`Credits to adjust for ${u.displayName}`}
                           className="w-16 bg-transparent px-2 py-1 text-xs text-slate-900 focus:outline-none dark:text-white tabular-nums"
                         />
                         <button
@@ -553,6 +575,15 @@ export const AdminDashboardView: React.FC = () => {
                           <Send className="h-3 w-3" />
                           <span>Send</span>
                         </button>
+                        <button
+                          type="button"
+                          disabled={u.creditTenths <= 0}
+                          onClick={() => void handleDeductCredits(u.uid)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-40 whitespace-nowrap"
+                        >
+                          <Minus className="h-3 w-3" />
+                          <span>Deduct</span>
+                        </button>
                       </div>
 
                       <button
@@ -561,6 +592,15 @@ export const AdminDashboardView: React.FC = () => {
                         className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
                       >
                         +10
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={u.creditTenths <= 0}
+                        onClick={() => void handleDeductCredits(u.uid, 10)}
+                        className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 disabled:opacity-40 dark:text-rose-300 whitespace-nowrap"
+                      >
+                        -10
                       </button>
 
                       {banned ? (

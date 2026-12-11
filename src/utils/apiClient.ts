@@ -1315,6 +1315,53 @@ export async function adminSendCreditsOnServer(
   return { ok: true, account: data.account };
 }
 
+export async function adminDeductCreditsOnServer(
+  token: string,
+  params: { uid: string; credits: number }
+): Promise<{
+  ok: boolean;
+  account: import('../types/nexora').AccountCreditRecord;
+  deductedCredits: number;
+}> {
+  const resp = await fetch('/api/admin/deduct-credits', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const rawText = await resp.text().catch(() => '');
+  let data: {
+    error?: string;
+    message?: string;
+    ok?: boolean;
+    ledgerToken?: string;
+    deductedCredits?: number;
+    account?: import('../types/nexora').AccountCreditRecord;
+  } = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+  } catch {
+    data = {};
+  }
+  if (!resp.ok || !data.account) {
+    throw new Error(
+      formatApiErrorMessage(resp.status, data.error || data.message || rawText || 'Failed to deduct credits.')
+    );
+  }
+  saveLedgerToken(data.account.uid, data.ledgerToken);
+  if (data.account.uid === getActiveAccountUid()) {
+    emitAccountUpdate(data.account);
+  }
+  return {
+    ok: true,
+    account: data.account,
+    deductedCredits:
+      typeof data.deductedCredits === 'number' ? data.deductedCredits : params.credits,
+  };
+}
+
 export async function adminResolvePaymentOnServer(
   token: string,
   paymentId: string,

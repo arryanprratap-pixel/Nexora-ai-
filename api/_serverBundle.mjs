@@ -14574,6 +14574,35 @@ function registerCreditAndAdminRoutes(app2) {
       addedCredits: credits
     });
   });
+  app2.post("/api/admin/deduct-credits", requireAdminAuth, (req, res) => {
+    const body = req.body || {};
+    const uid = sanitizeUid(body.uid);
+    const credits = Number(body.credits);
+    if (!uid) {
+      res.status(400).json({ error: "Valid target user uid is required." });
+      return;
+    }
+    if (!Number.isFinite(credits) || credits <= 0 || credits > 1e5) {
+      res.status(400).json({ error: "Enter a valid positive credit amount to deduct." });
+      return;
+    }
+    const account = getOrCreateAccount(uid);
+    const deductTenths = Math.round(credits * 10);
+    if (deductTenths <= 0) {
+      res.status(400).json({ error: "Credit deduction amount must be at least 0.1 credits." });
+      return;
+    }
+    const actualDeductedTenths = Math.min(Math.max(0, account.creditTenths), deductTenths);
+    account.creditTenths = Math.max(0, account.creditTenths - deductTenths);
+    account.updatedAt = Date.now();
+    persistStore();
+    res.json({
+      ok: true,
+      account,
+      ledgerToken: signLedgerSnapshot(account),
+      deductedCredits: Number((actualDeductedTenths / 10).toFixed(1))
+    });
+  });
   app2.post("/api/admin/payments/:id/resolve", requireAdminAuth, (req, res) => {
     const reqId = (req.params.id || "").trim();
     const body = req.body || {};
