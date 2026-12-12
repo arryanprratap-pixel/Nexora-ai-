@@ -307,6 +307,160 @@ function buildActArcProgression(
   return acts;
 }
 
+function buildPresentationSlides(
+  topic: string,
+  count: number,
+  language: AppLanguage
+): Array<{ title: string; narration: string; subtitle: string; keyPoints: string[] }> {
+  const clean = topic.trim();
+  const shortSubject =
+    clean
+      .replace(/^(create|make|generate|build|a|an|the|presentation|slideshow|slides|pitch\s*deck)\s+/i, '')
+      .split(/\s+/)
+      .slice(0, 7)
+      .join(' ') || 'Strategic Overview';
+  const clauses = clean
+    .split(/[.!?;\n,]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 4);
+  const isHindi = language === 'Hindi' || language === 'Hinglish';
+
+  const deckBlueprints = [
+    {
+      title: `Slide 1: ${shortSubject}`,
+      narration: isHindi
+        ? `Namaste — aaj ke presentation mein hum ${shortSubject} ke mukhya pehlu aur vision ko samjhenge.`
+        : `Welcome to this visual deck exploring ${shortSubject}, key opportunities, and our core strategy.`,
+      keyPoints: [
+        clauses[0]?.slice(0, 44) || `Core focus: ${shortSubject.slice(0, 30)}`,
+        isHindi ? 'Clear problem aur market opportunity' : 'Clear vision & measurable goals',
+        isHindi ? 'Data-driven blueprint aur growth' : 'Data-backed roadmap & outcomes',
+      ],
+    },
+    {
+      title: 'Slide 2: Core Insights & Data',
+      narration: isHindi
+        ? `Sabse pehle samajhte hain mukhya trends, numbers aur woh drivers jo tezi se growth laa rahe hain.`
+        : `Looking at the core drivers and metrics, clear patterns highlight where momentum is accelerating.`,
+      keyPoints: [
+        clauses[1]?.slice(0, 44) || '3.2x faster execution velocity',
+        isHindi ? 'High engagement aur steady growth' : 'Rising adoption across key segments',
+        isHindi ? 'Smart efficiency aur cost optimization' : 'Measurable KPI lift quarter-over-quarter',
+      ],
+    },
+    {
+      title: 'Slide 3: Architecture & Workflow',
+      narration: isHindi
+        ? `Hamara step-by-step workflow complex kaam ko aasan, fast aur scalable bana deta hai.`
+        : `This streamlined three-stage architecture turns complex challenges into repeatable, scalable workflows.`,
+      keyPoints: [
+        clauses[2]?.slice(0, 44) || 'Stage 1: Automated discovery & setup',
+        'Stage 2: Real-time intelligent execution',
+        'Stage 3: Continuous quality & tracking',
+      ],
+    },
+    {
+      title: 'Slide 4: Impact & Performance',
+      narration: isHindi
+        ? `Real-world results dikhate hain ki sahi execution se productivity aur user trust dono badhte hain.`
+        : `Real-world deployment proves stronger reliability, faster turnaround, and sustained audience impact.`,
+      keyPoints: [
+        '98% operational reliability score',
+        '60% reduction in manual effort',
+        clauses[3]?.slice(0, 44) || 'Verified scale across teams',
+      ],
+    },
+    {
+      title: 'Slide 5: Strategic Roadmap',
+      narration: isHindi
+        ? `Agle charan mein hum naye features launch karke global scale par aage badhenge.`
+        : `Over the next quarters, Phase II expands automation, partner integrations, and global reach.`,
+      keyPoints: [
+        'Q1–Q2: Core launch & early scale',
+        'Q3: Deep analytics & ecosystem',
+        'Q4: Enterprise & global rollout',
+      ],
+    },
+    {
+      title: 'Slide 6: Key Takeaways & Next Steps',
+      narration: isHindi
+        ? `Toh doston, yeh tha hamara poora summary — ab milkar agle step par kaam shuru karte hain.`
+        : `To wrap up: clear focus, proven momentum, and an actionable plan ready for immediate launch.`,
+      keyPoints: [
+        'Clear problem-solution alignment',
+        'Proven metrics & scalable engine',
+        'Ready for immediate action today',
+      ],
+    },
+  ];
+
+  return Array.from({ length: count }, (_, idx) => {
+    const bp = deckBlueprints[idx % deckBlueprints.length];
+    return {
+      title: bp.title,
+      narration: bp.narration,
+      subtitle: bp.narration.length > 82 ? `${bp.narration.slice(0, 79).trimEnd()}...` : bp.narration,
+      keyPoints: bp.keyPoints,
+    };
+  });
+}
+
+function buildShortsBeats(
+  topic: string,
+  count: number,
+  language: AppLanguage
+): Array<{ title: string; narration: string; subtitle: string; keyPoints: string[] }> {
+  const clean = topic.trim();
+  const shortSubject =
+    clean
+      .replace(/^(create|make|generate|a|an|the|youtube|yt|short|shorts|reel|reels|tiktok)\s+/i, '')
+      .split(/\s+/)
+      .slice(0, 7)
+      .join(' ') || 'this wild moment';
+  const isHindi = language === 'Hindi' || language === 'Hinglish';
+
+  const shortsBlueprints = [
+    {
+      title: 'HOOK · Wait For This!',
+      narration: isHindi
+        ? `Ruko zara! Kya aapne kabhi dekha hai ${shortSubject} itni tezi se badalte hue?`
+        : `Stop scrolling! Watch what happens when ${shortSubject} kicks into full overdrive right now.`,
+      keyPoints: ['01 · SCROLL-STOP HOOK', shortSubject.slice(0, 28)],
+    },
+    {
+      title: 'TWIST · The Secret Move',
+      narration: isHindi
+        ? `Asli secret yahin chhupa hai — ek pal mein poora scene palat jaata hai!`
+        : `Here is the hidden twist nobody expects — everything accelerates in a single second!`,
+      keyPoints: ['02 · BIG REVEAL', 'Watch the speed shift'],
+    },
+    {
+      title: 'CLIMAX · Peak Energy',
+      narration: isHindi
+        ? `Ab dekho full power — roshni, speed aur action ek saath peak par pahunch gaya!`
+        : `Peak intensity hits right here — lights, motion, and unstoppable energy colliding live!`,
+      keyPoints: ['03 · PEAK MOMENT', 'Maximum impact'],
+    },
+    {
+      title: 'PAYOFF · Follow For More',
+      narration: isHindi
+        ? `Yeh toh bas shuruat thi — comment mein batao agla Short kis par chahiye!`
+        : `Now that is a clean finish! Drop a like and tell us what to animate next.`,
+      keyPoints: ['04 · FINAL PAYOFF', 'Like & Subscribe'],
+    },
+  ];
+
+  return Array.from({ length: count }, (_, idx) => {
+    const bp = shortsBlueprints[idx % shortsBlueprints.length];
+    return {
+      title: bp.title,
+      narration: bp.narration,
+      subtitle: bp.narration.length > 78 ? `${bp.narration.slice(0, 75).trimEnd()}...` : bp.narration,
+      keyPoints: bp.keyPoints,
+    };
+  });
+}
+
 function buildCinematicBeats(
   topic: string,
   count: number,
@@ -396,18 +550,56 @@ export function synthesizeLocalVideoStoryboard(
   const normalized = normalizeMultilingualPrompt(rawTopic);
   const lower = `${rawTopic} ${normalized}`.toLowerCase();
 
+  const isSlideshow = params.videoType === 'presentation_slideshow';
+  const isShorts = params.videoType === 'shorts';
+
   const rawBiome = inferBiomeFromText(rawLower, params.style);
-  const primaryBiome =
-    rawBiome !== 'forest' || /\b(forest|park|meadow|jungle|garden|village|woods|nature|trees)\b/.test(rawLower)
+  const primaryBiome = isSlideshow
+    ? 'indoor_studio'
+    : rawBiome !== 'forest' || /\b(forest|park|meadow|jungle|garden|village|woods|nature|trees)\b/.test(rawLower)
       ? rawBiome
       : inferBiomeFromText(lower, params.style);
-  const baseMood = inferMoodFromTopic(rawLower, params.style, primaryBiome);
-  const baseWeather = inferWeatherFromText(rawLower, primaryBiome, baseMood);
+  const baseMood = isSlideshow
+    ? 'cozy'
+    : inferMoodFromTopic(rawLower, params.style, primaryBiome);
+  const baseWeather = isSlideshow ? 'clear' : inferWeatherFromText(rawLower, primaryBiome, baseMood);
   const actorTemplates = inferActorsFromTopic(rawLower);
 
-  const sceneCount = params.durationSeconds >= 180 ? 6 : params.durationSeconds >= 90 ? 5 : 4;
-  const beats = buildCinematicBeats(rawTopic, sceneCount, primaryBiome, params.language);
-  const actArcs = buildActArcProgression(primaryBiome, baseMood, baseWeather, sceneCount, lower);
+  const sceneCount = isSlideshow
+    ? params.durationSeconds >= 120
+      ? 6
+      : 5
+    : isShorts
+      ? 4
+      : params.durationSeconds >= 180
+        ? 6
+        : params.durationSeconds >= 90
+          ? 5
+          : 4;
+
+  const slideBeats = isSlideshow
+    ? buildPresentationSlides(rawTopic, sceneCount, params.language)
+    : null;
+  const shortsBeats = isShorts
+    ? buildShortsBeats(rawTopic, sceneCount, params.language)
+    : null;
+  const beats =
+    slideBeats ||
+    shortsBeats ||
+    buildCinematicBeats(rawTopic, sceneCount, primaryBiome, params.language).map((b) => ({
+      title: b.title,
+      narration: b.narration,
+      subtitle: b.subtitle,
+      keyPoints: [b.keyPoint],
+    }));
+
+  const actArcs = isSlideshow
+    ? Array.from({ length: sceneCount }, () => ({
+        biome: 'indoor_studio' as VideoBiome,
+        mood: 'cozy' as VideoMood,
+        weather: 'clear' as VideoWeatherType,
+      }))
+    : buildActArcProgression(primaryBiome, baseMood, baseWeather, sceneCount, lower);
 
   // Curved multi-directional cinematic blocking trajectories across acts (never repetitive X ping-pong)
   const sceneMotionPlans: Array<{ start: [number, number]; end: [number, number] }> = [
@@ -429,8 +621,11 @@ export function synthesizeLocalVideoStoryboard(
 
     const wantsDance = /\b(dance|dancing|party|disco|club|concert|dj|hip hop|tiktok)\b/.test(lower);
     const actors: VideoActorSpec[] = actorTemplates.map((t, aIdx) => {
-      const action =
-        t.role === 'car'
+      const action = isSlideshow
+        ? aIdx === 0
+          ? 'talk'
+          : 'wave'
+        : t.role === 'car'
           ? 'drive'
           : t.role === 'drone' || t.role === 'bird' || t.role === 'dragon' || t.role === 'rocket'
             ? 'fly'
@@ -472,28 +667,31 @@ export function synthesizeLocalVideoStoryboard(
       title: beat.title,
       narration: beat.narration,
       subtitle: beat.subtitle,
-      keyPoints: [beat.keyPoint],
+      keyPoints: beat.keyPoints,
       durationSeconds: 10,
       biome: arc.biome,
       mood: arc.mood,
       weather: arc.weather,
       cameraShot: shot,
-      cameraMotion: idx % 2 === 0 ? 'orbit' : 'zoom-in',
-      transition: idx === sceneCount - 2 ? 'zoom' : 'crossfade',
+      cameraMotion: isSlideshow ? 'pan-right' : idx % 2 === 0 ? 'orbit' : 'zoom-in',
+      transition: isSlideshow ? 'wipe' : idx === sceneCount - 2 ? 'zoom' : 'crossfade',
       background: {
-        topColor: isNight ? '#070B18' : isGolden ? '#312E81' : '#0284C7',
-        bottomColor: isNight ? '#1E1B4B' : isGolden ? '#FDBA74' : '#BAE6FD',
+        topColor: isSlideshow ? '#090F1E' : isNight ? '#070B18' : isGolden ? '#312E81' : '#0284C7',
+        bottomColor: isSlideshow ? '#0F172A' : isNight ? '#1E1B4B' : isGolden ? '#FDBA74' : '#BAE6FD',
         accentColor: actorTemplates[0]?.accent || '#38BDF8',
         atmosphere:
-          arc.biome === 'space' || isNight
-            ? 'stars'
-            : isGolden
-              ? 'bokeh'
-              : 'minimal',
+          isSlideshow
+            ? 'minimal'
+            : arc.biome === 'space' || isNight
+              ? 'stars'
+              : isGolden
+                ? 'bokeh'
+                : 'minimal',
       },
       actors,
       props: buildPropsForAct(arc.biome, idx, lower),
       elements: [],
+      imagePrompt: `${beat.title}: ${beat.narration} Subject focus: ${rawTopic}. Setting: ${arc.biome.replace('_', ' ')} with ${arc.mood.replace('_', ' ')} lighting.`,
     };
   });
 

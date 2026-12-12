@@ -1329,11 +1329,26 @@ import { createGlbSlotManager } from './glbLoader.js';
       const body = new THREE.Mesh(cGeo, paintMat);
       body.position.y = 0.66;
       body.castShadow = !isSoftwareGl;
-      const frontSplitter = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.06, 0.32), carbonMat);
-      frontSplitter.position.set(0, 0.25, -2.14);
-      const frontGrille = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.18, 0.08), carbonMat);
-      frontGrille.position.set(0, 0.42, -2.11);
-      chassisGroup.add(body, frontSplitter, frontGrille);
+      const splitterShape = new THREE.Shape();
+      splitterShape.moveTo(-0.88, -0.18); splitterShape.lineTo(0.88, -0.18);
+      splitterShape.quadraticCurveTo(0.82, 0.12, 0.62, 0.16);
+      splitterShape.lineTo(-0.62, 0.16);
+      splitterShape.quadraticCurveTo(-0.82, 0.12, -0.88, -0.18);
+      const splitterGeo = new THREE.ExtrudeGeometry(splitterShape, { depth: 0.045, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.014, bevelSegments: 2 });
+      splitterGeo.rotateX(Math.PI / 2);
+      const frontSplitter = new THREE.Mesh(splitterGeo, carbonMat);
+      frontSplitter.position.set(0, 0.27, -2.06);
+      const grilleShape = new THREE.Shape();
+      grilleShape.moveTo(-0.56, -0.09); grilleShape.lineTo(0.56, -0.09);
+      grilleShape.lineTo(0.46, 0.09); grilleShape.lineTo(-0.46, 0.09);
+      grilleShape.closePath();
+      const grilleGeo = new THREE.ExtrudeGeometry(grilleShape, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 2 });
+      const frontGrille = new THREE.Mesh(grilleGeo, carbonMat);
+      frontGrille.position.set(0, 0.42, -2.14);
+      const grilleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.96, 8), chromeMat);
+      grilleBar.rotation.z = Math.PI / 2;
+      grilleBar.position.set(0, 0.42, -2.14);
+      chassisGroup.add(body, frontSplitter, frontGrille, grilleBar);
 
       const canopyGeo = new THREE.SphereGeometry(0.74, 20, 14);
       canopyGeo.scale(1.0, 0.54, 1.5);
@@ -1723,27 +1738,40 @@ import { createGlbSlotManager } from './glbLoader.js';
     let fpsBlaster = null;
     if (CFG.cameraView === 'First-Person' && CFG.category === 'shooter' && !isTank) {
       fpsBlaster = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(0.09, 0.11, 0.56),
-        new THREE.MeshPhysicalMaterial({ color: '#1e293b', metalness: 0.88, roughness: 0.22, clearcoat: 0.7 })
-      );
+      const gunMetal = new THREE.MeshPhysicalMaterial({ color: '#1e293b', metalness: 0.88, roughness: 0.24, clearcoat: 0.65 });
+      const gunTrim = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.85, roughness: 0.28 });
+      const recvShape = new THREE.Shape();
+      recvShape.moveTo(-0.24, -0.05); recvShape.lineTo(0.28, -0.04);
+      recvShape.lineTo(0.32, 0.03); recvShape.lineTo(0.12, 0.06);
+      recvShape.lineTo(-0.18, 0.06); recvShape.lineTo(-0.26, 0.01); recvShape.closePath();
+      const recvGeo = new THREE.ExtrudeGeometry(recvShape, { depth: 0.068, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.012, bevelSegments: 2 });
+      recvGeo.center();
+      recvGeo.rotateY(Math.PI / 2);
+      const body = new THREE.Mesh(recvGeo, gunMetal);
+      const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.044, 0.34, 12), gunTrim);
+      shroud.rotation.x = Math.PI / 2;
+      shroud.position.set(0, 0.015, -0.32);
       const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.028, 0.032, 0.46, 12),
-        new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.92, roughness: 0.18 })
+        new THREE.CylinderGeometry(0.022, 0.026, 0.52, 12),
+        new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.94, roughness: 0.16 })
       );
       barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.02, -0.34);
-      const glowStrip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.04, 0.025, 0.38),
+      barrel.position.set(0, 0.015, -0.39);
+      const opticFrame = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 8, 16, Math.PI * 1.4), gunMetal);
+      opticFrame.rotation.z = -Math.PI * 0.2;
+      opticFrame.position.set(0, 0.088, -0.04);
+      const energyCore = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.014, 0.24, 4, 8),
         new THREE.MeshBasicMaterial({ color: CFG.accentColor })
       );
-      glowStrip.position.set(0, 0.068, -0.08);
+      energyCore.rotation.x = Math.PI / 2;
+      energyCore.position.set(0, 0.045, -0.14);
       const muzzleRing = new THREE.Mesh(
-        new THREE.TorusGeometry(0.034, 0.01, 8, 16),
+        new THREE.TorusGeometry(0.034, 0.009, 8, 16),
         new THREE.MeshBasicMaterial({ color: CFG.accentColor })
       );
-      muzzleRing.position.set(0, 0.02, -0.57);
-      fpsBlaster.add(body, barrel, glowStrip, muzzleRing);
+      muzzleRing.position.set(0, 0.015, -0.64);
+      fpsBlaster.add(body, shroud, barrel, opticFrame, energyCore, muzzleRing);
       fpsBlaster.position.set(0.28, -0.24, -0.66);
       camera.add(fpsBlaster);
       hero.visible = false;
@@ -1927,11 +1955,15 @@ import { createGlbSlotManager } from './glbLoader.js';
         m.position.set(wx, wallH / 2, wz);
         m.castShadow = !isSoftwareGl;
         m.receiveShadow = !isSoftwareGl;
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.14, 0.24, sz + 0.14), trimWallMat);
-        cap.position.set(wx, wallH + 0.1, wz);
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, wallH + 0.26, 10), trimWallMat);
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.18, 0.34, sz + 0.18), trimWallMat);
+        plinth.position.set(wx, 0.17, wz);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.18, 0.22, sz + 0.18), trimWallMat);
+        cap.position.set(wx, wallH + 0.08, wz);
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, wallH + 0.28, 10), trimWallMat);
         pillar.position.set(wx + sx * 0.44, wallH / 2, wz + sz * 0.44);
-        scene.add(m, cap, pillar);
+        const pillarCap = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.44, 0.22, 10), trimWallMat);
+        pillarCap.position.set(wx + sx * 0.44, wallH + 0.12, wz + sz * 0.44);
+        scene.add(m, plinth, cap, pillar, pillarCap);
         if (segIdx % 7 === 0) {
           const sconce = new THREE.Group();
           sconce.position.set(wx, wallH * 0.62, wz + (sz > sx ? 0 : 0.42));
@@ -2713,29 +2745,99 @@ import { createGlbSlotManager } from './glbLoader.js';
     let sportsBall = null;
     const ballVel = new THREE.Vector3();
     if (CFG.category === 'sports') {
+      const ballCv = document.createElement('canvas');
+      ballCv.width = 256; ballCv.height = 128;
+      const bctx = ballCv.getContext('2d');
+      if (isCricket) {
+        bctx.fillStyle = '#991b1b';
+        bctx.fillRect(0, 0, 256, 128);
+        const rg = bctx.createLinearGradient(0, 0, 0, 128);
+        rg.addColorStop(0, 'rgba(255,255,255,0.18)'); rg.addColorStop(0.5, 'rgba(0,0,0,0)'); rg.addColorStop(1, 'rgba(0,0,0,0.28)');
+        bctx.fillStyle = rg; bctx.fillRect(0, 0, 256, 128);
+        bctx.strokeStyle = '#f8fafc'; bctx.lineWidth = 2.5;
+        bctx.setLineDash([5, 3]);
+        bctx.beginPath(); bctx.moveTo(0, 61); bctx.lineTo(256, 61); bctx.moveTo(0, 67); bctx.lineTo(256, 67); bctx.stroke();
+      } else if (CFG.subArchetype === 'basketball') {
+        bctx.fillStyle = '#ea580c';
+        bctx.fillRect(0, 0, 256, 128);
+        for (let i = 0; i < 420; i++) {
+          bctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.08)';
+          bctx.fillRect((i * 37) % 256, (i * 53) % 128, 2, 2);
+        }
+        bctx.strokeStyle = '#18181b'; bctx.lineWidth = 4;
+        bctx.beginPath();
+        bctx.moveTo(0, 64); bctx.lineTo(256, 64);
+        bctx.moveTo(64, 0); bctx.lineTo(64, 128);
+        bctx.moveTo(192, 0); bctx.lineTo(192, 128);
+        bctx.bezierCurveTo(192, 32, 128, 32, 128, 64);
+        bctx.stroke();
+      } else {
+        bctx.fillStyle = '#f8fafc';
+        bctx.fillRect(0, 0, 256, 128);
+        bctx.fillStyle = '#18181b';
+        for (let row = 0; row < 4; row++) {
+          for (let col = 0; col < 8; col++) {
+            if ((row + col) % 2 === 0) {
+              bctx.beginPath();
+              const cx = col * 32 + 16, cy = row * 32 + 16;
+              for (let k = 0; k < 5; k++) {
+                const a = (k / 5) * Math.PI * 2 - Math.PI / 2;
+                const px = cx + Math.cos(a) * 10, py = cy + Math.sin(a) * 10;
+                if (k === 0) bctx.moveTo(px, py); else bctx.lineTo(px, py);
+              }
+              bctx.closePath(); bctx.fill();
+            }
+          }
+        }
+      }
+      const ballTex = new THREE.CanvasTexture(ballCv);
+      ballTex.colorSpace = THREE.SRGBColorSpace;
       sportsBall = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(isCricket ? 0.26 : 0.45, 1),
-        new THREE.MeshStandardMaterial({ color: isCricket ? '#dc2626' : CFG.subArchetype === 'basketball' ? '#ea580c' : '#f8fafc', roughness: 0.32, metalness: 0.15, flatShading: true })
+        new THREE.SphereGeometry(isCricket ? 0.26 : 0.45, 24, 18),
+        new THREE.MeshPhysicalMaterial({ map: ballTex, roughness: isCricket ? 0.28 : 0.42, metalness: 0.08, clearcoat: isCricket ? 0.72 : 0.18 })
       );
+      sportsBall.castShadow = !isSoftwareGl;
       sportsBall.position.set(0, isCricket ? 0.3 : 0.45, isCricket ? -18 : -3);
       scene.add(sportsBall);
     }
 
-    const gemGeo = isGtaCity
-      ? new THREE.BoxGeometry(0.95, 0.42, 0.62)
-      : isHorror || isMaze
-        ? new THREE.TorusGeometry(0.35, 0.11, 8, 16)
-        : new THREE.OctahedronGeometry(0.55, 0);
     const gemMat = new THREE.MeshPhysicalMaterial({
       color: isGtaCity ? '#22c55e' : isHorror || isMaze ? '#facc15' : CFG.accentColor,
       emissive: isGtaCity ? '#16a34a' : isHorror || isMaze ? '#eab308' : CFG.accentColor,
-      emissiveIntensity: 1.0, roughness: 0.18, metalness: 0.35, clearcoat: 1,
+      emissiveIntensity: 0.82, roughness: 0.2, metalness: 0.42, clearcoat: 1,
     });
+    const gemTrimMat = new THREE.MeshStandardMaterial({ color: '#fde047', metalness: 0.88, roughness: 0.22 });
+    const cashShape = new THREE.Shape();
+    cashShape.moveTo(-0.42, -0.24); cashShape.lineTo(0.42, -0.24);
+    cashShape.lineTo(0.42, 0.24); cashShape.lineTo(-0.42, 0.24); cashShape.closePath();
+    const gtaCaseGeo = new THREE.ExtrudeGeometry(cashShape, { depth: 0.26, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 2 });
+    gtaCaseGeo.center();
+    const standardGemGeo = new THREE.OctahedronGeometry(0.52, 0);
+    const keyRingGeo = new THREE.TorusGeometry(0.32, 0.095, 10, 20);
     const cashAvenues = [-54, -18, 18, 54];
     const pickupTotal = isParkour || isFlight ? 0 : isHorror ? 5 : isMaze ? 4 : isGtaCity ? 10 : 8;
     const keySpots = [[-16, -16], [16, -16], [-16, 16], [16, 16], [0, -18]];
     for (let i = 0; i < pickupTotal; i++) {
-      const g = new THREE.Mesh(gemGeo, gemMat);
+      const g = new THREE.Group();
+      if (isGtaCity) {
+        const bundle = new THREE.Mesh(gtaCaseGeo, gemMat);
+        const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.56, 12), gemTrimMat);
+        strap.scale.set(0.75, 1.0, 1.0);
+        g.add(bundle, strap);
+      } else if (isHorror || isMaze) {
+        const bow = new THREE.Mesh(keyRingGeo, gemMat);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.52, 8), gemTrimMat);
+        stem.position.y = -0.42;
+        const teeth = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.2, 6), gemTrimMat);
+        teeth.rotation.z = Math.PI / 2;
+        teeth.position.set(0.11, -0.58, 0);
+        g.add(bow, stem, teeth);
+      } else {
+        const prism = new THREE.Mesh(standardGemGeo, gemMat);
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.04, 8, 20), gemTrimMat);
+        halo.rotation.x = Math.PI / 2;
+        g.add(prism, halo);
+      }
       const gz = isGtaCity ? -54 + ((i * 27) % 108) : (isHorror || isMaze) ? keySpots[i % keySpots.length][1] : -14 - i * 11;
       const gx = isGtaCity ? cashAvenues[i % 4] + (i % 2 === 0 ? 2 : -2) : (isHorror || isMaze) ? keySpots[i % keySpots.length][0] : CFG.category === 'racing' ? roadCenterX(gz) + ((i % 3 - 1) * 4.8) : (Math.random() - 0.5) * 14;
       g.position.set(gx, isVoxel ? voxelSize + 1.0 : groundHeightAt(gx, gz) + 1.0, gz);

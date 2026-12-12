@@ -8,7 +8,8 @@ export const STARTER_CREDIT_TENTHS = 150; // 15.0 starter credits
 export const CHAT_COST_TENTHS = 1; // 0.1 credit per chat/text AI request -> 10 credits = 100 chats
 export const APP_GEN_COST_TENTHS = 50; // 5.0 credits per app/game/website/3D generation or upgrade
 export const IMAGE_GEN_COST_TENTHS = 20; // 2.0 credits per AI image generation
-export const VIDEO_GEN_COST_TENTHS = 50; // 5.0 credits per AI video generation
+export const VIDEO_BASE_DURATION_SECONDS = 30;
+export const VIDEO_GEN_COST_TENTHS = 150; // 15.0 credits per 30s AI video generation (0.5 cr/sec)
 
 export const MIN_PURCHASE_CREDITS = 10;
 export const MAX_PURCHASE_CREDITS = 10000;
@@ -72,7 +73,7 @@ export const EXEMPT_TOOLS = new Set<ToolId>(['editor', 'prisma3d', 'history', 'a
 
 export function getToolCreditCostTenths(
   tool: ToolId,
-  options?: { engine?: GameTargetEngine | 'auto' }
+  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number }
 ): number {
   if (EXEMPT_TOOLS.has(tool)) {
     return 0;
@@ -85,7 +86,15 @@ export function getToolCreditCostTenths(
     return APP_GEN_COST_TENTHS;
   }
   if (tool === 'video') {
-    return VIDEO_GEN_COST_TENTHS;
+    const rawDuration = options?.durationSeconds;
+    const durationSeconds =
+      typeof rawDuration === 'number' && Number.isFinite(rawDuration)
+        ? Math.max(4, Math.min(600, Math.round(rawDuration)))
+        : VIDEO_BASE_DURATION_SECONDS;
+    return Math.max(
+      1,
+      Math.round((durationSeconds * VIDEO_GEN_COST_TENTHS) / VIDEO_BASE_DURATION_SECONDS)
+    );
   }
   if (tool === 'image') {
     return IMAGE_GEN_COST_TENTHS;

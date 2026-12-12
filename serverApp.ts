@@ -9,6 +9,7 @@ import {
   getEngineSpec,
   getModelSpec,
   inferAutoGameCamera,
+  inferVideoFormatFromText,
   sanitizeDeployFilePath,
   sanitizeGithubRepoName,
 } from './src/utils/nexoraLogic.ts';
@@ -45,6 +46,7 @@ import type {
 } from './src/types/nexora.ts';
 
 const TEXT_MODEL = 'gemini-4-hydrogen';
+const FREE_SCRIPT_MODEL = 'gemini-3.5-flash-lite';
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 
@@ -2021,7 +2023,7 @@ app.post('/api/video/storyboard', async (req, res) => {
       const localSb = synthesizeLocalVideoStoryboard({
         topic: cleanTopic,
         durationSeconds: Number(durationSeconds) || 120,
-        videoType: (videoType === 'auto' ? '3d_animation' : videoType) as Exclude<VideoFormatType, 'auto'>,
+        videoType: inferVideoFormatFromText(cleanTopic, videoType),
         style: (style as VideoVisualStyle) || 'Auto (AI Decides)',
         aspectRatio: (aspectRatio as VideoAspectRatio) || '16:9',
         language: (language as AppLanguage) || 'English',
@@ -2036,15 +2038,19 @@ app.post('/api/video/storyboard', async (req, res) => {
     const perScene = Math.max(5, Math.round(durationSeconds / sceneCount));
 
     const formatDirective =
-      videoType === 'whiteboard_explainer'
-        ? 'Format: Whiteboard Explainer Video — focus on crisp educational breakdown with 2-3 short punchy "keyPoints" per scene for on-screen diagram callouts plus supporting characters.'
-        : videoType === '2d_motion'
-          ? 'Format: 2D Motion Graphics Video — crisp visual storytelling with 2 short "keyPoints" callouts per scene, dynamic vector characters, and vibrant color palettes.'
-          : videoType === 'cinematic_story'
-            ? 'Format: Cinematic Story / Documentary — dramatic film-grade storytelling, moody lighting moods ("golden_hour", "dramatic", "stormy"), wide camera framing, and poignant keyPoints.'
-            : videoType === '3d_animation'
-              ? 'Format: Real-Time 3D Animated Movie — dynamic 3D world biomes, moving articulated 3D actors, vehicles/animals, and expressive camera cinematography.'
-              : 'Format: Auto — decide the best format ("3d_animation", "2d_motion", "whiteboard_explainer", or "cinematic_story") for this exact topic.';
+      videoType === 'presentation_slideshow'
+        ? 'Format: Executive Presentation Slideshow Video — structure each scene as a numbered Slide ("Slide 1: ...", "Slide 2: ...") with 3 crisp executive bullet "keyPoints" (4-8 words each) designed for sleek animated deck cards plus clear presenter voiceover.'
+        : videoType === 'shorts'
+          ? 'Format: Vertical YouTube Shorts / Reels Video — open Scene 1 with a punchy scroll-stopping hook, keep spoken narration fast and energetic (8-16 words per beat), and include 2 punchy "keyPoints" for kinetic short-form captions.'
+          : videoType === 'whiteboard_explainer'
+            ? 'Format: Whiteboard Explainer Video — focus on crisp educational breakdown with 2-3 short punchy "keyPoints" per scene for on-screen diagram callouts plus supporting characters.'
+            : videoType === '2d_motion'
+              ? 'Format: 2D Motion Graphics Video — crisp visual storytelling with 2 short "keyPoints" callouts per scene, dynamic vector characters, and vibrant color palettes.'
+              : videoType === 'cinematic_story'
+                ? 'Format: Cinematic Story / Documentary — dramatic film-grade storytelling, moody lighting moods ("golden_hour", "dramatic", "stormy"), wide camera framing, and poignant keyPoints.'
+                : videoType === '3d_animation'
+                  ? 'Format: Real-Time 3D Animated Movie — dynamic 3D world biomes, moving articulated 3D actors, vehicles/animals, and expressive camera cinematography.'
+                  : 'Format: Auto — decide the best format ("3d_animation", "2d_motion", "whiteboard_explainer", "cinematic_story", "presentation_slideshow", or "shorts") for this exact topic.';
 
     const cameraRule =
       cameraOverride && cameraOverride !== 'auto'
@@ -2072,6 +2078,7 @@ ${cameraRule}
    - Create ${sceneCount} progressive scenes (~${perScene}s each, summing to ${durationSeconds}s) that advance the story smoothly:
    - Keep narration vivid, expressive, and cinematic (1-2 crisp spoken sentences ~15-26 words) and subtitle under 78 characters.
    - Include "keyPoints": 2 to 3 punchy 3-to-6 word visual callouts per scene.
+   - Include "imagePrompt": a concise, vivid photorealistic photography or editorial art prompt in English (18-30 words, zero embedded text, zero watermarks, concrete subject, camera framing, dramatic lighting) tailored for Pollinations.ai image generation matching this exact scene.
    - Each actor MUST include:
      - role: one of "human", "student", "wizard", "robot", "cat", "dog", "car", "drone", "bird", "dragon", "rocket"
      - action: one of "walk", "run", "jump", "fly", "drive", "cast-spell", "dance", "wave", "talk" (never static "idle")
@@ -2092,12 +2099,13 @@ ${cameraRule}
           type: Type.ARRAY,
           items: {
             type: Type.OBJECT,
-            required: ['title', 'narration', 'durationSeconds', 'biome', 'mood', 'cameraShot', 'actors', 'props'],
+            required: ['title', 'narration', 'imagePrompt', 'durationSeconds', 'biome', 'mood', 'cameraShot', 'actors', 'props'],
             properties: {
               id: { type: Type.STRING },
               title: { type: Type.STRING },
               narration: { type: Type.STRING },
               subtitle: { type: Type.STRING },
+              imagePrompt: { type: Type.STRING },
               keyPoints: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
@@ -2166,9 +2174,9 @@ ${cameraRule}
     let lastErr: unknown = null;
 
     const attempts: Array<{ model: string; timeoutMs: number; useSchema: boolean }> = [
+      { model: FREE_SCRIPT_MODEL, timeoutMs: 22000, useSchema: true },
+      { model: FREE_SCRIPT_MODEL, timeoutMs: 22000, useSchema: false },
       { model: TEXT_MODEL, timeoutMs: 22000, useSchema: true },
-      { model: 'gemini-3.1-flash-lite', timeoutMs: 22000, useSchema: true },
-      { model: 'gemini-3.1-flash-lite', timeoutMs: 22000, useSchema: false },
     ];
 
     for (const attempt of attempts) {
@@ -2755,7 +2763,208 @@ app.post('/api/captions', async (req, res) => {
   }
 });
 
-// 10. Genuine Pixel Video Generation (Veo / gemini-omni-1.2-flash via Interactions API — supports Google Flow reference frames & multi-turn Extend Clip)
+// 9b. Free Zero-Key Pollinations.ai Scene Images for Shorts & Slideshows (no API key / no billing required)
+app.post('/api/video/scene-images', async (req, res) => {
+  try {
+    const {
+      aspectRatio = '16:9',
+      style = 'Photorealistic Cinema',
+      videoType = 'shorts',
+      scenes = [],
+    } = req.body as {
+      aspectRatio?: string;
+      style?: string;
+      videoType?: string;
+      scenes: Array<{ id?: string; title?: string; prompt?: string }>;
+    };
+
+    if (!Array.isArray(scenes) || scenes.length === 0) {
+      res.status(400).json({ error: 'At least one scene prompt is required.' });
+      return;
+    }
+
+    const validRatio =
+      aspectRatio === '9:16'
+        ? '9:16'
+        : aspectRatio === '1:1'
+          ? '1:1'
+          : '16:9';
+    const dims =
+      validRatio === '9:16'
+        ? { width: 720, height: 1280 }
+        : validRatio === '1:1'
+          ? { width: 1024, height: 1024 }
+          : { width: 1280, height: 720 };
+
+    const isShorts = videoType === 'shorts' || validRatio === '9:16';
+    const isSlideshow = videoType === 'presentation_slideshow';
+    const limitedScenes = scenes.slice(0, 6);
+    const seedBase = Math.floor(Date.now() % 100000);
+    const pollinationsKey = (process.env.POLLINATIONS_API_KEY || '').trim();
+
+    const buildScenePrompt = (sc: { title?: string; prompt?: string }, idx: number): string => {
+      const base = (sc.prompt || sc.title || `Scene ${idx + 1}`)
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 240);
+      if (isShorts) {
+        return `Photorealistic vertical 9:16 cinematic frame, dramatic studio lighting, ultra-detailed photography, shallow depth of field, no text, no watermark: ${base}, ${style}`;
+      }
+      if (isSlideshow) {
+        return `Clean executive widescreen photography, dark architectural studio backdrop with negative space on left for typography, ultra sharp, no embedded text, no watermark: ${base}, ${style}`;
+      }
+      return `Photorealistic cinematic film still, volumetric lighting, rich atmospheric depth, ultra-detailed textures, no text, no watermark: ${base}, ${style}`;
+    };
+
+    const fetchPollinationsSingle = async (
+      pollinationsUrl: string,
+      maxWaitSec = 10
+    ): Promise<{
+      imageUrl?: string;
+      model?: string;
+      retryAfterSec?: number;
+      error?: string;
+    }> => {
+      const headers: Record<string, string> = {
+        Accept: 'image/jpeg,image/png,image/webp,image/*',
+        'User-Agent': 'Mozilla/5.0 (compatible; NexoraStudio/1.0)',
+        ...(pollinationsKey ? { Authorization: `Bearer ${pollinationsKey}` } : {}),
+      };
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const resp = await fetch(pollinationsUrl, {
+          method: 'GET',
+          headers,
+          signal: AbortSignal.timeout(28000),
+        });
+
+        if (resp.ok) {
+          const contentType = (resp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+          if (contentType.startsWith('image/')) {
+            const bytes = Buffer.from(await resp.arrayBuffer());
+            if (bytes.length >= 1024) {
+              const actualModel = resp.headers.get('x-model-used') || 'sana';
+              return {
+                imageUrl: `data:${contentType};base64,${bytes.toString('base64')}`,
+                model: `pollinations/${actualModel}`,
+              };
+            }
+          }
+          return { error: 'Pollinations.ai returned an invalid image payload.' };
+        }
+
+        const retryHdr = Number(resp.headers.get('retry-after') || '0');
+        let retryWait = Number.isFinite(retryHdr) && retryHdr > 0 ? retryHdr : 0;
+        const errText = await resp.text().catch(() => '');
+        const match = errText.match(/Retry after\s+(\d+)s/i);
+        if (!retryWait && match) {
+          retryWait = Number(match[1]);
+        }
+
+        if ((resp.status === 402 || resp.status === 503 || resp.status === 429) && retryWait > 0) {
+          if (attempt === 0 && retryWait <= maxWaitSec) {
+            await new Promise((r) => setTimeout(r, (retryWait + 1) * 1000));
+            continue;
+          }
+          return {
+            retryAfterSec: retryWait,
+            error: `Pollinations.ai rate limit (HTTP ${resp.status}, retry after ${retryWait}s)`,
+          };
+        }
+
+        return {
+          error: `Pollinations.ai returned HTTP ${resp.status}`,
+        };
+      }
+
+      return { error: 'Pollinations.ai request timed out.' };
+    };
+
+    const results: Array<{
+      id: string;
+      imageUrl: string;
+      pollinationsUrl: string;
+      model: string;
+      retryAfterSec?: number;
+    }> = [];
+
+    if (pollinationsKey) {
+      // With a Pollinations key, fetch all scenes cleanly in batches of 3
+      for (let i = 0; i < limitedScenes.length; i += 3) {
+        const batch = limitedScenes.slice(i, i + 3);
+        const settled = await Promise.all(
+          batch.map(async (sc, offset) => {
+            const idx = i + offset;
+            const sceneId = sc.id || `scene_${idx + 1}`;
+            const fullPrompt = buildScenePrompt(sc, idx);
+            const seed = seedBase + idx * 137;
+            const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}?width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed}`;
+            const fetched = await fetchPollinationsSingle(pollinationsUrl, 12);
+            if (!fetched.imageUrl) {
+              throw new Error(fetched.error || `Failed generating scene ${idx + 1}`);
+            }
+            return {
+              id: sceneId,
+              imageUrl: fetched.imageUrl,
+              pollinationsUrl,
+              model: fetched.model || 'pollinations/flux',
+            };
+          })
+        );
+        results.push(...settled);
+      }
+    } else {
+      // Anonymous zero-key Pollinations.ai: fetch Scene 1 from server if clear, and provide
+      // CORS-enabled Pollinations URLs so the browser can resolve remaining scenes from the user's own IP!
+      let serverThrottled = false;
+      for (let idx = 0; idx < limitedScenes.length; idx++) {
+        const sc = limitedScenes[idx];
+        const sceneId = sc.id || `scene_${idx + 1}`;
+        const fullPrompt = buildScenePrompt(sc, idx);
+        const seed = seedBase + idx * 137;
+        const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}?width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed}`;
+
+        if (!serverThrottled && idx === 0) {
+          const fetched = await fetchPollinationsSingle(pollinationsUrl, 10);
+          if (fetched.imageUrl) {
+            results.push({
+              id: sceneId,
+              imageUrl: fetched.imageUrl,
+              pollinationsUrl,
+              model: fetched.model || 'pollinations/sana',
+            });
+            continue;
+          }
+          serverThrottled = true;
+          results.push({
+            id: sceneId,
+            imageUrl: '',
+            pollinationsUrl,
+            model: 'pollinations/sana',
+            retryAfterSec: fetched.retryAfterSec || 0,
+          });
+        } else {
+          results.push({
+            id: sceneId,
+            imageUrl: '',
+            pollinationsUrl,
+            model: 'pollinations/sana',
+          });
+        }
+      }
+    }
+
+    res.json({
+      images: results,
+      model: results[0]?.model || 'pollinations/sana',
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status >= 400 ? info.status : 502).json({ error: info.message });
+  }
+});
+
+// 10. Genuine MP4 Video Generation (Veo 2 `veo-2.0-generate-001` & Gemini Omni `gemini-omni-1.2-flash`)
 app.post('/api/video/veo', async (req, res) => {
   try {
     const ai = getGeminiClient();
@@ -2764,7 +2973,7 @@ app.post('/api/video/veo', async (req, res) => {
       durationSeconds = 8,
       aspectRatio = '16:9',
       resolution = '720p',
-      style = 'Cinematic 3D',
+      style = 'Photorealistic Cinema',
       cameraOverride = 'auto',
       filmGrade = 'auto',
       previousInteractionId = '',
@@ -2806,7 +3015,7 @@ app.post('/api/video/veo', async (req, res) => {
       cleanPrompt || 'Continue the scene smoothly with continuous camera motion and natural lighting.';
     const directedPrompt = isExtend
       ? `Continue the scene seamlessly from the previous shot: ${baseText}.${camDirective}${gradeDirective}`
-      : `${baseText}. Style: ${style}.${camDirective}${gradeDirective} Continuous fluid action, natural physics, zero static slideshow cuts.`;
+      : `${baseText}. Style: ${style}.${camDirective}${gradeDirective} Continuous fluid photorealistic cinema motion, natural physics, zero static slideshow cuts.`;
 
     const validImages = Array.isArray(referenceImages)
       ? referenceImages
@@ -2819,6 +3028,94 @@ app.post('/api/video/veo', async (req, res) => {
           .slice(0, 3)
       : [];
 
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const downloadGoogleVideoBase64 = async (remoteUri: string): Promise<string> => {
+      const isGoogleUri = /googleapis\.com|generativelanguage/i.test(remoteUri);
+      const vidResp = await fetch(remoteUri, {
+        headers: isGoogleUri && apiKey ? { 'x-goog-api-key': apiKey } : undefined,
+        signal: AbortSignal.timeout(45000),
+      });
+      if (!vidResp.ok) return '';
+      const len = Number(vidResp.headers.get('content-length') || '0');
+      if (len && len >= 35 * 1024 * 1024) return '';
+      const buf = Buffer.from(await vidResp.arrayBuffer());
+      return buf.length > 0 && buf.length < 35 * 1024 * 1024 ? buf.toString('base64') : '';
+    };
+
+    // 1. Primary path for new clips (when not continuing a Gemini Omni interaction): Veo 2 (`veo-2.0-generate-001`)
+    if (!isExtend && validImages.length <= 1) {
+      try {
+        const veo2Duration = Math.max(5, Math.min(8, clampedSecs));
+        const refImg = validImages[0];
+        let op = await ai.models.generateVideos({
+          model: 'veo-2.0-generate-001',
+          source: {
+            prompt: directedPrompt,
+            ...(refImg
+              ? {
+                  image: {
+                    imageBytes: refImg.dataBase64!.replace(/^data:image\/[^;]+;base64,/, ''),
+                    mimeType:
+                      refImg.mimeType && refImg.mimeType.startsWith('image/')
+                        ? refImg.mimeType
+                        : 'image/png',
+                  },
+                }
+              : {}),
+          },
+          config: {
+            numberOfVideos: 1,
+            aspectRatio: veoRatio,
+            durationSeconds: veo2Duration,
+          },
+        });
+
+        const pollStart = Date.now();
+        while (!op.done && Date.now() - pollStart < 150000) {
+          await new Promise((r) => setTimeout(r, 4000));
+          op = await ai.operations.getVideosOperation({ operation: op });
+        }
+
+        if (op.error) {
+          throw new Error(
+            typeof op.error.message === 'string'
+              ? op.error.message
+              : 'Veo 2 operation returned an error.'
+          );
+        }
+
+        const genVideo = op.response?.generatedVideos?.[0]?.video;
+        let veo2Base64 = genVideo?.videoBytes || '';
+        if (!veo2Base64 && genVideo?.uri) {
+          veo2Base64 = await downloadGoogleVideoBase64(genVideo.uri);
+        }
+
+        if (veo2Base64) {
+          res.json({
+            videoBase64: veo2Base64,
+            mimeType: genVideo?.mimeType || 'video/mp4',
+            model: 'veo-2.0-generate-001',
+            durationSeconds: veo2Duration,
+            aspectRatio: veoRatio,
+            resolution: veoRes,
+            interactionId: null,
+          });
+          return;
+        }
+      } catch (veo2Err) {
+        const info = extractErrorInfo(veo2Err);
+        const lower = info.message.toLowerCase();
+        const shouldTryOmni =
+          info.status === 404 ||
+          info.status === 400 ||
+          /not found|not_found|unsupported|unavailable|method|model/.test(lower);
+        if (!shouldTryOmni) {
+          throw veo2Err;
+        }
+      }
+    }
+
+    // 2. Interactions API video model (`gemini-omni-1.2-flash`) for AI Studio proxy & multi-turn Extend
     const interactionInput: unknown =
       validImages.length > 0
         ? [
@@ -2852,26 +3149,73 @@ app.post('/api/video/veo', async (req, res) => {
       createPayload.previous_interaction_id = cleanPrevId;
     }
 
-    const interaction = (await ai.interactions.create(
+    let interaction = (await ai.interactions.create(
       createPayload as Parameters<typeof ai.interactions.create>[0],
       { timeout: 300000 }
     )) as {
       id?: string;
-      output_video?: { data?: string; mime_type?: string };
+      status?: string;
+      output_video?: { data?: string; uri?: string; url?: string; mime_type?: string };
+      outputs?: Array<{ type?: string; data?: string; uri?: string; url?: string; mime_type?: string }>;
+      steps?: Array<{
+        type?: string;
+        content?: Array<{ type?: string; data?: string; uri?: string; url?: string; mime_type?: string }>;
+      }>;
     };
 
-    const videoPart = interaction.output_video;
-    if (!videoPart || !videoPart.data) {
+    if (
+      interaction.id &&
+      (interaction.status === 'in_progress' || interaction.status === 'queued')
+    ) {
+      const interactionId = interaction.id;
+      const pollStart = Date.now();
+      while (Date.now() - pollStart < 150000) {
+        await new Promise((r) => setTimeout(r, 3500));
+        const latest = (await ai.interactions.get(interactionId)) as typeof interaction;
+        interaction = latest;
+        if (latest.status !== 'in_progress' && latest.status !== 'queued') {
+          break;
+        }
+      }
+    }
+
+    let videoPart = interaction.output_video;
+    if (!videoPart || (!videoPart.data && !videoPart.uri && !videoPart.url)) {
+      const outItem = interaction.outputs?.find(
+        (o) => (o.type === 'video' || o.mime_type?.startsWith('video/')) && (o.data || o.uri || o.url)
+      );
+      if (outItem) {
+        videoPart = outItem;
+      } else {
+        for (const step of interaction.steps || []) {
+          const found = step.content?.find(
+            (b) => (b.type === 'video' || b.mime_type?.startsWith('video/')) && (b.data || b.uri || b.url)
+          );
+          if (found) {
+            videoPart = found;
+            break;
+          }
+        }
+      }
+    }
+
+    let finalVideoBase64 = videoPart?.data || '';
+    const remoteUri = videoPart?.uri || videoPart?.url || '';
+    if (!finalVideoBase64 && remoteUri) {
+      finalVideoBase64 = await downloadGoogleVideoBase64(remoteUri);
+    }
+
+    if (!finalVideoBase64) {
       res.status(502).json({
         error:
-          'Veo pixel video generation returned empty video data. Try again or switch to NEXORA 3D Cinema Engine.',
+          'Veo video generation returned empty MP4 video data. Please check your prompt or billing key quota and try again.',
       });
       return;
     }
 
     res.json({
-      videoBase64: videoPart.data,
-      mimeType: videoPart.mime_type || 'video/mp4',
+      videoBase64: finalVideoBase64,
+      mimeType: videoPart?.mime_type || 'video/mp4',
       model: 'gemini-omni-1.2-flash',
       durationSeconds: clampedSecs,
       aspectRatio: veoRatio,
@@ -2890,7 +3234,7 @@ app.post('/api/video/veo', async (req, res) => {
 
     if (isBillingOrQuota) {
       res.status(info.status >= 400 ? info.status : 402).json({
-        error: `Veo Pixel AI (gemini-omni-1.2-flash) requires a billing-enabled paid Gemini API key in Settings > Secrets (${info.message}). Switch back to NEXORA 3D Cinema Engine for instant real-time 3D/2D motion video.`,
+        error: `Veo AI Video (veo-2.0-generate-001 / gemini-omni-1.2-flash) requires a billing-enabled paid Gemini API key in Settings > Secrets (${info.message}).`,
       });
       return;
     }
@@ -2905,7 +3249,7 @@ app.post('/api/video/luma', async (req, res) => {
     if (!lumaKey || lumaKey === 'MY_LUMA_API_KEY') {
       res.status(503).json({
         error:
-          'Luma Labs Dream Machine requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key or switch to NEXORA Flow 3D Cinema for instant unlimited 3D motion.',
+          'Luma Labs Dream Machine requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key or use Veo AI MP4.',
       });
       return;
     }

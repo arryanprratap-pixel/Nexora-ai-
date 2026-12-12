@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import express from 'express';
+import { registerCreditAndAdminRoutes } from '../../serverLedger';
 import {
   DEFAULT_ELEVENLABS_VOICE_ID,
   ELEVENLABS_PRESET_VOICES,
@@ -2434,9 +2437,15 @@ test('credit pricing rules enforce 5 credits per app/upgrade, 10 credits per 100
   assert.equal(CREDIT_PACKS[0].credits, 10);
   assert.equal(CREDIT_PACKS[0].priceInr, 2);
 
-  // 5 credits per app/game/video generation or upgrade
+  // 5 credits per app/game generation; video generation scales at 15 credits per 30s (0.5 cr/sec)
   assert.equal(getToolCreditCostTenths('game'), APP_GEN_COST_TENTHS);
-  assert.equal(getToolCreditCostTenths('video'), 50);
+  assert.equal(getToolCreditCostTenths('video'), 150);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 30 }), 150);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 60 }), 300);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 120 }), 600);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 15 }), 75);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 8 }), 40);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 5 }), 25);
   assert.equal(formatCredits(APP_GEN_COST_TENTHS), '5');
 
   // 10 credits = 100 chats -> 0.1 credit per chat (1 tenth)
@@ -2570,3 +2579,255 @@ test('dance, party, and Roblox prompts get vibrant concert/cyber worlds and danc
   assert.equal(dragonBoard.scenes[0].biome, 'fantasy_kingdom');
   assert.ok(dragonBoard.scenes[0].actors.some((a) => a.role === 'dragon'));
 });
+
+test('3D game synthesizer eliminates blocky sports balls, flat shooters, and boxy car splitters', () => {
+  const soccer = synthesizeUniversalProject({
+    prompt: 'Realistic 3D football soccer stadium match',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.ok(soccer.html.includes('SphereGeometry('));
+  assert.ok(!soccer.html.includes('new THREE.IcosahedronGeometry(isCricket ? 0.26 : 0.45, 1)'));
+
+  const shooter = synthesizeUniversalProject({
+    prompt: 'First person sci-fi shooter mission',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.ok(shooter.html.includes('recvShape'));
+  assert.ok(shooter.html.includes('opticFrame'));
+
+  const gta = synthesizeUniversalProject({
+    prompt: 'GTA open world street city chase',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.ok(gta.html.includes('splitterShape'));
+  assert.ok(gta.html.includes('gtaCaseGeo'));
+  assert.ok(!gta.html.includes('new THREE.BoxGeometry(1.76, 0.06, 0.32)'));
+});
+
+test('Cloud Auth grants unlimited credits and zero deductions for arryanprratap@gmail.com across login and snapshot restore', async () => {
+  const app = express();
+  app.use(express.json());
+  registerCreditAndAdminRoutes(app);
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    let authRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'arryanprratap@gmail.com',
+        password: 'TestOwnerPass123!',
+        displayName: 'Arryan',
+      }),
+    });
+    if (authRes.status === 409) {
+      authRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'arryanprratap@gmail.com',
+          password: 'TestOwnerPass123!',
+        }),
+      });
+    }
+    assert.equal(authRes.status, 200);
+    const regData = (await authRes.json()) as {
+      user?: { uid: string; email: string };
+      account?: { isUnlimited?: boolean };
+      ledgerToken?: string;
+    };
+    assert.equal(regData.account?.isUnlimited, true);
+    assert.ok(regData.ledgerToken);
+
+    const consumeRes = await fetch(`${baseUrl}/api/credits/consume`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-nexora-ledger': regData.ledgerToken,
+      },
+      body: JSON.stringify({
+        uid: regData.user?.uid,
+        action: 'video',
+        ledgerToken: regData.ledgerToken,
+      }),
+    });
+    assert.equal(consumeRes.status, 200);
+    const consumeData = (await consumeRes.json()) as {
+      deductedTenths?: number;
+      account?: { isUnlimited?: boolean };
+    };
+    assert.equal(consumeData.deductedTenths, 0);
+    assert.equal(consumeData.account?.isUnlimited, true);
+
+    const syncRes = await fetch(`${baseUrl}/api/account/sync`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-nexora-ledger': regData.ledgerToken,
+      },
+      body: JSON.stringify({
+        uid: regData.user?.uid,
+        email: 'arryanprratap@gmail.com',
+        displayName: 'Arryan',
+        ledgerToken: regData.ledgerToken,
+      }),
+    });
+    assert.equal(syncRes.status, 200);
+    const syncData = (await syncRes.json()) as {
+      account?: { isUnlimited?: boolean };
+      ledgerToken?: string;
+    };
+    assert.equal(syncData.account?.isUnlimited, true);
+    assert.ok(syncData.ledgerToken);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('inferVideoFormatFromText and synthesizeLocalVideoStoryboard support presentation_slideshow and shorts', () => {
+  assert.equal(inferVideoFormatFromText('Create an investor pitch deck presentation slideshow', 'auto'), 'presentation_slideshow');
+  assert.equal(inferVideoFormatFromText('Quarterly keynote slides on cloud growth', 'auto'), 'presentation_slideshow');
+  assert.equal(inferVideoFormatFromText('Fast-paced YouTube Shorts reel about a neon robot chef', 'auto'), 'shorts');
+  assert.equal(inferVideoFormatFromText('Viral TikTok clip in 9:16 vertical video', 'auto'), 'shorts');
+
+  const slideDeck = synthesizeLocalVideoStoryboard({
+    topic: 'AI cloud platform startup pitch presentation',
+    durationSeconds: 60,
+    videoType: 'presentation_slideshow',
+    style: 'Educational 3D',
+    aspectRatio: '16:9',
+    language: 'English',
+  });
+  assert.equal(slideDeck.videoType, 'presentation_slideshow');
+  assert.ok(slideDeck.scenes.length >= 5);
+  assert.ok(slideDeck.scenes[0].title.startsWith('Slide 1'));
+  assert.ok((slideDeck.scenes[0].keyPoints?.length ?? 0) >= 3);
+  assert.equal(slideDeck.qualityReport?.passed, true);
+
+  const shortsBoard = synthesizeLocalVideoStoryboard({
+    topic: 'Robot chef speedrun taco reel',
+    durationSeconds: 30,
+    videoType: 'shorts',
+    style: '3D Cartoon / Pixar',
+    aspectRatio: '9:16',
+    language: 'English',
+  });
+  assert.equal(shortsBoard.videoType, 'shorts');
+  assert.equal(shortsBoard.aspectRatio, '9:16');
+  assert.equal(shortsBoard.scenes.length, 4);
+  assert.ok(shortsBoard.scenes[0].title.includes('HOOK'));
+  assert.equal(shortsBoard.qualityReport?.passed, true);
+});
+
+test('POST /api/credits/consume deducts 15 credits for 30s video and 30 credits for 60s video', async () => {
+  const app = express();
+  app.use(express.json());
+  registerCreditAndAdminRoutes(app);
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const uid = `video_price_${Date.now()}`;
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: `${uid}@example.com`,
+        password: 'TestUserPass123!',
+        displayName: 'VideoTester',
+      }),
+    });
+    assert.equal(regRes.status, 200);
+    const regData = (await regRes.json()) as {
+      user: { uid: string };
+      account: { creditTenths: number };
+      ledgerToken: string;
+    };
+    assert.equal(regData.account.creditTenths, 150);
+
+    // 30s video costs exact 15 credits (150 tenths) -> balance goes 150 -> 0
+    const consume30Res = await fetch(`${baseUrl}/api/credits/consume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uid: regData.user.uid,
+        tool: 'video',
+        durationSeconds: 30,
+        ledgerToken: regData.ledgerToken,
+      }),
+    });
+    assert.equal(consume30Res.status, 200);
+    const consume30Data = (await consume30Res.json()) as {
+      deductedTenths: number;
+      account: { creditTenths: number };
+      ledgerToken: string;
+    };
+    assert.equal(consume30Data.deductedTenths, 150);
+    assert.equal(consume30Data.account.creditTenths, 0);
+
+    // 60s video requires 30 credits (300 tenths) -> 402 Insufficient credits with 0 left
+    const consume60Res = await fetch(`${baseUrl}/api/credits/consume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uid: regData.user.uid,
+        tool: 'video',
+        durationSeconds: 60,
+        ledgerToken: consume30Data.ledgerToken,
+      }),
+    });
+    assert.equal(consume60Res.status, 402);
+    const consume60Data = (await consume60Res.json()) as { neededTenths: number };
+    assert.equal(consume60Data.neededTenths, 300);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('sanitizeGeneratedScenes and local director preserve imagePrompt & imageUrl for Imagen Ken Burns playback', () => {
+  const sanitized = sanitizeGeneratedScenes(
+    [
+      {
+        id: 'shot_1',
+        title: 'HOOK · Espresso Extraction',
+        narration: 'Rich golden crema pours in dramatic close-up lighting.',
+        imagePrompt: '9:16 macro studio photo of luxury espresso pulling golden crema, dark backdrop',
+        imageUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        durationSeconds: 8,
+      },
+    ],
+    30,
+    'Espresso commercial Short',
+    'Cinematic 3D'
+  );
+  assert.equal(sanitized.length, 1);
+  assert.equal(
+    sanitized[0].imagePrompt,
+    '9:16 macro studio photo of luxury espresso pulling golden crema, dark backdrop'
+  );
+  assert.equal(sanitized[0].imageUrl, 'data:image/png;base64,iVBORw0KGgo=');
+
+  const deck = synthesizeLocalVideoStoryboard({
+    topic: 'Renewable solar grid 2026 presentation',
+    durationSeconds: 60,
+    videoType: 'presentation_slideshow',
+    style: 'Realistic 3D',
+    aspectRatio: '16:9',
+    language: 'English',
+  });
+  assert.ok(deck.scenes.every((s) => typeof s.imagePrompt === 'string' && s.imagePrompt.length > 20));
+});
+

@@ -798,14 +798,26 @@ export function createWorldEnvironment({
 
     const clusters = variant === 'oak'
       ? [[0, 3.85, 0, 1.65], [-0.95, 3.3, 0.55, 1.18], [0.95, 3.4, -0.45, 1.22], [0.15, 4.75, 0.22, 1.1], [-0.45, 4.1, -0.65, 1.0]]
-      : [[0, 3.05, 0, 1.55], [0, 4.15, 0, 1.25], [0, 5.1, 0, 0.88]];
+      : [[0, 2.75, 0, 1.68], [0, 3.85, 0, 1.32], [0, 4.85, 0, 0.92]];
     clusters.forEach(([cx, cy, cz, rad], ci) => {
-      const geo = variant === 'oak'
-        ? makeOrganicFoliageGeo(rad, ci * 1.7 + x * 0.1)
-        : new THREE.DodecahedronGeometry(rad, 1);
+      let geo;
+      if (variant === 'oak') {
+        geo = makeOrganicFoliageGeo(rad, ci * 1.7 + x * 0.1);
+      } else {
+        const coneH = rad * 1.45;
+        geo = new THREE.ConeGeometry(rad, coneH, 12, 3);
+        const pos = geo.attributes.position;
+        for (let vi = 0; vi < pos.count; vi++) {
+          const px = pos.getX(vi), py = pos.getY(vi), pz = pos.getZ(vi);
+          const ang = Math.atan2(pz, px);
+          const droop = py < 0 ? -0.14 * Math.abs(Math.sin(ang * 6 + ci)) : 0;
+          const flute = 1.0 + 0.16 * Math.sin(ang * 6 + py * 2.0 + ci);
+          pos.setXYZ(vi, px * flute, py + droop, pz * flute);
+        }
+        geo.computeVertexNormals();
+      }
       const canopy = new THREE.Mesh(geo, leafMat);
       canopy.position.set(cx, cy, cz);
-      if (variant !== 'oak') canopy.scale.set(1.0, 1.35, 1.0);
       canopy.castShadow = !soft;
       canopy.receiveShadow = !soft;
       grp.add(canopy);
@@ -1113,43 +1125,85 @@ export function buildArticulatedRigEngineJs(): string {
         hair.position.set(0, 0.03, 0.015);
         head.add(hair);
         if (opts.style === 'gta_hero') {
-          const shades = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.065, 0.08), new THREE.MeshStandardMaterial({ color: '#09090b', metalness: 0.9, roughness: 0.1 }));
-          shades.position.set(0, 0.02, -0.19);
-          head.add(shades);
+          if (opts.isVoxel) {
+            const shades = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.065, 0.08), new THREE.MeshStandardMaterial({ color: '#09090b', metalness: 0.9, roughness: 0.1 }));
+            shades.position.set(0, 0.02, -0.19);
+            head.add(shades);
+          } else {
+            const shadeMat = new THREE.MeshPhysicalMaterial({ color: '#09090b', metalness: 0.92, roughness: 0.08, clearcoat: 1.0 });
+            const lensShape = new THREE.Shape();
+            lensShape.moveTo(-0.072, 0.028); lensShape.lineTo(0.068, 0.028);
+            lensShape.quadraticCurveTo(0.072, -0.028, 0.015, -0.036);
+            lensShape.quadraticCurveTo(-0.058, -0.034, -0.072, 0.028);
+            const lensGeo = new THREE.ExtrudeGeometry(lensShape, { depth: 0.024, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2 });
+            lensGeo.center();
+            [-0.078, 0.078].forEach((lx) => {
+              const lens = new THREE.Mesh(lensGeo, shadeMat);
+              lens.position.set(lx, 0.024, -0.195);
+              lens.rotation.y = lx < 0 ? 0.18 : -0.18;
+              head.add(lens);
+            });
+            const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.08, 6), accentMat);
+            bridge.rotation.z = Math.PI / 2;
+            bridge.position.set(0, 0.04, -0.205);
+            head.add(bridge);
+          }
         } else {
           const eyeMat = new THREE.MeshBasicMaterial({ color: '#0f172a' });
           [-0.065, 0.065].forEach((ex) => {
-            const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), eyeMat);
+            const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), eyeMat);
             eye.position.set(ex, 0.02, -0.195);
             head.add(eye);
           });
         }
       } else if (opts.style === 'knight') {
-        const crest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.2, 0.36), new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.45 }));
-        crest.position.set(0, 0.25, 0);
-        const slit = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.08), accentMat);
-        slit.position.set(0, 0.02, -0.19);
+        const crestShape = new THREE.Shape();
+        crestShape.moveTo(-0.18, 0);
+        crestShape.quadraticCurveTo(-0.04, 0.24, 0.18, 0.16);
+        crestShape.quadraticCurveTo(0.14, 0.02, 0.08, -0.04);
+        crestShape.lineTo(-0.14, -0.02); crestShape.closePath();
+        const crestGeo = new THREE.ExtrudeGeometry(crestShape, { depth: 0.045, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 2 });
+        crestGeo.center();
+        crestGeo.rotateY(Math.PI / 2);
+        const crest = new THREE.Mesh(crestGeo, new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.45 }));
+        crest.position.set(0, 0.26, 0.02);
+        const slit = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.026, 8, 14, Math.PI * 0.72), accentMat);
+        slit.rotation.x = Math.PI / 2;
+        slit.rotation.z = Math.PI * 0.14;
+        slit.position.set(0, 0.02, -0.08);
         head.add(crest, slit);
       } else if (opts.style === 'hero_suit') {
-        [-0.08, 0.08].forEach((ex) => {
-          const eye = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.055, 0.05), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
-          eye.position.set(ex, 0.03, -0.19);
-          eye.rotation.z = ex < 0 ? -0.22 : 0.22;
+        const eyeShape = new THREE.Shape();
+        eyeShape.moveTo(-0.048, -0.018); eyeShape.quadraticCurveTo(0, 0.032, 0.052, 0.018);
+        eyeShape.quadraticCurveTo(0.024, -0.026, -0.048, -0.018);
+        const eyeGeo = new THREE.ExtrudeGeometry(eyeShape, { depth: 0.018, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006 });
+        eyeGeo.center();
+        [-0.078, 0.078].forEach((ex) => {
+          const eye = new THREE.Mesh(eyeGeo, new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+          eye.position.set(ex, 0.03, -0.192);
+          eye.rotation.y = ex < 0 ? 0.2 : -0.2;
+          eye.rotation.z = ex < 0 ? -0.18 : 0.18;
           head.add(eye);
         });
       } else if (opts.style === 'sports') {
-        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), primaryMat);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), primaryMat);
         cap.position.set(0, 0.04, 0);
-        const brim = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.035, 0.18), primaryMat);
-        brim.position.set(0, 0.07, -0.21);
+        const brimShape = new THREE.Shape();
+        brimShape.absarc(0, 0, 0.18, 0, Math.PI, false);
+        brimShape.closePath();
+        const brimGeo = new THREE.ExtrudeGeometry(brimShape, { depth: 0.024, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008 });
+        brimGeo.rotateX(Math.PI / 2 + 0.12);
+        const brim = new THREE.Mesh(brimGeo, primaryMat);
+        brim.position.set(0, 0.06, -0.16);
         head.add(cap, brim);
       } else if (opts.isZombie) {
-        const eyes = new THREE.Mesh(
-          new THREE.BoxGeometry(0.24, 0.055, 0.1),
-          new THREE.MeshBasicMaterial({ color: opts.eyeColor || '#fde047' })
-        );
-        eyes.position.set(0, 0.03, -0.185);
-        head.add(eyes);
+        const zEyeMat = new THREE.MeshBasicMaterial({ color: opts.eyeColor || '#fde047' });
+        [-0.072, 0.072].forEach((ex) => {
+          const eye = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 8), zEyeMat);
+          eye.scale.set(1.15, 0.72, 0.65);
+          eye.position.set(ex, 0.03, -0.19);
+          head.add(eye);
+        });
       }
 
       // Connected Deltoid Shoulders + Articulated Arms (Shoulder -> UpperArm -> Forearm -> Hand)

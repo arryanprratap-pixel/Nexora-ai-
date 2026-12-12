@@ -631,15 +631,6 @@ export default function App() {
               ttsProvider={settings.ttsProvider}
               elevenLabsVoiceId={settings.elevenLabsVoiceId}
               initialStoryboard={selectedVideoBoard}
-              onOpenInEngineStudio={(engine: GameTargetEngine, scenePrompt: string) => {
-                setStudioLaunchRequest({
-                  engine,
-                  creationKind: 'video3d',
-                  prompt: scenePrompt,
-                  nonce: Date.now(),
-                });
-                setActiveTool('game');
-              }}
               onEditStoryboard={(board) => {
                 setEditorLaunchPayload({
                   mode: 'video',

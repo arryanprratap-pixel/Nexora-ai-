@@ -873,12 +873,28 @@ export function inferVideoFormatFromText(
     requestedType === '3d_animation' ||
     requestedType === '2d_motion' ||
     requestedType === 'whiteboard_explainer' ||
-    requestedType === 'cinematic_story'
+    requestedType === 'cinematic_story' ||
+    requestedType === 'presentation_slideshow' ||
+    requestedType === 'shorts'
   ) {
     return requestedType;
   }
 
   const lower = (topic || '').toLowerCase();
+  if (
+    /\b(presentation|slideshow|slide\s*deck|pitch\s*deck|keynote|powerpoint|ppt|slides|quarterly\s*review|investor\s*deck|deck)\b/.test(
+      lower
+    )
+  ) {
+    return 'presentation_slideshow';
+  }
+  if (
+    /\b(youtube\s*shorts?|yt\s*shorts?|shorts|reels?|tiktok|vertical\s*video|9:16|viral\s*clip)\b/.test(
+      lower
+    )
+  ) {
+    return 'shorts';
+  }
   if (
     /\b(explain|tutorial|how|why|photosynthesis|math|maths|algebra|geometry|physics|chemistry|biology|homework|diagram|lesson|study|step by step)\b/.test(
       lower
@@ -1845,6 +1861,13 @@ export function sanitizeGeneratedScenes(
               .slice(0, 2)
               .map((part) => (part.length > 52 ? `${part.slice(0, 49).trimEnd()}...` : part));
 
+      const rawImagePrompt =
+        typeof s.imagePrompt === 'string' && s.imagePrompt.trim()
+          ? s.imagePrompt.trim()
+          : `${title}. ${narration} Cinematic photorealistic ${biome.replace('_', ' ')} setting with ${mood.replace('_', ' ')} lighting.`;
+      const rawImageUrl =
+        typeof s.imageUrl === 'string' && s.imageUrl.trim() ? s.imageUrl.trim() : undefined;
+
       return {
         id: typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `scene_${idx + 1}`,
         title,
@@ -1888,6 +1911,8 @@ export function sanitizeGeneratedScenes(
         props,
         elements,
         keyPoints,
+        imagePrompt: rawImagePrompt,
+        ...(rawImageUrl ? { imageUrl: rawImageUrl } : {}),
       };
     });
 

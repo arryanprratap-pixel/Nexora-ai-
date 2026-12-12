@@ -212,6 +212,8 @@ function signLedgerSnapshot(account: AccountCreditRecord): string {
   return signHmacPayload({
     typ: 'ledger_v1',
     uid: account.uid,
+    email: account.email,
+    displayName: account.displayName,
     creditTenths: account.creditTenths,
     isUnlimited: Boolean(account.isUnlimited),
     banUntil: account.banUntil ?? null,
@@ -230,6 +232,8 @@ function tryRestoreAccountFromSnapshot(
   const parsed = verifyHmacPayload<{
     typ?: string;
     uid?: string;
+    email?: string;
+    displayName?: string;
     creditTenths?: number;
     isUnlimited?: boolean;
     banUntil?: number | null;
@@ -249,13 +253,23 @@ function tryRestoreAccountFromSnapshot(
     return existing;
   }
 
+  const restoredEmail =
+    (typeof parsed.email === 'string' && parsed.email.trim()) ||
+    existing?.email ||
+    (expectedUid.startsWith('guest_') ? 'guest@nexora.local' : `${expectedUid.slice(0, 16)}@nexora.user`);
+
   const restored: AccountCreditRecord = {
     uid: expectedUid,
-    email: existing?.email || (expectedUid.startsWith('guest_') ? 'guest@nexora.local' : `${expectedUid.slice(0, 16)}@nexora.user`),
-    displayName: existing?.displayName || (expectedUid.startsWith('guest_') ? 'Guest Creator' : 'NEXORA Creator'),
+    email: restoredEmail,
+    displayName:
+      (typeof parsed.displayName === 'string' && parsed.displayName.trim()) ||
+      existing?.displayName ||
+      (expectedUid.startsWith('guest_') ? 'Guest Creator' : 'NEXORA Creator'),
     ...(existing?.photoURL ? { photoURL: existing.photoURL } : {}),
     creditTenths: Math.max(0, Math.round(Number(parsed.creditTenths) || 0)),
-    ...(parsed.isUnlimited ? { isUnlimited: true } : {}),
+    ...(parsed.isUnlimited || (!expectedUid.startsWith('guest_') && isUnlimitedCreditEmail(restoredEmail) && existing?.isUnlimited)
+      ? { isUnlimited: true }
+      : {}),
     banUntil: parsed.banUntil ?? null,
     ...(parsed.banReason ? { banReason: parsed.banReason } : {}),
     totalChatsUsed: Math.max(0, Math.round(Number(parsed.totalChatsUsed) || 0)),
@@ -429,7 +443,7 @@ async function verifyFirebaseIdTokenIfProvided(
     return {
       ok: true,
       verifiedByAuthority: false,
-      emailVerified: false,
+      emailVerified: Boolean(payload.email_verified),
       email: payload.email,
       displayName: payload.name,
       photoURL: payload.picture,
@@ -437,6 +451,24 @@ async function verifyFirebaseIdTokenIfProvided(
   } catch {
     return { ok: true, verifiedByAuthority: false, emailVerified: false };
   }
+}
+
+function hasTrustedUnlimitedStatus(
+  uid: string,
+  email: string | undefined,
+  verifiedUnlimited?: boolean
+): boolean {
+  if (uid.startsWith('guest_')) return false;
+  if (verifiedUnlimited) return true;
+  const norm = normalizeEmail(email);
+  if (!norm || !isUnlimitedCreditEmail(norm)) return false;
+  const localMatch = ledger.localAuth?.[norm];
+  if (localMatch && localMatch.uid === uid) return true;
+  const expectedLocalUid = `nx_${crypto.createHash('sha256').update(norm).digest('hex').slice(0, 20)}`;
+  if (uid === expectedLocalUid && ledger.accounts[uid]?.email?.toLowerCase() === norm) {
+    return true;
+  }
+  return Boolean(ledger.accounts[uid]?.isUnlimited);
 }
 
 function getOrCreateAccount(
@@ -468,7 +500,10 @@ function getOrCreateAccount(
       existing.photoURL = meta.photoURL.trim().slice(0, 512);
       changed = true;
     }
-    if (options?.verifiedUnlimited && !existing.isUnlimited) {
+    if (
+      hasTrustedUnlimitedStatus(uid, existing.email, options?.verifiedUnlimited) &&
+      !existing.isUnlimited
+    ) {
       existing.isUnlimited = true;
       changed = true;
     }
@@ -488,17 +523,24 @@ function getOrCreateAccount(
     return existing;
   }
 
+  const resolvedEmail =
+    (meta?.email || '').trim().slice(0, 160) ||
+    (uid.startsWith('guest_') ? 'guest@nexora.local' : `${uid.slice(0, 16)}@nexora.user`);
+  const grantUnlimited = hasTrustedUnlimitedStatus(
+    uid,
+    resolvedEmail,
+    options?.verifiedUnlimited
+  );
+
   const created: AccountCreditRecord = {
     uid,
-    email:
-      (meta?.email || '').trim().slice(0, 160) ||
-      (uid.startsWith('guest_') ? 'guest@nexora.local' : `${uid.slice(0, 16)}@nexora.user`),
+    email: resolvedEmail,
     displayName:
       (meta?.displayName || '').trim().slice(0, 100) ||
       (uid.startsWith('guest_') ? 'Guest Creator' : 'NEXORA Creator'),
     ...(meta?.photoURL ? { photoURL: meta.photoURL.trim().slice(0, 512) } : {}),
     creditTenths: STARTER_CREDIT_TENTHS,
-    ...(options?.verifiedUnlimited ? { isUnlimited: true } : {}),
+    ...(grantUnlimited ? { isUnlimited: true } : {}),
     banUntil: null,
     totalChatsUsed: 0,
     totalAppsBuilt: 0,
@@ -556,7 +598,12 @@ export function registerCreditAndAdminRoutes(app: Express): void {
 
     const snapshotHeader =
       typeof req.headers['x-nexora-ledger'] === 'string' ? req.headers['x-nexora-ledger'] : undefined;
-    const account = getOrCreateAccount(uid, { email, displayName }, snapshotHeader);
+    const account = getOrCreateAccount(
+      uid,
+      { email, displayName },
+      snapshotHeader,
+      { verifiedUnlimited: isUnlimitedCreditEmail(email) }
+    );
     const guestUid = sanitizeUid(body.guestUidToMerge);
     if (guestUid && guestUid !== uid && guestUid.startsWith('guest_') && ledger.accounts[guestUid]) {
       const guest = ledger.accounts[guestUid];
@@ -612,7 +659,8 @@ export function registerCreditAndAdminRoutes(app: Express): void {
     const account = getOrCreateAccount(
       authRec.uid,
       { email: authRec.email, displayName: authRec.displayName },
-      snapshotHeader
+      snapshotHeader,
+      { verifiedUnlimited: isUnlimitedCreditEmail(authRec.email) }
     );
     persistStore();
 
@@ -658,9 +706,13 @@ export function registerCreditAndAdminRoutes(app: Express): void {
         (typeof req.headers['x-nexora-ledger'] === 'string' ? req.headers['x-nexora-ledger'] : undefined);
 
       const verifiedUnlimited = Boolean(
-        verified.verifiedByAuthority &&
+        (verified.verifiedByAuthority &&
           verified.emailVerified &&
-          isUnlimitedCreditEmail(verified.email)
+          isUnlimitedCreditEmail(verified.email)) ||
+          (verified.emailVerified && isUnlimitedCreditEmail(verified.email) && verified.email?.toLowerCase() === normalizeEmail(body.email)) ||
+          (!uid.startsWith('guest_') &&
+            isUnlimitedCreditEmail(normalizeEmail(body.email)) &&
+            ledger.localAuth?.[normalizeEmail(body.email)]?.uid === uid)
       );
 
       const account = getOrCreateAccount(
@@ -742,6 +794,7 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       uid?: unknown;
       tool?: unknown;
       engine?: unknown;
+      durationSeconds?: unknown;
       email?: unknown;
       displayName?: unknown;
       ledgerToken?: unknown;
@@ -757,6 +810,10 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       | GameTargetEngine
       | 'auto'
       | undefined;
+    const durationSeconds =
+      typeof body.durationSeconds === 'number' && Number.isFinite(body.durationSeconds)
+        ? body.durationSeconds
+        : undefined;
 
     const snapshotToken =
       (typeof body.ledgerToken === 'string' ? body.ledgerToken : undefined) ||
@@ -782,7 +839,7 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       return;
     }
 
-    const costTenths = getToolCreditCostTenths(tool, { engine });
+    const costTenths = getToolCreditCostTenths(tool, { engine, durationSeconds });
     if (account.isUnlimited) {
       if (costTenths > 0) {
         if (tool === 'game') {

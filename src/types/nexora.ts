@@ -226,7 +226,9 @@ export type VideoFormatType =
   | '3d_animation'
   | '2d_motion'
   | 'whiteboard_explainer'
-  | 'cinematic_story';
+  | 'cinematic_story'
+  | 'presentation_slideshow'
+  | 'shorts';
 
 export type VideoVisualStyle =
   | 'Auto (AI Decides)'
@@ -424,6 +426,8 @@ export interface VideoScene {
   props: VideoPropSpec[];
   elements: VideoSceneElement[];
   keyPoints?: string[];
+  imagePrompt?: string;
+  imageUrl?: string;
 }
 
 export interface VideoQualityReport {

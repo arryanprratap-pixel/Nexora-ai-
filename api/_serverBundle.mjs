@@ -231,6 +231,38 @@ function normalizeStoryboardDurations(scenes, targetTotalSeconds) {
     return { ...scene, durationSeconds: scaled };
   });
 }
+function inferVideoFormatFromText(topic, requestedType) {
+  if (requestedType === "3d_animation" || requestedType === "2d_motion" || requestedType === "whiteboard_explainer" || requestedType === "cinematic_story" || requestedType === "presentation_slideshow" || requestedType === "shorts") {
+    return requestedType;
+  }
+  const lower = (topic || "").toLowerCase();
+  if (/\b(presentation|slideshow|slide\s*deck|pitch\s*deck|keynote|powerpoint|ppt|slides|quarterly\s*review|investor\s*deck|deck)\b/.test(
+    lower
+  )) {
+    return "presentation_slideshow";
+  }
+  if (/\b(youtube\s*shorts?|yt\s*shorts?|shorts|reels?|tiktok|vertical\s*video|9:16|viral\s*clip)\b/.test(
+    lower
+  )) {
+    return "shorts";
+  }
+  if (/\b(explain|tutorial|how|why|photosynthesis|math|maths|algebra|geometry|physics|chemistry|biology|homework|diagram|lesson|study|step by step)\b/.test(
+    lower
+  )) {
+    return "whiteboard_explainer";
+  }
+  if (/\b(documentary|history|biography|ancient|empire|war|epic|cinematic|film|mystery|legend)\b/.test(
+    lower
+  )) {
+    return "cinematic_story";
+  }
+  if (/\b(2d|motion graphics|infographic|marketing|startup|app|software|coding|youtube|facts|top 5|listicle)\b/.test(
+    lower
+  )) {
+    return "2d_motion";
+  }
+  return "3d_animation";
+}
 function inferBiomeFromText(text, style) {
   const lower = (text || "").toLowerCase();
   if (style === "Space & Cosmos") return "space";
@@ -1996,14 +2028,26 @@ export function createWorldEnvironment({
 
     const clusters = variant === 'oak'
       ? [[0, 3.85, 0, 1.65], [-0.95, 3.3, 0.55, 1.18], [0.95, 3.4, -0.45, 1.22], [0.15, 4.75, 0.22, 1.1], [-0.45, 4.1, -0.65, 1.0]]
-      : [[0, 3.05, 0, 1.55], [0, 4.15, 0, 1.25], [0, 5.1, 0, 0.88]];
+      : [[0, 2.75, 0, 1.68], [0, 3.85, 0, 1.32], [0, 4.85, 0, 0.92]];
     clusters.forEach(([cx, cy, cz, rad], ci) => {
-      const geo = variant === 'oak'
-        ? makeOrganicFoliageGeo(rad, ci * 1.7 + x * 0.1)
-        : new THREE.DodecahedronGeometry(rad, 1);
+      let geo;
+      if (variant === 'oak') {
+        geo = makeOrganicFoliageGeo(rad, ci * 1.7 + x * 0.1);
+      } else {
+        const coneH = rad * 1.45;
+        geo = new THREE.ConeGeometry(rad, coneH, 12, 3);
+        const pos = geo.attributes.position;
+        for (let vi = 0; vi < pos.count; vi++) {
+          const px = pos.getX(vi), py = pos.getY(vi), pz = pos.getZ(vi);
+          const ang = Math.atan2(pz, px);
+          const droop = py < 0 ? -0.14 * Math.abs(Math.sin(ang * 6 + ci)) : 0;
+          const flute = 1.0 + 0.16 * Math.sin(ang * 6 + py * 2.0 + ci);
+          pos.setXYZ(vi, px * flute, py + droop, pz * flute);
+        }
+        geo.computeVertexNormals();
+      }
       const canopy = new THREE.Mesh(geo, leafMat);
       canopy.position.set(cx, cy, cz);
-      if (variant !== 'oak') canopy.scale.set(1.0, 1.35, 1.0);
       canopy.castShadow = !soft;
       canopy.receiveShadow = !soft;
       grp.add(canopy);
@@ -2310,43 +2354,85 @@ function buildArticulatedRigEngineJs() {
         hair.position.set(0, 0.03, 0.015);
         head.add(hair);
         if (opts.style === 'gta_hero') {
-          const shades = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.065, 0.08), new THREE.MeshStandardMaterial({ color: '#09090b', metalness: 0.9, roughness: 0.1 }));
-          shades.position.set(0, 0.02, -0.19);
-          head.add(shades);
+          if (opts.isVoxel) {
+            const shades = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.065, 0.08), new THREE.MeshStandardMaterial({ color: '#09090b', metalness: 0.9, roughness: 0.1 }));
+            shades.position.set(0, 0.02, -0.19);
+            head.add(shades);
+          } else {
+            const shadeMat = new THREE.MeshPhysicalMaterial({ color: '#09090b', metalness: 0.92, roughness: 0.08, clearcoat: 1.0 });
+            const lensShape = new THREE.Shape();
+            lensShape.moveTo(-0.072, 0.028); lensShape.lineTo(0.068, 0.028);
+            lensShape.quadraticCurveTo(0.072, -0.028, 0.015, -0.036);
+            lensShape.quadraticCurveTo(-0.058, -0.034, -0.072, 0.028);
+            const lensGeo = new THREE.ExtrudeGeometry(lensShape, { depth: 0.024, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2 });
+            lensGeo.center();
+            [-0.078, 0.078].forEach((lx) => {
+              const lens = new THREE.Mesh(lensGeo, shadeMat);
+              lens.position.set(lx, 0.024, -0.195);
+              lens.rotation.y = lx < 0 ? 0.18 : -0.18;
+              head.add(lens);
+            });
+            const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.08, 6), accentMat);
+            bridge.rotation.z = Math.PI / 2;
+            bridge.position.set(0, 0.04, -0.205);
+            head.add(bridge);
+          }
         } else {
           const eyeMat = new THREE.MeshBasicMaterial({ color: '#0f172a' });
           [-0.065, 0.065].forEach((ex) => {
-            const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), eyeMat);
+            const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), eyeMat);
             eye.position.set(ex, 0.02, -0.195);
             head.add(eye);
           });
         }
       } else if (opts.style === 'knight') {
-        const crest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.2, 0.36), new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.45 }));
-        crest.position.set(0, 0.25, 0);
-        const slit = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.08), accentMat);
-        slit.position.set(0, 0.02, -0.19);
+        const crestShape = new THREE.Shape();
+        crestShape.moveTo(-0.18, 0);
+        crestShape.quadraticCurveTo(-0.04, 0.24, 0.18, 0.16);
+        crestShape.quadraticCurveTo(0.14, 0.02, 0.08, -0.04);
+        crestShape.lineTo(-0.14, -0.02); crestShape.closePath();
+        const crestGeo = new THREE.ExtrudeGeometry(crestShape, { depth: 0.045, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 2 });
+        crestGeo.center();
+        crestGeo.rotateY(Math.PI / 2);
+        const crest = new THREE.Mesh(crestGeo, new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.45 }));
+        crest.position.set(0, 0.26, 0.02);
+        const slit = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.026, 8, 14, Math.PI * 0.72), accentMat);
+        slit.rotation.x = Math.PI / 2;
+        slit.rotation.z = Math.PI * 0.14;
+        slit.position.set(0, 0.02, -0.08);
         head.add(crest, slit);
       } else if (opts.style === 'hero_suit') {
-        [-0.08, 0.08].forEach((ex) => {
-          const eye = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.055, 0.05), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
-          eye.position.set(ex, 0.03, -0.19);
-          eye.rotation.z = ex < 0 ? -0.22 : 0.22;
+        const eyeShape = new THREE.Shape();
+        eyeShape.moveTo(-0.048, -0.018); eyeShape.quadraticCurveTo(0, 0.032, 0.052, 0.018);
+        eyeShape.quadraticCurveTo(0.024, -0.026, -0.048, -0.018);
+        const eyeGeo = new THREE.ExtrudeGeometry(eyeShape, { depth: 0.018, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006 });
+        eyeGeo.center();
+        [-0.078, 0.078].forEach((ex) => {
+          const eye = new THREE.Mesh(eyeGeo, new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+          eye.position.set(ex, 0.03, -0.192);
+          eye.rotation.y = ex < 0 ? 0.2 : -0.2;
+          eye.rotation.z = ex < 0 ? -0.18 : 0.18;
           head.add(eye);
         });
       } else if (opts.style === 'sports') {
-        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), primaryMat);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), primaryMat);
         cap.position.set(0, 0.04, 0);
-        const brim = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.035, 0.18), primaryMat);
-        brim.position.set(0, 0.07, -0.21);
+        const brimShape = new THREE.Shape();
+        brimShape.absarc(0, 0, 0.18, 0, Math.PI, false);
+        brimShape.closePath();
+        const brimGeo = new THREE.ExtrudeGeometry(brimShape, { depth: 0.024, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008 });
+        brimGeo.rotateX(Math.PI / 2 + 0.12);
+        const brim = new THREE.Mesh(brimGeo, primaryMat);
+        brim.position.set(0, 0.06, -0.16);
         head.add(cap, brim);
       } else if (opts.isZombie) {
-        const eyes = new THREE.Mesh(
-          new THREE.BoxGeometry(0.24, 0.055, 0.1),
-          new THREE.MeshBasicMaterial({ color: opts.eyeColor || '#fde047' })
-        );
-        eyes.position.set(0, 0.03, -0.185);
-        head.add(eyes);
+        const zEyeMat = new THREE.MeshBasicMaterial({ color: opts.eyeColor || '#fde047' });
+        [-0.072, 0.072].forEach((ex) => {
+          const eye = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 8), zEyeMat);
+          eye.scale.set(1.15, 0.72, 0.65);
+          eye.position.set(ex, 0.03, -0.19);
+          head.add(eye);
+        });
       }
 
       // Connected Deltoid Shoulders + Articulated Arms (Shoulder -> UpperArm -> Forearm -> Hand)
@@ -4410,11 +4496,26 @@ import { createGlbSlotManager } from './glbLoader.js';
       const body = new THREE.Mesh(cGeo, paintMat);
       body.position.y = 0.66;
       body.castShadow = !isSoftwareGl;
-      const frontSplitter = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.06, 0.32), carbonMat);
-      frontSplitter.position.set(0, 0.25, -2.14);
-      const frontGrille = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.18, 0.08), carbonMat);
-      frontGrille.position.set(0, 0.42, -2.11);
-      chassisGroup.add(body, frontSplitter, frontGrille);
+      const splitterShape = new THREE.Shape();
+      splitterShape.moveTo(-0.88, -0.18); splitterShape.lineTo(0.88, -0.18);
+      splitterShape.quadraticCurveTo(0.82, 0.12, 0.62, 0.16);
+      splitterShape.lineTo(-0.62, 0.16);
+      splitterShape.quadraticCurveTo(-0.82, 0.12, -0.88, -0.18);
+      const splitterGeo = new THREE.ExtrudeGeometry(splitterShape, { depth: 0.045, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.014, bevelSegments: 2 });
+      splitterGeo.rotateX(Math.PI / 2);
+      const frontSplitter = new THREE.Mesh(splitterGeo, carbonMat);
+      frontSplitter.position.set(0, 0.27, -2.06);
+      const grilleShape = new THREE.Shape();
+      grilleShape.moveTo(-0.56, -0.09); grilleShape.lineTo(0.56, -0.09);
+      grilleShape.lineTo(0.46, 0.09); grilleShape.lineTo(-0.46, 0.09);
+      grilleShape.closePath();
+      const grilleGeo = new THREE.ExtrudeGeometry(grilleShape, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 2 });
+      const frontGrille = new THREE.Mesh(grilleGeo, carbonMat);
+      frontGrille.position.set(0, 0.42, -2.14);
+      const grilleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.96, 8), chromeMat);
+      grilleBar.rotation.z = Math.PI / 2;
+      grilleBar.position.set(0, 0.42, -2.14);
+      chassisGroup.add(body, frontSplitter, frontGrille, grilleBar);
 
       const canopyGeo = new THREE.SphereGeometry(0.74, 20, 14);
       canopyGeo.scale(1.0, 0.54, 1.5);
@@ -4804,27 +4905,40 @@ import { createGlbSlotManager } from './glbLoader.js';
     let fpsBlaster = null;
     if (CFG.cameraView === 'First-Person' && CFG.category === 'shooter' && !isTank) {
       fpsBlaster = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(0.09, 0.11, 0.56),
-        new THREE.MeshPhysicalMaterial({ color: '#1e293b', metalness: 0.88, roughness: 0.22, clearcoat: 0.7 })
-      );
+      const gunMetal = new THREE.MeshPhysicalMaterial({ color: '#1e293b', metalness: 0.88, roughness: 0.24, clearcoat: 0.65 });
+      const gunTrim = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.85, roughness: 0.28 });
+      const recvShape = new THREE.Shape();
+      recvShape.moveTo(-0.24, -0.05); recvShape.lineTo(0.28, -0.04);
+      recvShape.lineTo(0.32, 0.03); recvShape.lineTo(0.12, 0.06);
+      recvShape.lineTo(-0.18, 0.06); recvShape.lineTo(-0.26, 0.01); recvShape.closePath();
+      const recvGeo = new THREE.ExtrudeGeometry(recvShape, { depth: 0.068, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.012, bevelSegments: 2 });
+      recvGeo.center();
+      recvGeo.rotateY(Math.PI / 2);
+      const body = new THREE.Mesh(recvGeo, gunMetal);
+      const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.044, 0.34, 12), gunTrim);
+      shroud.rotation.x = Math.PI / 2;
+      shroud.position.set(0, 0.015, -0.32);
       const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.028, 0.032, 0.46, 12),
-        new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.92, roughness: 0.18 })
+        new THREE.CylinderGeometry(0.022, 0.026, 0.52, 12),
+        new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.94, roughness: 0.16 })
       );
       barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.02, -0.34);
-      const glowStrip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.04, 0.025, 0.38),
+      barrel.position.set(0, 0.015, -0.39);
+      const opticFrame = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 8, 16, Math.PI * 1.4), gunMetal);
+      opticFrame.rotation.z = -Math.PI * 0.2;
+      opticFrame.position.set(0, 0.088, -0.04);
+      const energyCore = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.014, 0.24, 4, 8),
         new THREE.MeshBasicMaterial({ color: CFG.accentColor })
       );
-      glowStrip.position.set(0, 0.068, -0.08);
+      energyCore.rotation.x = Math.PI / 2;
+      energyCore.position.set(0, 0.045, -0.14);
       const muzzleRing = new THREE.Mesh(
-        new THREE.TorusGeometry(0.034, 0.01, 8, 16),
+        new THREE.TorusGeometry(0.034, 0.009, 8, 16),
         new THREE.MeshBasicMaterial({ color: CFG.accentColor })
       );
-      muzzleRing.position.set(0, 0.02, -0.57);
-      fpsBlaster.add(body, barrel, glowStrip, muzzleRing);
+      muzzleRing.position.set(0, 0.015, -0.64);
+      fpsBlaster.add(body, shroud, barrel, opticFrame, energyCore, muzzleRing);
       fpsBlaster.position.set(0.28, -0.24, -0.66);
       camera.add(fpsBlaster);
       hero.visible = false;
@@ -5008,11 +5122,15 @@ import { createGlbSlotManager } from './glbLoader.js';
         m.position.set(wx, wallH / 2, wz);
         m.castShadow = !isSoftwareGl;
         m.receiveShadow = !isSoftwareGl;
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.14, 0.24, sz + 0.14), trimWallMat);
-        cap.position.set(wx, wallH + 0.1, wz);
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, wallH + 0.26, 10), trimWallMat);
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.18, 0.34, sz + 0.18), trimWallMat);
+        plinth.position.set(wx, 0.17, wz);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.18, 0.22, sz + 0.18), trimWallMat);
+        cap.position.set(wx, wallH + 0.08, wz);
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, wallH + 0.28, 10), trimWallMat);
         pillar.position.set(wx + sx * 0.44, wallH / 2, wz + sz * 0.44);
-        scene.add(m, cap, pillar);
+        const pillarCap = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.44, 0.22, 10), trimWallMat);
+        pillarCap.position.set(wx + sx * 0.44, wallH + 0.12, wz + sz * 0.44);
+        scene.add(m, plinth, cap, pillar, pillarCap);
         if (segIdx % 7 === 0) {
           const sconce = new THREE.Group();
           sconce.position.set(wx, wallH * 0.62, wz + (sz > sx ? 0 : 0.42));
@@ -5794,29 +5912,99 @@ import { createGlbSlotManager } from './glbLoader.js';
     let sportsBall = null;
     const ballVel = new THREE.Vector3();
     if (CFG.category === 'sports') {
+      const ballCv = document.createElement('canvas');
+      ballCv.width = 256; ballCv.height = 128;
+      const bctx = ballCv.getContext('2d');
+      if (isCricket) {
+        bctx.fillStyle = '#991b1b';
+        bctx.fillRect(0, 0, 256, 128);
+        const rg = bctx.createLinearGradient(0, 0, 0, 128);
+        rg.addColorStop(0, 'rgba(255,255,255,0.18)'); rg.addColorStop(0.5, 'rgba(0,0,0,0)'); rg.addColorStop(1, 'rgba(0,0,0,0.28)');
+        bctx.fillStyle = rg; bctx.fillRect(0, 0, 256, 128);
+        bctx.strokeStyle = '#f8fafc'; bctx.lineWidth = 2.5;
+        bctx.setLineDash([5, 3]);
+        bctx.beginPath(); bctx.moveTo(0, 61); bctx.lineTo(256, 61); bctx.moveTo(0, 67); bctx.lineTo(256, 67); bctx.stroke();
+      } else if (CFG.subArchetype === 'basketball') {
+        bctx.fillStyle = '#ea580c';
+        bctx.fillRect(0, 0, 256, 128);
+        for (let i = 0; i < 420; i++) {
+          bctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.08)';
+          bctx.fillRect((i * 37) % 256, (i * 53) % 128, 2, 2);
+        }
+        bctx.strokeStyle = '#18181b'; bctx.lineWidth = 4;
+        bctx.beginPath();
+        bctx.moveTo(0, 64); bctx.lineTo(256, 64);
+        bctx.moveTo(64, 0); bctx.lineTo(64, 128);
+        bctx.moveTo(192, 0); bctx.lineTo(192, 128);
+        bctx.bezierCurveTo(192, 32, 128, 32, 128, 64);
+        bctx.stroke();
+      } else {
+        bctx.fillStyle = '#f8fafc';
+        bctx.fillRect(0, 0, 256, 128);
+        bctx.fillStyle = '#18181b';
+        for (let row = 0; row < 4; row++) {
+          for (let col = 0; col < 8; col++) {
+            if ((row + col) % 2 === 0) {
+              bctx.beginPath();
+              const cx = col * 32 + 16, cy = row * 32 + 16;
+              for (let k = 0; k < 5; k++) {
+                const a = (k / 5) * Math.PI * 2 - Math.PI / 2;
+                const px = cx + Math.cos(a) * 10, py = cy + Math.sin(a) * 10;
+                if (k === 0) bctx.moveTo(px, py); else bctx.lineTo(px, py);
+              }
+              bctx.closePath(); bctx.fill();
+            }
+          }
+        }
+      }
+      const ballTex = new THREE.CanvasTexture(ballCv);
+      ballTex.colorSpace = THREE.SRGBColorSpace;
       sportsBall = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(isCricket ? 0.26 : 0.45, 1),
-        new THREE.MeshStandardMaterial({ color: isCricket ? '#dc2626' : CFG.subArchetype === 'basketball' ? '#ea580c' : '#f8fafc', roughness: 0.32, metalness: 0.15, flatShading: true })
+        new THREE.SphereGeometry(isCricket ? 0.26 : 0.45, 24, 18),
+        new THREE.MeshPhysicalMaterial({ map: ballTex, roughness: isCricket ? 0.28 : 0.42, metalness: 0.08, clearcoat: isCricket ? 0.72 : 0.18 })
       );
+      sportsBall.castShadow = !isSoftwareGl;
       sportsBall.position.set(0, isCricket ? 0.3 : 0.45, isCricket ? -18 : -3);
       scene.add(sportsBall);
     }
 
-    const gemGeo = isGtaCity
-      ? new THREE.BoxGeometry(0.95, 0.42, 0.62)
-      : isHorror || isMaze
-        ? new THREE.TorusGeometry(0.35, 0.11, 8, 16)
-        : new THREE.OctahedronGeometry(0.55, 0);
     const gemMat = new THREE.MeshPhysicalMaterial({
       color: isGtaCity ? '#22c55e' : isHorror || isMaze ? '#facc15' : CFG.accentColor,
       emissive: isGtaCity ? '#16a34a' : isHorror || isMaze ? '#eab308' : CFG.accentColor,
-      emissiveIntensity: 1.0, roughness: 0.18, metalness: 0.35, clearcoat: 1,
+      emissiveIntensity: 0.82, roughness: 0.2, metalness: 0.42, clearcoat: 1,
     });
+    const gemTrimMat = new THREE.MeshStandardMaterial({ color: '#fde047', metalness: 0.88, roughness: 0.22 });
+    const cashShape = new THREE.Shape();
+    cashShape.moveTo(-0.42, -0.24); cashShape.lineTo(0.42, -0.24);
+    cashShape.lineTo(0.42, 0.24); cashShape.lineTo(-0.42, 0.24); cashShape.closePath();
+    const gtaCaseGeo = new THREE.ExtrudeGeometry(cashShape, { depth: 0.26, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 2 });
+    gtaCaseGeo.center();
+    const standardGemGeo = new THREE.OctahedronGeometry(0.52, 0);
+    const keyRingGeo = new THREE.TorusGeometry(0.32, 0.095, 10, 20);
     const cashAvenues = [-54, -18, 18, 54];
     const pickupTotal = isParkour || isFlight ? 0 : isHorror ? 5 : isMaze ? 4 : isGtaCity ? 10 : 8;
     const keySpots = [[-16, -16], [16, -16], [-16, 16], [16, 16], [0, -18]];
     for (let i = 0; i < pickupTotal; i++) {
-      const g = new THREE.Mesh(gemGeo, gemMat);
+      const g = new THREE.Group();
+      if (isGtaCity) {
+        const bundle = new THREE.Mesh(gtaCaseGeo, gemMat);
+        const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.56, 12), gemTrimMat);
+        strap.scale.set(0.75, 1.0, 1.0);
+        g.add(bundle, strap);
+      } else if (isHorror || isMaze) {
+        const bow = new THREE.Mesh(keyRingGeo, gemMat);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.52, 8), gemTrimMat);
+        stem.position.y = -0.42;
+        const teeth = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.2, 6), gemTrimMat);
+        teeth.rotation.z = Math.PI / 2;
+        teeth.position.set(0.11, -0.58, 0);
+        g.add(bow, stem, teeth);
+      } else {
+        const prism = new THREE.Mesh(standardGemGeo, gemMat);
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.04, 8, 20), gemTrimMat);
+        halo.rotation.x = Math.PI / 2;
+        g.add(prism, halo);
+      }
       const gz = isGtaCity ? -54 + ((i * 27) % 108) : (isHorror || isMaze) ? keySpots[i % keySpots.length][1] : -14 - i * 11;
       const gx = isGtaCity ? cashAvenues[i % 4] + (i % 2 === 0 ? 2 : -2) : (isHorror || isMaze) ? keySpots[i % keySpots.length][0] : CFG.category === 'racing' ? roadCenterX(gz) + ((i % 3 - 1) * 4.8) : (Math.random() - 0.5) * 14;
       g.position.set(gx, isVoxel ? voxelSize + 1.0 : groundHeightAt(gx, gz) + 1.0, gz);
@@ -13784,7 +13972,8 @@ var STARTER_CREDIT_TENTHS = 150;
 var CHAT_COST_TENTHS = 1;
 var APP_GEN_COST_TENTHS = 50;
 var IMAGE_GEN_COST_TENTHS = 20;
-var VIDEO_GEN_COST_TENTHS = 50;
+var VIDEO_BASE_DURATION_SECONDS = 30;
+var VIDEO_GEN_COST_TENTHS = 150;
 var MIN_PURCHASE_CREDITS = 10;
 var MAX_PURCHASE_CREDITS = 1e4;
 function clampPurchaseCredits(rawCredits) {
@@ -13807,7 +13996,12 @@ function getToolCreditCostTenths(tool, options) {
     return APP_GEN_COST_TENTHS;
   }
   if (tool === "video") {
-    return VIDEO_GEN_COST_TENTHS;
+    const rawDuration = options?.durationSeconds;
+    const durationSeconds = typeof rawDuration === "number" && Number.isFinite(rawDuration) ? Math.max(4, Math.min(600, Math.round(rawDuration))) : VIDEO_BASE_DURATION_SECONDS;
+    return Math.max(
+      1,
+      Math.round(durationSeconds * VIDEO_GEN_COST_TENTHS / VIDEO_BASE_DURATION_SECONDS)
+    );
   }
   if (tool === "image") {
     return IMAGE_GEN_COST_TENTHS;
@@ -13981,6 +14175,8 @@ function signLedgerSnapshot(account) {
   return signHmacPayload({
     typ: "ledger_v1",
     uid: account.uid,
+    email: account.email,
+    displayName: account.displayName,
     creditTenths: account.creditTenths,
     isUnlimited: Boolean(account.isUnlimited),
     banUntil: account.banUntil ?? null,
@@ -14001,13 +14197,14 @@ function tryRestoreAccountFromSnapshot(snapshotToken, expectedUid) {
   if (existing && existing.updatedAt >= snapUpdated) {
     return existing;
   }
+  const restoredEmail = typeof parsed.email === "string" && parsed.email.trim() || existing?.email || (expectedUid.startsWith("guest_") ? "guest@nexora.local" : `${expectedUid.slice(0, 16)}@nexora.user`);
   const restored = {
     uid: expectedUid,
-    email: existing?.email || (expectedUid.startsWith("guest_") ? "guest@nexora.local" : `${expectedUid.slice(0, 16)}@nexora.user`),
-    displayName: existing?.displayName || (expectedUid.startsWith("guest_") ? "Guest Creator" : "NEXORA Creator"),
+    email: restoredEmail,
+    displayName: typeof parsed.displayName === "string" && parsed.displayName.trim() || existing?.displayName || (expectedUid.startsWith("guest_") ? "Guest Creator" : "NEXORA Creator"),
     ...existing?.photoURL ? { photoURL: existing.photoURL } : {},
     creditTenths: Math.max(0, Math.round(Number(parsed.creditTenths) || 0)),
-    ...parsed.isUnlimited ? { isUnlimited: true } : {},
+    ...parsed.isUnlimited || !expectedUid.startsWith("guest_") && isUnlimitedCreditEmail(restoredEmail) && existing?.isUnlimited ? { isUnlimited: true } : {},
     banUntil: parsed.banUntil ?? null,
     ...parsed.banReason ? { banReason: parsed.banReason } : {},
     totalChatsUsed: Math.max(0, Math.round(Number(parsed.totalChatsUsed) || 0)),
@@ -14129,7 +14326,7 @@ async function verifyFirebaseIdTokenIfProvided(idToken, expectedUid) {
     return {
       ok: true,
       verifiedByAuthority: false,
-      emailVerified: false,
+      emailVerified: Boolean(payload.email_verified),
       email: payload.email,
       displayName: payload.name,
       photoURL: payload.picture
@@ -14137,6 +14334,19 @@ async function verifyFirebaseIdTokenIfProvided(idToken, expectedUid) {
   } catch {
     return { ok: true, verifiedByAuthority: false, emailVerified: false };
   }
+}
+function hasTrustedUnlimitedStatus(uid, email, verifiedUnlimited) {
+  if (uid.startsWith("guest_")) return false;
+  if (verifiedUnlimited) return true;
+  const norm = normalizeEmail(email);
+  if (!norm || !isUnlimitedCreditEmail(norm)) return false;
+  const localMatch = ledger.localAuth?.[norm];
+  if (localMatch && localMatch.uid === uid) return true;
+  const expectedLocalUid = `nx_${crypto.createHash("sha256").update(norm).digest("hex").slice(0, 20)}`;
+  if (uid === expectedLocalUid && ledger.accounts[uid]?.email?.toLowerCase() === norm) {
+    return true;
+  }
+  return Boolean(ledger.accounts[uid]?.isUnlimited);
 }
 function getOrCreateAccount(uid, meta, snapshotToken, options) {
   if (snapshotToken) {
@@ -14158,7 +14368,7 @@ function getOrCreateAccount(uid, meta, snapshotToken, options) {
       existing.photoURL = meta.photoURL.trim().slice(0, 512);
       changed = true;
     }
-    if (options?.verifiedUnlimited && !existing.isUnlimited) {
+    if (hasTrustedUnlimitedStatus(uid, existing.email, options?.verifiedUnlimited) && !existing.isUnlimited) {
       existing.isUnlimited = true;
       changed = true;
     }
@@ -14173,13 +14383,19 @@ function getOrCreateAccount(uid, meta, snapshotToken, options) {
     }
     return existing;
   }
+  const resolvedEmail = (meta?.email || "").trim().slice(0, 160) || (uid.startsWith("guest_") ? "guest@nexora.local" : `${uid.slice(0, 16)}@nexora.user`);
+  const grantUnlimited = hasTrustedUnlimitedStatus(
+    uid,
+    resolvedEmail,
+    options?.verifiedUnlimited
+  );
   const created = {
     uid,
-    email: (meta?.email || "").trim().slice(0, 160) || (uid.startsWith("guest_") ? "guest@nexora.local" : `${uid.slice(0, 16)}@nexora.user`),
+    email: resolvedEmail,
     displayName: (meta?.displayName || "").trim().slice(0, 100) || (uid.startsWith("guest_") ? "Guest Creator" : "NEXORA Creator"),
     ...meta?.photoURL ? { photoURL: meta.photoURL.trim().slice(0, 512) } : {},
     creditTenths: STARTER_CREDIT_TENTHS,
-    ...options?.verifiedUnlimited ? { isUnlimited: true } : {},
+    ...grantUnlimited ? { isUnlimited: true } : {},
     banUntil: null,
     totalChatsUsed: 0,
     totalAppsBuilt: 0,
@@ -14221,7 +14437,12 @@ function registerCreditAndAdminRoutes(app2) {
       createdAt: Date.now()
     };
     const snapshotHeader = typeof req.headers["x-nexora-ledger"] === "string" ? req.headers["x-nexora-ledger"] : void 0;
-    const account = getOrCreateAccount(uid, { email, displayName }, snapshotHeader);
+    const account = getOrCreateAccount(
+      uid,
+      { email, displayName },
+      snapshotHeader,
+      { verifiedUnlimited: isUnlimitedCreditEmail(email) }
+    );
     const guestUid = sanitizeUid(body.guestUidToMerge);
     if (guestUid && guestUid !== uid && guestUid.startsWith("guest_") && ledger.accounts[guestUid]) {
       const guest = ledger.accounts[guestUid];
@@ -14267,7 +14488,8 @@ function registerCreditAndAdminRoutes(app2) {
     const account = getOrCreateAccount(
       authRec.uid,
       { email: authRec.email, displayName: authRec.displayName },
-      snapshotHeader
+      snapshotHeader,
+      { verifiedUnlimited: isUnlimitedCreditEmail(authRec.email) }
     );
     persistStore();
     res.json({
@@ -14297,7 +14519,7 @@ function registerCreditAndAdminRoutes(app2) {
       }
       const snapshotToken = (typeof body.ledgerToken === "string" ? body.ledgerToken : void 0) || (typeof req.headers["x-nexora-ledger"] === "string" ? req.headers["x-nexora-ledger"] : void 0);
       const verifiedUnlimited = Boolean(
-        verified.verifiedByAuthority && verified.emailVerified && isUnlimitedCreditEmail(verified.email)
+        verified.verifiedByAuthority && verified.emailVerified && isUnlimitedCreditEmail(verified.email) || verified.emailVerified && isUnlimitedCreditEmail(verified.email) && verified.email?.toLowerCase() === normalizeEmail(body.email) || !uid.startsWith("guest_") && isUnlimitedCreditEmail(normalizeEmail(body.email)) && ledger.localAuth?.[normalizeEmail(body.email)]?.uid === uid
       );
       const account = getOrCreateAccount(
         uid,
@@ -14364,6 +14586,7 @@ function registerCreditAndAdminRoutes(app2) {
     }
     const tool = typeof body.tool === "string" ? body.tool : "chat";
     const engine = typeof body.engine === "string" ? body.engine : void 0;
+    const durationSeconds = typeof body.durationSeconds === "number" && Number.isFinite(body.durationSeconds) ? body.durationSeconds : void 0;
     const snapshotToken = (typeof body.ledgerToken === "string" ? body.ledgerToken : void 0) || (typeof req.headers["x-nexora-ledger"] === "string" ? req.headers["x-nexora-ledger"] : void 0);
     const account = getOrCreateAccount(
       uid,
@@ -14383,7 +14606,7 @@ function registerCreditAndAdminRoutes(app2) {
       });
       return;
     }
-    const costTenths = getToolCreditCostTenths(tool, { engine });
+    const costTenths = getToolCreditCostTenths(tool, { engine, durationSeconds });
     if (account.isUnlimited) {
       if (costTenths > 0) {
         if (tool === "game") {
@@ -15874,6 +16097,113 @@ function buildActArcProgression(primaryBiome, baseMood, baseWeather, sceneCount,
   }
   return acts;
 }
+function buildPresentationSlides(topic, count, language) {
+  const clean = topic.trim();
+  const shortSubject = clean.replace(/^(create|make|generate|build|a|an|the|presentation|slideshow|slides|pitch\s*deck)\s+/i, "").split(/\s+/).slice(0, 7).join(" ") || "Strategic Overview";
+  const clauses = clean.split(/[.!?;\n,]+/).map((s) => s.trim()).filter((s) => s.length > 4);
+  const isHindi = language === "Hindi" || language === "Hinglish";
+  const deckBlueprints = [
+    {
+      title: `Slide 1: ${shortSubject}`,
+      narration: isHindi ? `Namaste \u2014 aaj ke presentation mein hum ${shortSubject} ke mukhya pehlu aur vision ko samjhenge.` : `Welcome to this visual deck exploring ${shortSubject}, key opportunities, and our core strategy.`,
+      keyPoints: [
+        clauses[0]?.slice(0, 44) || `Core focus: ${shortSubject.slice(0, 30)}`,
+        isHindi ? "Clear problem aur market opportunity" : "Clear vision & measurable goals",
+        isHindi ? "Data-driven blueprint aur growth" : "Data-backed roadmap & outcomes"
+      ]
+    },
+    {
+      title: "Slide 2: Core Insights & Data",
+      narration: isHindi ? `Sabse pehle samajhte hain mukhya trends, numbers aur woh drivers jo tezi se growth laa rahe hain.` : `Looking at the core drivers and metrics, clear patterns highlight where momentum is accelerating.`,
+      keyPoints: [
+        clauses[1]?.slice(0, 44) || "3.2x faster execution velocity",
+        isHindi ? "High engagement aur steady growth" : "Rising adoption across key segments",
+        isHindi ? "Smart efficiency aur cost optimization" : "Measurable KPI lift quarter-over-quarter"
+      ]
+    },
+    {
+      title: "Slide 3: Architecture & Workflow",
+      narration: isHindi ? `Hamara step-by-step workflow complex kaam ko aasan, fast aur scalable bana deta hai.` : `This streamlined three-stage architecture turns complex challenges into repeatable, scalable workflows.`,
+      keyPoints: [
+        clauses[2]?.slice(0, 44) || "Stage 1: Automated discovery & setup",
+        "Stage 2: Real-time intelligent execution",
+        "Stage 3: Continuous quality & tracking"
+      ]
+    },
+    {
+      title: "Slide 4: Impact & Performance",
+      narration: isHindi ? `Real-world results dikhate hain ki sahi execution se productivity aur user trust dono badhte hain.` : `Real-world deployment proves stronger reliability, faster turnaround, and sustained audience impact.`,
+      keyPoints: [
+        "98% operational reliability score",
+        "60% reduction in manual effort",
+        clauses[3]?.slice(0, 44) || "Verified scale across teams"
+      ]
+    },
+    {
+      title: "Slide 5: Strategic Roadmap",
+      narration: isHindi ? `Agle charan mein hum naye features launch karke global scale par aage badhenge.` : `Over the next quarters, Phase II expands automation, partner integrations, and global reach.`,
+      keyPoints: [
+        "Q1\u2013Q2: Core launch & early scale",
+        "Q3: Deep analytics & ecosystem",
+        "Q4: Enterprise & global rollout"
+      ]
+    },
+    {
+      title: "Slide 6: Key Takeaways & Next Steps",
+      narration: isHindi ? `Toh doston, yeh tha hamara poora summary \u2014 ab milkar agle step par kaam shuru karte hain.` : `To wrap up: clear focus, proven momentum, and an actionable plan ready for immediate launch.`,
+      keyPoints: [
+        "Clear problem-solution alignment",
+        "Proven metrics & scalable engine",
+        "Ready for immediate action today"
+      ]
+    }
+  ];
+  return Array.from({ length: count }, (_, idx) => {
+    const bp = deckBlueprints[idx % deckBlueprints.length];
+    return {
+      title: bp.title,
+      narration: bp.narration,
+      subtitle: bp.narration.length > 82 ? `${bp.narration.slice(0, 79).trimEnd()}...` : bp.narration,
+      keyPoints: bp.keyPoints
+    };
+  });
+}
+function buildShortsBeats(topic, count, language) {
+  const clean = topic.trim();
+  const shortSubject = clean.replace(/^(create|make|generate|a|an|the|youtube|yt|short|shorts|reel|reels|tiktok)\s+/i, "").split(/\s+/).slice(0, 7).join(" ") || "this wild moment";
+  const isHindi = language === "Hindi" || language === "Hinglish";
+  const shortsBlueprints = [
+    {
+      title: "HOOK \xB7 Wait For This!",
+      narration: isHindi ? `Ruko zara! Kya aapne kabhi dekha hai ${shortSubject} itni tezi se badalte hue?` : `Stop scrolling! Watch what happens when ${shortSubject} kicks into full overdrive right now.`,
+      keyPoints: ["01 \xB7 SCROLL-STOP HOOK", shortSubject.slice(0, 28)]
+    },
+    {
+      title: "TWIST \xB7 The Secret Move",
+      narration: isHindi ? `Asli secret yahin chhupa hai \u2014 ek pal mein poora scene palat jaata hai!` : `Here is the hidden twist nobody expects \u2014 everything accelerates in a single second!`,
+      keyPoints: ["02 \xB7 BIG REVEAL", "Watch the speed shift"]
+    },
+    {
+      title: "CLIMAX \xB7 Peak Energy",
+      narration: isHindi ? `Ab dekho full power \u2014 roshni, speed aur action ek saath peak par pahunch gaya!` : `Peak intensity hits right here \u2014 lights, motion, and unstoppable energy colliding live!`,
+      keyPoints: ["03 \xB7 PEAK MOMENT", "Maximum impact"]
+    },
+    {
+      title: "PAYOFF \xB7 Follow For More",
+      narration: isHindi ? `Yeh toh bas shuruat thi \u2014 comment mein batao agla Short kis par chahiye!` : `Now that is a clean finish! Drop a like and tell us what to animate next.`,
+      keyPoints: ["04 \xB7 FINAL PAYOFF", "Like & Subscribe"]
+    }
+  ];
+  return Array.from({ length: count }, (_, idx) => {
+    const bp = shortsBlueprints[idx % shortsBlueprints.length];
+    return {
+      title: bp.title,
+      narration: bp.narration,
+      subtitle: bp.narration.length > 78 ? `${bp.narration.slice(0, 75).trimEnd()}...` : bp.narration,
+      keyPoints: bp.keyPoints
+    };
+  });
+}
 function buildCinematicBeats(topic, count, primaryBiome, language) {
   const clean = topic.trim();
   const sentences = clean.split(/[.!?;\n]+/).map((s) => s.trim()).filter((s) => s.length > 5);
@@ -15927,14 +16257,27 @@ function synthesizeLocalVideoStoryboard(params) {
   const rawLower = rawTopic.toLowerCase();
   const normalized = normalizeMultilingualPrompt(rawTopic);
   const lower = `${rawTopic} ${normalized}`.toLowerCase();
+  const isSlideshow = params.videoType === "presentation_slideshow";
+  const isShorts = params.videoType === "shorts";
   const rawBiome = inferBiomeFromText(rawLower, params.style);
-  const primaryBiome = rawBiome !== "forest" || /\b(forest|park|meadow|jungle|garden|village|woods|nature|trees)\b/.test(rawLower) ? rawBiome : inferBiomeFromText(lower, params.style);
-  const baseMood = inferMoodFromTopic(rawLower, params.style, primaryBiome);
-  const baseWeather = inferWeatherFromText(rawLower, primaryBiome, baseMood);
+  const primaryBiome = isSlideshow ? "indoor_studio" : rawBiome !== "forest" || /\b(forest|park|meadow|jungle|garden|village|woods|nature|trees)\b/.test(rawLower) ? rawBiome : inferBiomeFromText(lower, params.style);
+  const baseMood = isSlideshow ? "cozy" : inferMoodFromTopic(rawLower, params.style, primaryBiome);
+  const baseWeather = isSlideshow ? "clear" : inferWeatherFromText(rawLower, primaryBiome, baseMood);
   const actorTemplates = inferActorsFromTopic(rawLower);
-  const sceneCount = params.durationSeconds >= 180 ? 6 : params.durationSeconds >= 90 ? 5 : 4;
-  const beats = buildCinematicBeats(rawTopic, sceneCount, primaryBiome, params.language);
-  const actArcs = buildActArcProgression(primaryBiome, baseMood, baseWeather, sceneCount, lower);
+  const sceneCount = isSlideshow ? params.durationSeconds >= 120 ? 6 : 5 : isShorts ? 4 : params.durationSeconds >= 180 ? 6 : params.durationSeconds >= 90 ? 5 : 4;
+  const slideBeats = isSlideshow ? buildPresentationSlides(rawTopic, sceneCount, params.language) : null;
+  const shortsBeats = isShorts ? buildShortsBeats(rawTopic, sceneCount, params.language) : null;
+  const beats = slideBeats || shortsBeats || buildCinematicBeats(rawTopic, sceneCount, primaryBiome, params.language).map((b) => ({
+    title: b.title,
+    narration: b.narration,
+    subtitle: b.subtitle,
+    keyPoints: [b.keyPoint]
+  }));
+  const actArcs = isSlideshow ? Array.from({ length: sceneCount }, () => ({
+    biome: "indoor_studio",
+    mood: "cozy",
+    weather: "clear"
+  })) : buildActArcProgression(primaryBiome, baseMood, baseWeather, sceneCount, lower);
   const sceneMotionPlans = [
     { start: [-8.2, 2.4], end: [6.8, -1.6] },
     { start: [-5.5, -4.2], end: [7.6, 2.8] },
@@ -15949,7 +16292,7 @@ function synthesizeLocalVideoStoryboard(params) {
     const shot = params.cameraOverride && params.cameraOverride !== "auto" ? params.cameraOverride : CAMERA_SEQUENCE[idx % CAMERA_SEQUENCE.length];
     const wantsDance = /\b(dance|dancing|party|disco|club|concert|dj|hip hop|tiktok)\b/.test(lower);
     const actors = actorTemplates.map((t, aIdx) => {
-      const action = t.role === "car" ? "drive" : t.role === "drone" || t.role === "bird" || t.role === "dragon" || t.role === "rocket" ? "fly" : wantsDance && (t.role === "human" || t.role === "robot" || t.role === "student") ? "dance" : t.role === "wizard" && idx === sceneCount - 2 ? "cast-spell" : idx === 1 || idx === 3 ? "run" : idx === sceneCount - 1 && t.role !== "robot" ? "wave" : "walk";
+      const action = isSlideshow ? aIdx === 0 ? "talk" : "wave" : t.role === "car" ? "drive" : t.role === "drone" || t.role === "bird" || t.role === "dragon" || t.role === "rocket" ? "fly" : wantsDance && (t.role === "human" || t.role === "robot" || t.role === "student") ? "dance" : t.role === "wizard" && idx === sceneCount - 2 ? "cast-spell" : idx === 1 || idx === 3 ? "run" : idx === sceneCount - 1 && t.role !== "robot" ? "wave" : "walk";
       const offsetZ = (aIdx - 0.5) * 2.1;
       const offsetX = aIdx * -1.1;
       return {
@@ -15971,23 +16314,24 @@ function synthesizeLocalVideoStoryboard(params) {
       title: beat.title,
       narration: beat.narration,
       subtitle: beat.subtitle,
-      keyPoints: [beat.keyPoint],
+      keyPoints: beat.keyPoints,
       durationSeconds: 10,
       biome: arc.biome,
       mood: arc.mood,
       weather: arc.weather,
       cameraShot: shot,
-      cameraMotion: idx % 2 === 0 ? "orbit" : "zoom-in",
-      transition: idx === sceneCount - 2 ? "zoom" : "crossfade",
+      cameraMotion: isSlideshow ? "pan-right" : idx % 2 === 0 ? "orbit" : "zoom-in",
+      transition: isSlideshow ? "wipe" : idx === sceneCount - 2 ? "zoom" : "crossfade",
       background: {
-        topColor: isNight ? "#070B18" : isGolden ? "#312E81" : "#0284C7",
-        bottomColor: isNight ? "#1E1B4B" : isGolden ? "#FDBA74" : "#BAE6FD",
+        topColor: isSlideshow ? "#090F1E" : isNight ? "#070B18" : isGolden ? "#312E81" : "#0284C7",
+        bottomColor: isSlideshow ? "#0F172A" : isNight ? "#1E1B4B" : isGolden ? "#FDBA74" : "#BAE6FD",
         accentColor: actorTemplates[0]?.accent || "#38BDF8",
-        atmosphere: arc.biome === "space" || isNight ? "stars" : isGolden ? "bokeh" : "minimal"
+        atmosphere: isSlideshow ? "minimal" : arc.biome === "space" || isNight ? "stars" : isGolden ? "bokeh" : "minimal"
       },
       actors,
       props: buildPropsForAct(arc.biome, idx, lower),
-      elements: []
+      elements: [],
+      imagePrompt: `${beat.title}: ${beat.narration} Subject focus: ${rawTopic}. Setting: ${arc.biome.replace("_", " ")} with ${arc.mood.replace("_", " ")} lighting.`
     };
   });
   const normalizedScenes = normalizeStoryboardDurations(
@@ -16013,6 +16357,7 @@ function synthesizeLocalVideoStoryboard(params) {
 
 // serverApp.ts
 var TEXT_MODEL = "gemini-4-hydrogen";
+var FREE_SCRIPT_MODEL = "gemini-3.5-flash-lite";
 var TTS_MODEL = "gemini-3.8-flash-lite-tts";
 var TRANSCRIBE_MODEL = "gemini-3.5-transcribe";
 function getGeminiClient() {
@@ -17603,7 +17948,7 @@ app.post("/api/video/storyboard", async (req, res) => {
       const localSb = synthesizeLocalVideoStoryboard({
         topic: cleanTopic,
         durationSeconds: Number(durationSeconds) || 120,
-        videoType: videoType === "auto" ? "3d_animation" : videoType,
+        videoType: inferVideoFormatFromText(cleanTopic, videoType),
         style: style || "Auto (AI Decides)",
         aspectRatio: aspectRatio || "16:9",
         language: language || "English"
@@ -17614,7 +17959,7 @@ app.post("/api/video/storyboard", async (req, res) => {
     const ai = getGeminiClient();
     const sceneCount = durationSeconds <= 45 ? 4 : durationSeconds <= 120 ? 5 : 6;
     const perScene = Math.max(5, Math.round(durationSeconds / sceneCount));
-    const formatDirective = videoType === "whiteboard_explainer" ? 'Format: Whiteboard Explainer Video \u2014 focus on crisp educational breakdown with 2-3 short punchy "keyPoints" per scene for on-screen diagram callouts plus supporting characters.' : videoType === "2d_motion" ? 'Format: 2D Motion Graphics Video \u2014 crisp visual storytelling with 2 short "keyPoints" callouts per scene, dynamic vector characters, and vibrant color palettes.' : videoType === "cinematic_story" ? 'Format: Cinematic Story / Documentary \u2014 dramatic film-grade storytelling, moody lighting moods ("golden_hour", "dramatic", "stormy"), wide camera framing, and poignant keyPoints.' : videoType === "3d_animation" ? "Format: Real-Time 3D Animated Movie \u2014 dynamic 3D world biomes, moving articulated 3D actors, vehicles/animals, and expressive camera cinematography." : 'Format: Auto \u2014 decide the best format ("3d_animation", "2d_motion", "whiteboard_explainer", or "cinematic_story") for this exact topic.';
+    const formatDirective = videoType === "presentation_slideshow" ? 'Format: Executive Presentation Slideshow Video \u2014 structure each scene as a numbered Slide ("Slide 1: ...", "Slide 2: ...") with 3 crisp executive bullet "keyPoints" (4-8 words each) designed for sleek animated deck cards plus clear presenter voiceover.' : videoType === "shorts" ? 'Format: Vertical YouTube Shorts / Reels Video \u2014 open Scene 1 with a punchy scroll-stopping hook, keep spoken narration fast and energetic (8-16 words per beat), and include 2 punchy "keyPoints" for kinetic short-form captions.' : videoType === "whiteboard_explainer" ? 'Format: Whiteboard Explainer Video \u2014 focus on crisp educational breakdown with 2-3 short punchy "keyPoints" per scene for on-screen diagram callouts plus supporting characters.' : videoType === "2d_motion" ? 'Format: 2D Motion Graphics Video \u2014 crisp visual storytelling with 2 short "keyPoints" callouts per scene, dynamic vector characters, and vibrant color palettes.' : videoType === "cinematic_story" ? 'Format: Cinematic Story / Documentary \u2014 dramatic film-grade storytelling, moody lighting moods ("golden_hour", "dramatic", "stormy"), wide camera framing, and poignant keyPoints.' : videoType === "3d_animation" ? "Format: Real-Time 3D Animated Movie \u2014 dynamic 3D world biomes, moving articulated 3D actors, vehicles/animals, and expressive camera cinematography." : 'Format: Auto \u2014 decide the best format ("3d_animation", "2d_motion", "whiteboard_explainer", "cinematic_story", "presentation_slideshow", or "shorts") for this exact topic.';
     const cameraRule = cameraOverride && cameraOverride !== "auto" ? `3. Use "${cameraOverride}" for cameraShot across scenes to honor the user's requested camera direction.` : '3. Vary dynamic "cameraShot" across scenes for Google Flow cinema pacing: open with "establish-orbit", transition through "tracking" or "low-angle-push", build climax with "dolly-in" or "aerial-flyover", and finish with "zoom-sweep". Never repeat the same shot twice in a row.';
     const prompt = `Direct a continuous, visually vivid, film-grade ${durationSeconds}-second (${Math.round(durationSeconds / 60 * 10) / 10} minute) animated video about: "${cleanTopic}".
 ${formatDirective}
@@ -17637,6 +17982,7 @@ ${cameraRule}
    - Create ${sceneCount} progressive scenes (~${perScene}s each, summing to ${durationSeconds}s) that advance the story smoothly:
    - Keep narration vivid, expressive, and cinematic (1-2 crisp spoken sentences ~15-26 words) and subtitle under 78 characters.
    - Include "keyPoints": 2 to 3 punchy 3-to-6 word visual callouts per scene.
+   - Include "imagePrompt": a concise, vivid photorealistic photography or editorial art prompt in English (18-30 words, zero embedded text, zero watermarks, concrete subject, camera framing, dramatic lighting) tailored for Pollinations.ai image generation matching this exact scene.
    - Each actor MUST include:
      - role: one of "human", "student", "wizard", "robot", "cat", "dog", "car", "drone", "bird", "dragon", "rocket"
      - action: one of "walk", "run", "jump", "fly", "drive", "cast-spell", "dance", "wave", "talk" (never static "idle")
@@ -17656,12 +18002,13 @@ ${cameraRule}
           type: Type.ARRAY,
           items: {
             type: Type.OBJECT,
-            required: ["title", "narration", "durationSeconds", "biome", "mood", "cameraShot", "actors", "props"],
+            required: ["title", "narration", "imagePrompt", "durationSeconds", "biome", "mood", "cameraShot", "actors", "props"],
             properties: {
               id: { type: Type.STRING },
               title: { type: Type.STRING },
               narration: { type: Type.STRING },
               subtitle: { type: Type.STRING },
+              imagePrompt: { type: Type.STRING },
               keyPoints: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING }
@@ -17725,9 +18072,9 @@ Return ONLY a valid JSON object: {"title":"...","scenes":[{"id":"s1","title":"..
     let extracted = { title: cleanTopic, scenes: [] };
     let lastErr = null;
     const attempts = [
-      { model: TEXT_MODEL, timeoutMs: 22e3, useSchema: true },
-      { model: "gemini-3.1-flash-lite", timeoutMs: 22e3, useSchema: true },
-      { model: "gemini-3.1-flash-lite", timeoutMs: 22e3, useSchema: false }
+      { model: FREE_SCRIPT_MODEL, timeoutMs: 22e3, useSchema: true },
+      { model: FREE_SCRIPT_MODEL, timeoutMs: 22e3, useSchema: false },
+      { model: TEXT_MODEL, timeoutMs: 22e3, useSchema: true }
     ];
     for (const attempt of attempts) {
       try {
@@ -18193,6 +18540,155 @@ ${sourceText}`;
     res.status(info.status).json({ error: info.message });
   }
 });
+app.post("/api/video/scene-images", async (req, res) => {
+  try {
+    const {
+      aspectRatio = "16:9",
+      style = "Photorealistic Cinema",
+      videoType = "shorts",
+      scenes = []
+    } = req.body;
+    if (!Array.isArray(scenes) || scenes.length === 0) {
+      res.status(400).json({ error: "At least one scene prompt is required." });
+      return;
+    }
+    const validRatio = aspectRatio === "9:16" ? "9:16" : aspectRatio === "1:1" ? "1:1" : "16:9";
+    const dims = validRatio === "9:16" ? { width: 720, height: 1280 } : validRatio === "1:1" ? { width: 1024, height: 1024 } : { width: 1280, height: 720 };
+    const isShorts = videoType === "shorts" || validRatio === "9:16";
+    const isSlideshow = videoType === "presentation_slideshow";
+    const limitedScenes = scenes.slice(0, 6);
+    const seedBase = Math.floor(Date.now() % 1e5);
+    const pollinationsKey = (process.env.POLLINATIONS_API_KEY || "").trim();
+    const buildScenePrompt = (sc, idx) => {
+      const base = (sc.prompt || sc.title || `Scene ${idx + 1}`).replace(/[\r\n]+/g, " ").trim().slice(0, 240);
+      if (isShorts) {
+        return `Photorealistic vertical 9:16 cinematic frame, dramatic studio lighting, ultra-detailed photography, shallow depth of field, no text, no watermark: ${base}, ${style}`;
+      }
+      if (isSlideshow) {
+        return `Clean executive widescreen photography, dark architectural studio backdrop with negative space on left for typography, ultra sharp, no embedded text, no watermark: ${base}, ${style}`;
+      }
+      return `Photorealistic cinematic film still, volumetric lighting, rich atmospheric depth, ultra-detailed textures, no text, no watermark: ${base}, ${style}`;
+    };
+    const fetchPollinationsSingle = async (pollinationsUrl, maxWaitSec = 10) => {
+      const headers = {
+        Accept: "image/jpeg,image/png,image/webp,image/*",
+        "User-Agent": "Mozilla/5.0 (compatible; NexoraStudio/1.0)",
+        ...pollinationsKey ? { Authorization: `Bearer ${pollinationsKey}` } : {}
+      };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const resp = await fetch(pollinationsUrl, {
+          method: "GET",
+          headers,
+          signal: AbortSignal.timeout(28e3)
+        });
+        if (resp.ok) {
+          const contentType = (resp.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+          if (contentType.startsWith("image/")) {
+            const bytes = Buffer.from(await resp.arrayBuffer());
+            if (bytes.length >= 1024) {
+              const actualModel = resp.headers.get("x-model-used") || "sana";
+              return {
+                imageUrl: `data:${contentType};base64,${bytes.toString("base64")}`,
+                model: `pollinations/${actualModel}`
+              };
+            }
+          }
+          return { error: "Pollinations.ai returned an invalid image payload." };
+        }
+        const retryHdr = Number(resp.headers.get("retry-after") || "0");
+        let retryWait = Number.isFinite(retryHdr) && retryHdr > 0 ? retryHdr : 0;
+        const errText = await resp.text().catch(() => "");
+        const match = errText.match(/Retry after\s+(\d+)s/i);
+        if (!retryWait && match) {
+          retryWait = Number(match[1]);
+        }
+        if ((resp.status === 402 || resp.status === 503 || resp.status === 429) && retryWait > 0) {
+          if (attempt === 0 && retryWait <= maxWaitSec) {
+            await new Promise((r) => setTimeout(r, (retryWait + 1) * 1e3));
+            continue;
+          }
+          return {
+            retryAfterSec: retryWait,
+            error: `Pollinations.ai rate limit (HTTP ${resp.status}, retry after ${retryWait}s)`
+          };
+        }
+        return {
+          error: `Pollinations.ai returned HTTP ${resp.status}`
+        };
+      }
+      return { error: "Pollinations.ai request timed out." };
+    };
+    const results = [];
+    if (pollinationsKey) {
+      for (let i = 0; i < limitedScenes.length; i += 3) {
+        const batch = limitedScenes.slice(i, i + 3);
+        const settled = await Promise.all(
+          batch.map(async (sc, offset) => {
+            const idx = i + offset;
+            const sceneId = sc.id || `scene_${idx + 1}`;
+            const fullPrompt = buildScenePrompt(sc, idx);
+            const seed = seedBase + idx * 137;
+            const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}?width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed}`;
+            const fetched = await fetchPollinationsSingle(pollinationsUrl, 12);
+            if (!fetched.imageUrl) {
+              throw new Error(fetched.error || `Failed generating scene ${idx + 1}`);
+            }
+            return {
+              id: sceneId,
+              imageUrl: fetched.imageUrl,
+              pollinationsUrl,
+              model: fetched.model || "pollinations/flux"
+            };
+          })
+        );
+        results.push(...settled);
+      }
+    } else {
+      let serverThrottled = false;
+      for (let idx = 0; idx < limitedScenes.length; idx++) {
+        const sc = limitedScenes[idx];
+        const sceneId = sc.id || `scene_${idx + 1}`;
+        const fullPrompt = buildScenePrompt(sc, idx);
+        const seed = seedBase + idx * 137;
+        const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}?width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed}`;
+        if (!serverThrottled && idx === 0) {
+          const fetched = await fetchPollinationsSingle(pollinationsUrl, 10);
+          if (fetched.imageUrl) {
+            results.push({
+              id: sceneId,
+              imageUrl: fetched.imageUrl,
+              pollinationsUrl,
+              model: fetched.model || "pollinations/sana"
+            });
+            continue;
+          }
+          serverThrottled = true;
+          results.push({
+            id: sceneId,
+            imageUrl: "",
+            pollinationsUrl,
+            model: "pollinations/sana",
+            retryAfterSec: fetched.retryAfterSec || 0
+          });
+        } else {
+          results.push({
+            id: sceneId,
+            imageUrl: "",
+            pollinationsUrl,
+            model: "pollinations/sana"
+          });
+        }
+      }
+    }
+    res.json({
+      images: results,
+      model: results[0]?.model || "pollinations/sana"
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status >= 400 ? info.status : 502).json({ error: info.message });
+  }
+});
 app.post("/api/video/veo", async (req, res) => {
   try {
     const ai = getGeminiClient();
@@ -18201,7 +18697,7 @@ app.post("/api/video/veo", async (req, res) => {
       durationSeconds = 8,
       aspectRatio = "16:9",
       resolution = "720p",
-      style = "Cinematic 3D",
+      style = "Photorealistic Cinema",
       cameraOverride = "auto",
       filmGrade = "auto",
       previousInteractionId = "",
@@ -18221,10 +18717,80 @@ app.post("/api/video/veo", async (req, res) => {
     const camDirective = cameraOverride && cameraOverride !== "auto" ? ` Use ${cameraOverride} cinematography.` : " Use continuous fluid camera choreography (tracking shot, dolly push, or orbital sweep).";
     const gradeDirective = filmGrade && filmGrade !== "auto" && filmGrade !== "clean" ? ` Color grade: ${filmGrade.replace("_", " ")} film look with volumetric atmospheric depth.` : " Film-grade lighting, shallow depth of field, and atmospheric depth.";
     const baseText = cleanPrompt || "Continue the scene smoothly with continuous camera motion and natural lighting.";
-    const directedPrompt = isExtend ? `Continue the scene seamlessly from the previous shot: ${baseText}.${camDirective}${gradeDirective}` : `${baseText}. Style: ${style}.${camDirective}${gradeDirective} Continuous fluid action, natural physics, zero static slideshow cuts.`;
+    const directedPrompt = isExtend ? `Continue the scene seamlessly from the previous shot: ${baseText}.${camDirective}${gradeDirective}` : `${baseText}. Style: ${style}.${camDirective}${gradeDirective} Continuous fluid photorealistic cinema motion, natural physics, zero static slideshow cuts.`;
     const validImages = Array.isArray(referenceImages) ? referenceImages.filter(
       (img) => img && typeof img.dataBase64 === "string" && img.dataBase64.trim().length > 32
     ).slice(0, 3) : [];
+    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+    const downloadGoogleVideoBase64 = async (remoteUri2) => {
+      const isGoogleUri = /googleapis\.com|generativelanguage/i.test(remoteUri2);
+      const vidResp = await fetch(remoteUri2, {
+        headers: isGoogleUri && apiKey ? { "x-goog-api-key": apiKey } : void 0,
+        signal: AbortSignal.timeout(45e3)
+      });
+      if (!vidResp.ok) return "";
+      const len = Number(vidResp.headers.get("content-length") || "0");
+      if (len && len >= 35 * 1024 * 1024) return "";
+      const buf = Buffer.from(await vidResp.arrayBuffer());
+      return buf.length > 0 && buf.length < 35 * 1024 * 1024 ? buf.toString("base64") : "";
+    };
+    if (!isExtend && validImages.length <= 1) {
+      try {
+        const veo2Duration = Math.max(5, Math.min(8, clampedSecs));
+        const refImg = validImages[0];
+        let op = await ai.models.generateVideos({
+          model: "veo-2.0-generate-001",
+          source: {
+            prompt: directedPrompt,
+            ...refImg ? {
+              image: {
+                imageBytes: refImg.dataBase64.replace(/^data:image\/[^;]+;base64,/, ""),
+                mimeType: refImg.mimeType && refImg.mimeType.startsWith("image/") ? refImg.mimeType : "image/png"
+              }
+            } : {}
+          },
+          config: {
+            numberOfVideos: 1,
+            aspectRatio: veoRatio,
+            durationSeconds: veo2Duration
+          }
+        });
+        const pollStart = Date.now();
+        while (!op.done && Date.now() - pollStart < 15e4) {
+          await new Promise((r) => setTimeout(r, 4e3));
+          op = await ai.operations.getVideosOperation({ operation: op });
+        }
+        if (op.error) {
+          throw new Error(
+            typeof op.error.message === "string" ? op.error.message : "Veo 2 operation returned an error."
+          );
+        }
+        const genVideo = op.response?.generatedVideos?.[0]?.video;
+        let veo2Base64 = genVideo?.videoBytes || "";
+        if (!veo2Base64 && genVideo?.uri) {
+          veo2Base64 = await downloadGoogleVideoBase64(genVideo.uri);
+        }
+        if (veo2Base64) {
+          res.json({
+            videoBase64: veo2Base64,
+            mimeType: genVideo?.mimeType || "video/mp4",
+            model: "veo-2.0-generate-001",
+            durationSeconds: veo2Duration,
+            aspectRatio: veoRatio,
+            resolution: veoRes,
+            interactionId: null
+          });
+          return;
+        }
+      } catch (veo2Err) {
+        const info = extractErrorInfo(veo2Err);
+        const lower = info.message.toLowerCase();
+        const shouldTryOmni = info.status === 404 || info.status === 400 || /not found|not_found|unsupported|unavailable|method|model/.test(lower);
+        if (!shouldTryOmni) {
+          throw veo2Err;
+        }
+      }
+    }
     const interactionInput = validImages.length > 0 ? [
       ...validImages.map((img) => ({
         type: "image",
@@ -18252,20 +18818,55 @@ app.post("/api/video/veo", async (req, res) => {
     if (cleanPrevId) {
       createPayload.previous_interaction_id = cleanPrevId;
     }
-    const interaction = await ai.interactions.create(
+    let interaction = await ai.interactions.create(
       createPayload,
       { timeout: 3e5 }
     );
-    const videoPart = interaction.output_video;
-    if (!videoPart || !videoPart.data) {
+    if (interaction.id && (interaction.status === "in_progress" || interaction.status === "queued")) {
+      const interactionId = interaction.id;
+      const pollStart = Date.now();
+      while (Date.now() - pollStart < 15e4) {
+        await new Promise((r) => setTimeout(r, 3500));
+        const latest = await ai.interactions.get(interactionId);
+        interaction = latest;
+        if (latest.status !== "in_progress" && latest.status !== "queued") {
+          break;
+        }
+      }
+    }
+    let videoPart = interaction.output_video;
+    if (!videoPart || !videoPart.data && !videoPart.uri && !videoPart.url) {
+      const outItem = interaction.outputs?.find(
+        (o) => (o.type === "video" || o.mime_type?.startsWith("video/")) && (o.data || o.uri || o.url)
+      );
+      if (outItem) {
+        videoPart = outItem;
+      } else {
+        for (const step of interaction.steps || []) {
+          const found = step.content?.find(
+            (b) => (b.type === "video" || b.mime_type?.startsWith("video/")) && (b.data || b.uri || b.url)
+          );
+          if (found) {
+            videoPart = found;
+            break;
+          }
+        }
+      }
+    }
+    let finalVideoBase64 = videoPart?.data || "";
+    const remoteUri = videoPart?.uri || videoPart?.url || "";
+    if (!finalVideoBase64 && remoteUri) {
+      finalVideoBase64 = await downloadGoogleVideoBase64(remoteUri);
+    }
+    if (!finalVideoBase64) {
       res.status(502).json({
-        error: "Veo pixel video generation returned empty video data. Try again or switch to NEXORA 3D Cinema Engine."
+        error: "Veo video generation returned empty MP4 video data. Please check your prompt or billing key quota and try again."
       });
       return;
     }
     res.json({
-      videoBase64: videoPart.data,
-      mimeType: videoPart.mime_type || "video/mp4",
+      videoBase64: finalVideoBase64,
+      mimeType: videoPart?.mime_type || "video/mp4",
       model: "gemini-omni-1.2-flash",
       durationSeconds: clampedSecs,
       aspectRatio: veoRatio,
@@ -18278,7 +18879,7 @@ app.post("/api/video/veo", async (req, res) => {
     const isBillingOrQuota = info.status === 401 || info.status === 402 || info.status === 403 || info.status === 429 || /billing|paid|tier|quota|permission|not enabled|found|unavailable/.test(lower);
     if (isBillingOrQuota) {
       res.status(info.status >= 400 ? info.status : 402).json({
-        error: `Veo Pixel AI (gemini-omni-1.2-flash) requires a billing-enabled paid Gemini API key in Settings > Secrets (${info.message}). Switch back to NEXORA 3D Cinema Engine for instant real-time 3D/2D motion video.`
+        error: `Veo AI Video (veo-2.0-generate-001 / gemini-omni-1.2-flash) requires a billing-enabled paid Gemini API key in Settings > Secrets (${info.message}).`
       });
       return;
     }
@@ -18290,7 +18891,7 @@ app.post("/api/video/luma", async (req, res) => {
     const lumaKey = (process.env.LUMAAI_API_KEY || process.env.LUMA_API_KEY || "").trim();
     if (!lumaKey || lumaKey === "MY_LUMA_API_KEY") {
       res.status(503).json({
-        error: "Luma Labs Dream Machine requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key or switch to NEXORA Flow 3D Cinema for instant unlimited 3D motion."
+        error: "Luma Labs Dream Machine requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key or use Veo AI MP4."
       });
       return;
     }

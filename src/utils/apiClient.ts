@@ -257,7 +257,9 @@ export async function generateVideoStoryboard(
   if (options?.skipCreditCharge) {
     return postJson('/api/video/storyboard', params, signal);
   }
-  return withCreditRefund('video', () => postJson('/api/video/storyboard', params, signal));
+  return withCreditRefund('video', () => postJson('/api/video/storyboard', params, signal), {
+    durationSeconds: params.durationSeconds,
+  });
 }
 
 export async function generateVeoVideo(
@@ -286,7 +288,9 @@ export async function generateVeoVideo(
   if (options?.skipCreditCharge) {
     return postJson('/api/video/veo', params, signal);
   }
-  return withCreditRefund('video', () => postJson('/api/video/veo', params, signal));
+  return withCreditRefund('video', () => postJson('/api/video/veo', params, signal), {
+    durationSeconds: params.durationSeconds,
+  });
 }
 
 export async function generateLumaVideo(
@@ -316,7 +320,134 @@ export async function generateLumaVideo(
   if (options?.skipCreditCharge) {
     return postJson('/api/video/luma', params, signal);
   }
-  return withCreditRefund('video', () => postJson('/api/video/luma', params, signal));
+  return withCreditRefund('video', () => postJson('/api/video/luma', params, signal), {
+    durationSeconds: params.durationSeconds,
+  });
+}
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed converting image blob.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function fetchPollinationsImageInBrowser(
+  url: string,
+  sceneTitle: string,
+  onWait?: (waitSec: number) => void,
+  signal?: AbortSignal
+): Promise<string> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const resp = await fetch(url, { mode: 'cors', signal });
+    if (resp.ok) {
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (contentType.startsWith('image/')) {
+        const blob = await resp.blob();
+        if (blob.size >= 1024) {
+          return blobToDataUrl(blob);
+        }
+      }
+      throw new Error(`Pollinations.ai returned non-image response for "${sceneTitle}".`);
+    }
+
+    const hdrRetry = Number(resp.headers.get('retry-after') || '0');
+    let retrySec = Number.isFinite(hdrRetry) && hdrRetry > 0 ? hdrRetry : 0;
+    const bodyText = await resp.text().catch(() => '');
+    const m = bodyText.match(/Retry after\s+(\d+)s/i);
+    if (!retrySec && m) {
+      retrySec = Number(m[1]);
+    }
+
+    if ((resp.status === 402 || resp.status === 429 || resp.status === 503) && attempt < 2) {
+      const waitSec = Math.min(50, Math.max(4, retrySec > 0 ? retrySec + 1 : 12));
+      onWait?.(waitSec);
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, waitSec * 1000);
+        const onAbort = () => {
+          window.clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        if (signal?.aborted) {
+          onAbort();
+        } else {
+          signal?.addEventListener('abort', onAbort, { once: true });
+        }
+      });
+      continue;
+    }
+
+    throw new Error(`Pollinations.ai failed for "${sceneTitle}" (HTTP ${resp.status}).`);
+  }
+
+  throw new Error(`Pollinations.ai queue busy for "${sceneTitle}". Please retry.`);
+}
+
+export async function generateVideoSceneImages(
+  params: {
+    aspectRatio: VideoAspectRatio;
+    style: VideoVisualStyle;
+    videoType: VideoFormatType;
+    scenes: Array<{ id: string; title: string; prompt: string }>;
+  },
+  signal?: AbortSignal,
+  onProgress?: (done: number, total: number, detail: string) => void
+): Promise<{
+  images: Array<{ id: string; imageUrl: string; model: string }>;
+  model: string;
+}> {
+  const payload = await postJson<{
+    images: Array<{
+      id: string;
+      imageUrl: string;
+      pollinationsUrl?: string;
+      model: string;
+    }>;
+    model: string;
+  }>('/api/video/scene-images', params, signal);
+
+  const items = Array.isArray(payload.images) ? payload.images : [];
+  const total = items.length;
+  const resolved: Array<{ id: string; imageUrl: string; model: string }> = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const sceneTitle = params.scenes[i]?.title || item.id;
+    if (item.imageUrl) {
+      resolved.push({ id: item.id, imageUrl: item.imageUrl, model: item.model });
+      onProgress?.(i + 1, total, `Pollinations.ai · Scene ${i + 1}/${total} ready`);
+      continue;
+    }
+    if (!item.pollinationsUrl || typeof window === 'undefined') {
+      throw new Error(`Pollinations.ai could not generate scene "${sceneTitle}".`);
+    }
+
+    onProgress?.(i, total, `Pollinations.ai · Rendering scene ${i + 1}/${total}...`);
+    const dataUrl = await fetchPollinationsImageInBrowser(
+      item.pollinationsUrl,
+      sceneTitle,
+      (waitSec) => {
+        onProgress?.(
+          i,
+          total,
+          `Pollinations.ai · Free queue cooldown (${waitSec}s) before scene ${i + 1}/${total}...`
+        );
+      },
+      signal
+    );
+    resolved.push({ id: item.id, imageUrl: dataUrl, model: item.model });
+    onProgress?.(i + 1, total, `Pollinations.ai · Scene ${i + 1}/${total} ready`);
+  }
+
+  return {
+    images: resolved,
+    model: payload.model || resolved[0]?.model || 'pollinations/sana',
+  };
 }
 
 export async function fetchElevenLabsVoices(): Promise<{
@@ -352,8 +483,12 @@ export async function synthesizeSpeech(
     stability?: number;
     similarityBoost?: number;
   },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { skipCreditCharge?: boolean }
 ): Promise<{ audioBase64: string; mimeType: string; provider?: TtsProvider }> {
+  if (options?.skipCreditCharge) {
+    return postJson('/api/tts', params, signal);
+  }
   return withCreditRefund('tts', () => postJson('/api/tts', params, signal));
 }
 
@@ -1115,7 +1250,7 @@ export async function refundConsumeReceipt(receipt: string | null | undefined): 
 
 export async function consumeToolCreditsAndGetReceipt(
   tool: import('../types/nexora').ToolId,
-  options?: { engine?: GameTargetEngine | 'auto' }
+  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number }
 ): Promise<string | null> {
   const uid = getActiveAccountUid();
   const response = await fetch('/api/credits/consume', {
@@ -1125,6 +1260,7 @@ export async function consumeToolCreditsAndGetReceipt(
       uid,
       tool,
       engine: options?.engine,
+      durationSeconds: options?.durationSeconds,
       email: activeClientIdentity.email,
       displayName: activeClientIdentity.displayName,
       ledgerToken: getStoredLedgerToken(uid),
@@ -1172,7 +1308,7 @@ export async function consumeToolCreditsAndGetReceipt(
 export async function withCreditRefund<T>(
   tool: import('../types/nexora').ToolId,
   runner: () => Promise<T>,
-  options?: { engine?: GameTargetEngine | 'auto' }
+  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number }
 ): Promise<T> {
   const receipt = await consumeToolCreditsAndGetReceipt(tool, options);
   try {
@@ -1191,7 +1327,7 @@ export async function withCreditRefund<T>(
  */
 export async function consumeToolCredits(
   tool: import('../types/nexora').ToolId,
-  options?: { engine?: GameTargetEngine | 'auto' }
+  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number }
 ): Promise<import('../types/nexora').AccountCreditRecord | null> {
   const uid = getActiveAccountUid();
   const response = await fetch('/api/credits/consume', {
@@ -1201,6 +1337,7 @@ export async function consumeToolCredits(
       uid,
       tool,
       engine: options?.engine,
+      durationSeconds: options?.durationSeconds,
       email: activeClientIdentity.email,
       displayName: activeClientIdentity.displayName,
       ledgerToken: getStoredLedgerToken(uid),

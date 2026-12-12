@@ -181,7 +181,7 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
             <div>
               <p className="font-semibold">Credit will be sent in 24 hours</p>
               <p className="mt-0.5 text-[11px] opacity-90">
-                App/Game/Video = 5 credits · Chat = 10 credits for 100 chats (0.1/msg) · Editing &amp; Blender = Free.
+                App/Game = 5 cr · Video = 15 cr / 30s · Chat = 10 cr / 100 msgs · Editing &amp; Blender = Free.
               </p>
             </div>
           </div>
