@@ -49,6 +49,10 @@ import {
   type VideoEngineController,
 } from '../utils/motion2DEngine';
 import { ProceduralAudioEngine } from '../utils/proceduralAudioEngine';
+import {
+  copyPromptForExternalTool,
+  getFreeAiToolsByCategory,
+} from '../utils/freeAiTools';
 import type {
   AppLanguage,
   TtsProvider,
@@ -85,17 +89,17 @@ const VIDEO_STARTER_CHIPS: Array<{
   durationSeconds?: number;
 }> = [
   {
-    label: 'Cinematic Supercar (Veo)',
+    label: 'Cinematic Supercar (Meta AI)',
     prompt: 'A matte black supercar drifting through rain-soaked Tokyo neon streets at midnight, volumetric mist, anamorphic lens flare, photorealistic cinema',
     style: 'Realistic 3D',
     engineMode: 'veo_ai',
     aspectRatio: '16:9',
   },
   {
-    label: 'Viral 30s Short (Pollinations)',
+    label: 'Viral 30s Short (YT AI)',
     prompt: 'Create a fast-paced 9:16 YouTube Shorts video about a luxury futuristic espresso machine brewing golden crema in dramatic studio lighting',
     style: 'Cinematic 3D',
-    engineMode: 'nexora_cinema',
+    engineMode: 'veo_ai',
     videoType: 'shorts',
     aspectRatio: '9:16',
     durationSeconds: 30,
@@ -110,7 +114,7 @@ const VIDEO_STARTER_CHIPS: Array<{
     durationSeconds: 60,
   },
   {
-    label: 'Deep Ocean Documentary',
+    label: 'Deep Ocean Film (Meta AI)',
     prompt: 'Sunlight piercing deep Pacific ocean waters beside a glowing coral reef and majestic manta ray swimming smoothly, 4k nature film',
     style: 'Realistic 3D',
     engineMode: 'veo_ai',
@@ -167,7 +171,7 @@ const FILM_GRADE_OPTIONS: Array<{ value: VideoFilmGrade; label: string }> = [
   { value: 'clean', label: 'Clean Natural' },
 ];
 
-const VEO_DURATION_OPTIONS = [5, 8, 10, 15];
+const VEO_DURATION_OPTIONS = [8, 15, 30, 60];
 const LUMA_DURATION_OPTIONS = [5, 9];
 
 const INITIAL_EMPTY_STORYBOARD: VideoStoryboard = {
@@ -181,11 +185,11 @@ const INITIAL_EMPTY_STORYBOARD: VideoStoryboard = {
   scenes: [
     {
       id: 'ready_1',
-      title: 'Ready for Real AI Generation',
+      title: 'Ready for Meta AI · YT AI Generation',
       narration:
-        'Describe your scene to generate a real Veo MP4 clip or Pollinations.ai Shorts & Slideshow visuals with Gemini voiceover.',
-      subtitle: 'Generate realistic Veo MP4 videos or Pollinations.ai Shorts & Slideshows.',
-      keyPoints: ['Veo MP4 & Pollinations.ai', 'Ken Burns motion & voiceover'],
+        'Describe your scene to generate a Meta AI / YT AI video, YouTube Shorts, or Slideshow with synced voiceover.',
+      subtitle: 'Generate Meta AI & YT AI videos, Shorts, and Slideshows.',
+      keyPoints: ['Meta AI & YT AI Director', 'Ken Burns motion & voiceover'],
       durationSeconds: 30,
       biome: 'indoor_studio',
       mood: 'dramatic',
@@ -209,13 +213,13 @@ const INITIAL_EMPTY_STORYBOARD: VideoStoryboard = {
 function getFormatBadgeLabel(type: Exclude<VideoFormatType, 'auto'>): string {
   switch (type) {
     case '3d_animation':
-      return 'Veo Cinema';
+      return 'Meta AI Cinema';
     case '2d_motion':
-      return 'Pollinations Scenes';
+      return 'AI Scenes';
     case 'presentation_slideshow':
-      return 'Pollinations Slideshow';
+      return 'AI Slideshow';
     case 'shorts':
-      return '9:16 Pollinations Shorts';
+      return '9:16 AI Shorts';
     case 'whiteboard_explainer':
       return 'Visual Explainer';
     case 'cinematic_story':
@@ -233,7 +237,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [engineMode, setEngineMode] = useState<VideoEngineMode>('veo_ai');
   const [videoType, setVideoType] = useState<VideoFormatType>('shorts');
   const [durationSeconds, setDurationSeconds] = useState(30);
-  const [veoDurationSeconds, setVeoDurationSeconds] = useState(8);
+  const [veoDurationSeconds, setVeoDurationSeconds] = useState(15);
+  const [metaYtSource, setMetaYtSource] = useState<'auto' | 'meta_ai' | 'yt_ai'>('auto');
+  const [copiedToolNotice, setCopiedToolNotice] = useState<string>('');
   const [style, setStyle] = useState<VideoVisualStyle>('Realistic 3D');
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [resolution, setResolution] = useState<VideoResolution>('720p');
@@ -272,6 +278,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [isAccountUnlimited, setIsAccountUnlimited] = useState<boolean>(() =>
     Boolean(getLatestActiveAccountRecord()?.isUnlimited)
   );
+  const freeVideoTools = useMemo(() => getFreeAiToolsByCategory('video'), []);
 
   const activeDurationSeconds =
     engineMode === 'luma_ai'
@@ -283,10 +290,19 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     durationSeconds: activeDurationSeconds,
   });
   const activeExtendDuration =
-    engineMode === 'luma_ai' ? 5 : engineMode === 'veo_ai' ? 8 : 15;
+    engineMode === 'luma_ai' ? 5 : engineMode === 'veo_ai' ? 15 : 15;
   const activeExtendCostTenths = getToolCreditCostTenths('video', {
     durationSeconds: activeExtendDuration,
   });
+
+  const handleLaunchExternalTool = (toolName: string) => {
+    void copyPromptForExternalTool(topic).then((copied) => {
+      setCopiedToolNotice(
+        copied ? `Prompt copied · opening ${toolName}` : `Opening ${toolName}`
+      );
+      window.setTimeout(() => setCopiedToolNotice(''), 2400);
+    });
+  };
 
   useEffect(() => {
     setIsAccountUnlimited(Boolean(getLatestActiveAccountRecord()?.isUnlimited));
@@ -403,21 +419,28 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
 
   const activeFrame = resolveTimelineFrame(storyboard, currentTime);
   const hasRealImagenScenes = storyboard.scenes.some((sc) => Boolean(sc.imageUrl));
+  const isCanvasPlaybackActive =
+    engineMode === 'nexora_cinema' ||
+    (engineMode === 'veo_ai' && !veoVideoUrl && hasRealImagenScenes);
 
-  // Sync Ambient BGM & SFX for Shorts / Slideshow playback
+  useEffect(() => {
+    engineRef.current?.resize();
+  }, [aspectRatio, engineMode, veoVideoUrl, hasRealImagenScenes]);
+
+  // Sync Ambient BGM & SFX for Shorts / Slideshow / Meta AI + YT AI playback
   useEffect(() => {
     const audioEng = audioEngineRef.current;
     if (!audioEng) return;
 
-    if (engineMode !== 'nexora_cinema' || !isPlaying || !enableMusicAndSfx || !activeFrame) {
+    if (!isCanvasPlaybackActive || !isPlaying || !enableMusicAndSfx || !activeFrame) {
       audioEng.stopLive();
       return;
     }
 
     audioEng.startLive(activeFrame.scene, storyboard.title || topic);
-  }, [engineMode, isPlaying, enableMusicAndSfx, activeFrame?.scene.id, storyboard.title, topic]);
+  }, [isCanvasPlaybackActive, isPlaying, enableMusicAndSfx, activeFrame?.scene.id, storyboard.title, topic]);
 
-  // Sync Gemini TTS / Web Speech API voiceover across Shorts & Slideshow scenes
+  // Sync TTS / Web Speech API voiceover across scenes
   useEffect(() => {
     const clearKeepAlive = () => {
       if (speechKeepAliveRef.current !== null) {
@@ -438,7 +461,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       }
     };
 
-    if (engineMode !== 'nexora_cinema' || !isPlaying || !enableVoiceover) {
+    if (!isCanvasPlaybackActive || !isPlaying || !enableVoiceover) {
       stopActiveVoice();
       lastAudioSceneRef.current = null;
       return;
@@ -491,7 +514,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         speakWebSpeech();
       }
     }
-  }, [engineMode, isPlaying, enableVoiceover, currentTime, storyboard, voiceName, language, activeEngineType]);
+  }, [isCanvasPlaybackActive, isPlaying, enableVoiceover, currentTime, storyboard, voiceName, language, activeEngineType]);
 
   useEffect(() => {
     return () => {
@@ -637,8 +660,14 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       }
 
       if (targetEngine === 'veo_ai') {
-        setGenStage('Google Veo · Generating photorealistic MP4 video (veo-2.0 / gemini-omni)...');
-        setGenPercent(32);
+        setGenStage(
+          metaYtSource === 'yt_ai'
+            ? 'YT AI · Generating Shorts/Video & narration...'
+            : metaYtSource === 'meta_ai'
+              ? 'Meta AI · Directing cinematic scenes & visuals...'
+              : 'Meta AI · YT AI · Generating multi-scene video...'
+        );
+        setGenPercent(36);
 
         const veoRes = await generateVeoVideo(
           {
@@ -649,6 +678,8 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             style,
             cameraOverride,
             filmGrade,
+            language,
+            videoSource: metaYtSource,
             referenceImages: veoRefs.map((r) => ({
               mimeType: r.mimeType,
               dataBase64: r.dataBase64,
@@ -660,20 +691,67 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
 
         const nextUrl = veoRes.videoBase64
           ? base64VideoToObjectUrl(veoRes.videoBase64, veoRes.mimeType)
-          : (veoRes as { videoUrl?: string }).videoUrl || '';
-        if (!nextUrl) {
-          throw new Error('Veo video generation returned an empty MP4 payload.');
+          : veoRes.videoUrl || '';
+
+        if (nextUrl) {
+          setVeoVideoUrl((prev) => {
+            if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+            return nextUrl;
+          });
+          setVeoInteractionId(veoRes.interactionId || null);
+          setActiveMediaModel(veoRes.model || 'Meta AI · YT AI');
+          setVeoClipDuration(veoRes.durationSeconds || veoDurationSeconds);
+          setGenPercent(100);
+          setGenStage('Meta AI · YT AI MP4 ready!');
+          return;
         }
-        setVeoVideoUrl((prev) => {
-          if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
-          return nextUrl;
-        });
-        setVeoInteractionId(veoRes.interactionId || null);
-        setActiveMediaModel(veoRes.model || 'veo-2.0-generate-001');
-        setVeoClipDuration(veoRes.durationSeconds || veoDurationSeconds);
-        setGenPercent(100);
-        setGenStage('Veo MP4 clip ready!');
-        return;
+
+        if (veoRes.storyboard && Array.isArray(veoRes.storyboard.scenes) && veoRes.storyboard.scenes.length > 0) {
+          setVeoVideoUrl((prev) => {
+            if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+            return null;
+          });
+
+          const finalBoard: VideoStoryboard = {
+            ...veoRes.storyboard,
+            aspectRatio: (veoRes.aspectRatio as VideoAspectRatio) || aspectRatio,
+            filmGrade,
+          };
+          if (finalBoard.aspectRatio && finalBoard.aspectRatio !== aspectRatio) {
+            setAspectRatio(finalBoard.aspectRatio);
+          }
+          if (finalBoard.videoType) {
+            setVideoType(finalBoard.videoType);
+          }
+
+          sceneAudioMapRef.current.clear();
+          setVeoInteractionId(veoRes.interactionId || finalBoard.id || null);
+          setActiveMediaModel(veoRes.model || 'Meta AI + YT AI Studio');
+          setVeoClipDuration(finalBoard.totalDurationSeconds || veoDurationSeconds);
+          saveVideoToHistory(finalBoard);
+          const fbUser = getFirebaseAuth().currentUser;
+          if (fbUser?.emailVerified) {
+            void saveCloudHistoryItem(fbUser, {
+              id: finalBoard.id,
+              category: 'video',
+              title: finalBoard.title,
+              subtitle: `${finalBoard.scenes.length} scenes · ${veoRes.model || 'Meta AI + YT AI'}`,
+              prompt: topic.trim().slice(0, 2000),
+              summary: finalBoard.scenes.map((s) => s.title).join(' -> ').slice(0, 2000),
+            });
+          }
+
+          setStoryboard(finalBoard);
+          lastAudioSceneRef.current = null;
+          setGenPercent(100);
+          setGenStage(`${veoRes.model || 'Meta AI · YT AI'} ready!`);
+          await new Promise((r) => setTimeout(r, 120));
+          setCurrentTime(0);
+          setIsPlaying(true);
+          return;
+        }
+
+        throw new Error('Meta AI · YT AI returned an empty video payload.');
       }
 
       // Imagen Multi-Scene Shorts / Slideshow Path (NO fake blocky shapes!)
@@ -761,9 +839,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         };
       }
 
-      // Generate real AI images via Pollinations.ai (zero key / zero billing) + Gemini TTS voiceovers in parallel
+      // Generate AI scene frames via Gemini 2.5 Flash Image -> Pollinations Flux -> clean SVG fallback + Gemini TTS voiceover
       setGenStage(
-        `Pollinations.ai · Rendering ${nextBoard.scenes.length} ${effectiveAspectRatio} AI scenes + Gemini voiceover...`
+        `Gemini Image · Rendering ${nextBoard.scenes.length} ${effectiveAspectRatio} AI scenes + voiceover...`
       );
       setGenPercent(52);
 
@@ -835,7 +913,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       }));
 
       if (scenesWithImages.some((sc) => !sc.imageUrl)) {
-        throw new Error('Pollinations.ai returned incomplete scene frames. Please retry.');
+        throw new Error('Scene renderer returned incomplete scene frames. Please retry.');
       }
 
       const finalBoard: VideoStoryboard = {
@@ -843,7 +921,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         scenes: scenesWithImages,
       };
 
-      setActiveMediaModel(imageBatch.model || 'pollinations/flux');
+      setActiveMediaModel(imageBatch.model || 'gemini-2.5-flash-image');
       saveVideoToHistory(finalBoard);
       const fbUser = getFirebaseAuth().currentUser;
       if (fbUser?.emailVerified) {
@@ -851,7 +929,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
           id: finalBoard.id,
           category: 'video',
           title: finalBoard.title,
-          subtitle: `${finalBoard.scenes.length} Pollinations scenes · ${finalBoard.style}`,
+          subtitle: `${finalBoard.scenes.length} AI scenes · ${finalBoard.style}`,
           prompt: topic.trim().slice(0, 2000),
           summary: finalBoard.scenes.map((s) => s.title).join(' -> ').slice(0, 2000),
         });
@@ -860,7 +938,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       setStoryboard(finalBoard);
       lastAudioSceneRef.current = null;
       setGenPercent(100);
-      setGenStage('Pollinations.ai scenes & voiceover ready!');
+      setGenStage('AI scenes & voiceover ready!');
       await new Promise((r) => setTimeout(r, 120));
       setCurrentTime(0);
       setIsPlaying(true);
@@ -934,56 +1012,67 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     }
 
     if (engineMode === 'veo_ai') {
-      if (!veoInteractionId) {
-        setError(
-          'Extend Clip requires an active Gemini Omni session ID from a generated clip.'
-        );
+      if (!veoInteractionId && !hasRealImagenScenes) {
+        setError('Generate a Meta AI / YT AI video first before extending it.');
         return;
       }
-      const videoCostTenths = getToolCreditCostTenths('video', { durationSeconds: 8 });
+      const videoCostTenths = getToolCreditCostTenths('video', { durationSeconds: 15 });
       let consumeReceipt: string | null = null;
       setIsExtending(true);
       setError(null);
       try {
         if (videoCostTenths > 0) {
           consumeReceipt = await consumeToolCreditsAndGetReceipt('video', {
-            durationSeconds: 8,
+            durationSeconds: 15,
           });
         }
+        const prevTotal = storyboard.totalDurationSeconds;
         const veoRes = await generateVeoVideo(
           {
             prompt:
               extendPrompt.trim() ||
               'Continue the shot smoothly with sweeping cinematic camera movement and dramatic atmosphere.',
-            durationSeconds: 8,
+            durationSeconds: 15,
             aspectRatio,
             resolution,
             style,
             cameraOverride,
             filmGrade,
-            previousInteractionId: veoInteractionId,
+            language,
+            videoSource: metaYtSource,
+            previousInteractionId: veoInteractionId || storyboard.id,
+            previousStoryboard: veoVideoUrl ? null : storyboard,
           },
           undefined,
           { skipCreditCharge: true }
         );
         const nextUrl = veoRes.videoBase64
           ? base64VideoToObjectUrl(veoRes.videoBase64, veoRes.mimeType)
-          : (veoRes as { videoUrl?: string }).videoUrl || '';
-        if (!nextUrl) {
-          throw new Error('Extended Veo clip returned empty video data.');
+          : veoRes.videoUrl || '';
+        if (nextUrl) {
+          setVeoVideoUrl((prev) => {
+            if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+            return nextUrl;
+          });
+          setVeoInteractionId(veoRes.interactionId || veoInteractionId);
+          setVeoClipDuration((prev) => prev + (veoRes.durationSeconds || 15));
+          setExtendPrompt('');
+          return;
         }
-        setVeoVideoUrl((prev) => {
-          if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
-          return nextUrl;
-        });
-        setVeoInteractionId(veoRes.interactionId || veoInteractionId);
-        setVeoClipDuration((prev) => prev + (veoRes.durationSeconds || 8));
-        setExtendPrompt('');
+        if (veoRes.storyboard && Array.isArray(veoRes.storyboard.scenes) && veoRes.storyboard.scenes.length > 0) {
+          setStoryboard(veoRes.storyboard);
+          setVeoInteractionId(veoRes.interactionId || veoInteractionId);
+          setExtendPrompt('');
+          setCurrentTime(Math.max(0, prevTotal - 0.5));
+          setIsPlaying(true);
+          return;
+        }
+        throw new Error('Extended Meta AI / YT AI video returned empty data.');
       } catch (err) {
         if (consumeReceipt) {
           void refundConsumeReceipt(consumeReceipt);
         }
-        setError(err instanceof Error ? err.message : 'Failed to extend Veo clip.');
+        setError(err instanceof Error ? err.message : 'Failed to extend Meta AI / YT AI clip.');
       } finally {
         setIsExtending(false);
       }
@@ -991,7 +1080,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     }
 
     if (!hasRealImagenScenes) {
-      setError('Generate a Pollinations.ai Shorts or Slideshow deck first before extending it.');
+      setError('Generate an AI Shorts or Slideshow deck first before extending it.');
       return;
     }
 
@@ -1045,7 +1134,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       }
       const newUrl = imgResp.images?.[0]?.imageUrl;
       if (!newUrl) {
-        throw new Error('Pollinations.ai returned an empty extension scene.');
+        throw new Error('Scene renderer returned an empty extension scene.');
       }
       const updatedScenes = extendedDraft.scenes.map((sc, idx) =>
         idx === extendedDraft.scenes.length - 1
@@ -1060,7 +1149,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       if (imagenExtendReceipt) {
         void refundConsumeReceipt(imagenExtendReceipt);
       }
-      setError(err instanceof Error ? err.message : 'Failed to extend Pollinations.ai scene.');
+      setError(err instanceof Error ? err.message : 'Failed to extend AI scene.');
     } finally {
       setIsExtending(false);
     }
@@ -1196,7 +1285,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               AI Video Studio
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Real MP4 via Google Veo &amp; Luma Ray-2 plus free Pollinations.ai Shorts &amp; Slideshows with Gemini 3.5 Flash Lite script &amp; voiceover ·{' '}
+              Free Meta AI &amp; YT AI video generator, Google Vids, ZSky AI &amp; AI Shorts/Slideshows ·{' '}
               <span className="font-semibold text-amber-600 dark:text-amber-400">
                 {isAccountUnlimited
                   ? 'Unlimited (0 Cr)'
@@ -1204,16 +1293,28 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               </span>
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              href="https://labs.google/fx/tools/flow"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-            >
-              <span>Open Google Flow</span>
-              <ExternalLink className="h-3.5 w-3.5 text-indigo-400" />
-            </a>
+          <div className="flex flex-col items-end gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {freeVideoTools.map((tool) => (
+                <a
+                  key={tool.id}
+                  href={tool.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={tool.tagline}
+                  onClick={() => handleLaunchExternalTool(tool.shortLabel)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-indigo-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <span>{tool.shortLabel}</span>
+                  <ExternalLink className="h-3 w-3 text-indigo-400" />
+                </a>
+              ))}
+            </div>
+            {copiedToolNotice && (
+              <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                {copiedToolNotice}
+              </span>
+            )}
           </div>
         </div>
 
@@ -1227,27 +1328,27 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             <div>
               <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
                 <span>AI Media Engine</span>
-                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300 tabular-nums">
                   {isAccountUnlimited
                     ? 'Unlimited · 0 Cr'
                     : `${formatCredits(activeVideoCostTenths)} Cr · ${activeDurationSeconds}s`}
                 </span>
               </div>
-              <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+              <div className="mt-1.5 grid grid-cols-3 gap-1">
                 <button
                   type="button"
                   onClick={() => {
                     setEngineMode('veo_ai');
                     setIsPlaying(false);
                   }}
-                  className={`flex items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10.5px] sm:text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  className={`flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10px] xl:text-[11px] font-medium transition-colors whitespace-nowrap ${
                     engineMode === 'veo_ai'
                       ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
                       : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
                   }`}
                 >
                   <Wand2 className="h-3 w-3 shrink-0" />
-                  <span>Veo AI (MP4)</span>
+                  <span className="truncate">Meta AI · YT AI</span>
                 </button>
                 <button
                   type="button"
@@ -1255,14 +1356,14 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     setEngineMode('luma_ai');
                     setIsPlaying(false);
                   }}
-                  className={`flex items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10.5px] sm:text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  className={`flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10px] xl:text-[11px] font-medium transition-colors whitespace-nowrap ${
                     engineMode === 'luma_ai'
                       ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
                       : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
                   }`}
                 >
                   <Sparkles className="h-3 w-3 shrink-0" />
-                  <span>Luma Ray-2</span>
+                  <span className="truncate">Luma Ray-2</span>
                 </button>
                 <button
                   type="button"
@@ -1276,22 +1377,22 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                       setCinemaBars(false);
                     }
                   }}
-                  className={`flex items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10.5px] sm:text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  className={`flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10px] xl:text-[11px] font-medium transition-colors whitespace-nowrap ${
                     engineMode === 'nexora_cinema'
                       ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
                       : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
                   }`}
                 >
                   <Clapperboard className="h-3 w-3 shrink-0" />
-                  <span>Shorts &amp; Slides</span>
+                  <span className="truncate">Shorts/Slides</span>
                 </button>
               </div>
               <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                 {engineMode === 'luma_ai'
                   ? 'Generates native MP4 video streams via Luma Dream Machine Ray-2.'
                   : engineMode === 'veo_ai'
-                    ? 'Generates native photorealistic MP4 video via Google Veo (veo-2.0 / gemini-omni).'
-                    : 'Free Pollinations.ai images per scene paired with Gemini 3.5 Flash Lite script, voiceover & Ken Burns transitions.'}
+                    ? 'Free Meta AI visual director & YT AI Shorts/Video pipeline with instant scene playback.'
+                    : 'Gemini Flash Image (plus Pollinations Flux / SVG fallback) paired with script, voiceover & Ken Burns motion.'}
               </p>
             </div>
 
@@ -1350,50 +1451,88 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             </div>
 
             {engineMode === 'veo_ai' && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                    Start / Reference Frames ({veoRefs.length}/2)
-                  </span>
-                  <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-500/20 dark:text-cyan-300">
-                    <ImagePlus className="h-3 w-3" />
-                    <span>Add Frame</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      multiple
-                      className="hidden"
-                      onChange={(ev) => {
-                        void handleVeoRefUpload(ev.target.files);
-                        ev.currentTarget.value = '';
-                      }}
-                    />
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Meta AI / YT AI Channel
                   </label>
-                </div>
-                {veoRefs.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {veoRefs.map((ref) => (
-                      <div key={ref.id} className="relative h-12 w-16 overflow-hidden rounded-lg border border-slate-300 dark:border-slate-700">
-                        <img src={ref.previewUrl} alt={ref.name} className="h-full w-full object-cover" />
-                        <button
-                          type="button"
-                          onClick={() => setVeoRefs((prev) => prev.filter((item) => item.id !== ref.id))}
-                          aria-label={`Remove ${ref.name}`}
-                          className="absolute top-0.5 right-0.5 rounded bg-black/70 p-0.5 text-white hover:bg-black"
-                        >
-                          <X className="h-2.5 w-2.5" />
-                        </button>
-                      </div>
+                  <div
+                    role="group"
+                    aria-label="Meta AI or YT AI source"
+                    className="mt-1 grid grid-cols-3 gap-1.5"
+                  >
+                    {[
+                      { id: 'auto' as const, label: 'Auto (Meta+YT)' },
+                      { id: 'meta_ai' as const, label: 'Meta AI' },
+                      { id: 'yt_ai' as const, label: 'YT AI' },
+                    ].map((src) => (
+                      <button
+                        key={src.id}
+                        type="button"
+                        aria-pressed={metaYtSource === src.id}
+                        onClick={() => {
+                          setMetaYtSource(src.id);
+                          if (src.id === 'yt_ai' && aspectRatio !== '9:16') {
+                            setAspectRatio('9:16');
+                          }
+                        }}
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                          metaYtSource === src.id
+                            ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
+                            : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        {src.label}
+                      </button>
                     ))}
                   </div>
-                )}
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                      Start / Reference Frames ({veoRefs.length}/2)
+                    </span>
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-500/20 dark:text-cyan-300">
+                      <ImagePlus className="h-3 w-3" />
+                      <span>Add Frame</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        multiple
+                        className="hidden"
+                        onChange={(ev) => {
+                          void handleVeoRefUpload(ev.target.files);
+                          ev.currentTarget.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {veoRefs.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {veoRefs.map((ref) => (
+                        <div key={ref.id} className="relative h-12 w-16 overflow-hidden rounded-lg border border-slate-300 dark:border-slate-700">
+                          <img src={ref.previewUrl} alt={ref.name} className="h-full w-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => setVeoRefs((prev) => prev.filter((item) => item.id !== ref.id))}
+                            aria-label={`Remove ${ref.name}`}
+                            className="absolute top-0.5 right-0.5 rounded bg-black/70 p-0.5 text-white hover:bg-black"
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
             {engineMode === 'nexora_cinema' && (
               <div>
                 <label className="block text-sm font-medium text-slate-900 dark:text-slate-100">
-                  Pollinations.ai Format
+                  Shorts &amp; Slides Format
                 </label>
                 <div
                   role="group"
@@ -1639,7 +1778,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                 </div>
               </div>
 
-              {engineMode === 'nexora_cinema' && (
+              {(engineMode === 'nexora_cinema' || engineMode === 'veo_ai') && (
                 <>
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
@@ -1763,7 +1902,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   <span>
                     {engineMode === 'nexora_cinema'
                       ? `Generate AI ${videoType === 'presentation_slideshow' ? 'Deck' : 'Short'}`
-                      : `Generate MP4 Video`}{' '}
+                      : engineMode === 'veo_ai'
+                        ? `Generate Meta AI · YT AI Video`
+                        : `Generate MP4 Video`}{' '}
                     ·{' '}
                     {isAccountUnlimited
                       ? 'Unlimited (0 Cr)'
@@ -1792,7 +1933,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     data-video-type={activeEngineType}
                     data-playing={isPlaying ? 'true' : 'false'}
                     className={`h-full w-full ${
-                      engineMode !== 'nexora_cinema' ? 'hidden' : ''
+                      !isCanvasPlaybackActive ? 'hidden' : ''
                     }`}
                   />
 
@@ -1807,29 +1948,49 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     />
                   )}
 
-                  {engineMode !== 'nexora_cinema' && !veoVideoUrl && !isGenerating && (
+                  {engineMode !== 'nexora_cinema' && !veoVideoUrl && !isCanvasPlaybackActive && !isGenerating && (
                     <div className="flex h-full w-full flex-col items-center justify-center bg-[radial-gradient(circle_at_top,#162038_0%,#050812_70%)] p-6 text-center">
                       <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-[11px] font-medium text-cyan-200">
                         <Wand2 className="h-3.5 w-3.5" />
                         <span>
                           {engineMode === 'luma_ai'
                             ? 'Luma Dream Machine Ray-2'
-                            : 'Google Veo AI (veo-2.0 / gemini-omni)'}
+                            : 'Meta AI · YT AI Video Studio'}
                         </span>
                       </div>
                       <h2 className="font-display text-lg font-semibold text-white">
-                        Photorealistic MP4 Video Stage
+                        {engineMode === 'luma_ai'
+                          ? 'Luma Ray-2 Video Stage'
+                          : 'Meta AI · YT AI Video Stage'}
                       </h2>
                       <p className="mt-1.5 max-w-md text-xs text-slate-400">
-                        Enter a prompt on the left to stream native MP4 video directly from{' '}
-                        {engineMode === 'luma_ai' ? 'Luma Ray-2' : 'Google Veo'}, or switch to{' '}
-                        <span className="text-cyan-300 font-medium">Shorts &amp; Slides</span> for
-                        free Pollinations.ai scene decks with Ken Burns motion.
+                        {engineMode === 'luma_ai'
+                          ? 'Enter a prompt on the left to stream native MP4 video from Luma Ray-2, or switch to Meta AI · YT AI.'
+                          : 'Generate multi-scene videos with Meta AI & YT AI right here, or launch free external studios with one tap:'}
                       </p>
+                      {engineMode === 'veo_ai' && (
+                        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                          {freeVideoTools
+                            .filter((t) => t.id !== 'google_flow')
+                            .map((tool) => (
+                              <a
+                                key={tool.id}
+                                href={tool.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => handleLaunchExternalTool(tool.shortLabel)}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-400/50 hover:text-white whitespace-nowrap"
+                              >
+                                <span>{tool.shortLabel}</span>
+                                <ExternalLink className="h-3 w-3 text-cyan-400" />
+                              </a>
+                            ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {engineMode === 'nexora_cinema' &&
+                  {isCanvasPlaybackActive &&
                     activeFrame &&
                     activeEngineType !== 'shorts' &&
                     activeEngineType !== 'presentation_slideshow' &&
@@ -1865,8 +2026,8 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                 )}
               </div>
 
-              {/* Player Controls (only when using Imagen Ken Burns Canvas mode) */}
-              {engineMode === 'nexora_cinema' && (
+              {/* Player Controls (Canvas / Meta AI · YT AI / Shorts & Slideshow playback) */}
+              {isCanvasPlaybackActive && (
                 <div className="space-y-3 border-t border-slate-800 bg-[#0D1321] p-4 text-slate-200">
                   <div className="flex items-center gap-3">
                     <input
@@ -2004,8 +2165,8 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     {engineMode === 'luma_ai' && veoVideoUrl
                       ? `Luma Labs Ray-2 · ${resolution} · ${veoClipDuration}s MP4`
                       : engineMode === 'veo_ai' && veoVideoUrl
-                        ? `${activeMediaModel || 'Veo AI'} · ${resolution} · ${veoClipDuration}s MP4`
-                        : `${getFormatBadgeLabel(activeEngineType)} · ${resolution} ${fps}fps · ${storyboard.scenes.length} scenes · ${formatDurationMMSS(storyboard.totalDurationSeconds)}`}
+                        ? `${activeMediaModel || 'Meta AI · YT AI'} · ${resolution} · ${veoClipDuration}s MP4`
+                        : `${engineMode === 'veo_ai' ? activeMediaModel || 'Meta AI · YT AI' : getFormatBadgeLabel(activeEngineType)} · ${resolution} ${fps}fps · ${storyboard.scenes.length} scenes · ${formatDurationMMSS(storyboard.totalDurationSeconds)}`}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <input
@@ -2021,7 +2182,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                       disabled={
                         isGenerating ||
                         isExtending ||
-                        (engineMode === 'veo_ai' && !veoInteractionId) ||
+                        (engineMode === 'veo_ai' && !veoInteractionId && !hasRealImagenScenes) ||
                         (engineMode === 'luma_ai' && !lumaGenerationId) ||
                         (engineMode === 'nexora_cinema' && !hasRealImagenScenes)
                       }
@@ -2035,23 +2196,21 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                       <span>
                         {engineMode === 'luma_ai'
                           ? `Extend Clip (+5s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`
-                          : engineMode === 'veo_ai'
-                            ? `Extend Clip (+8s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`
-                            : `Add AI Scene (+15s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`}
+                          : `Add AI Scene (+15s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`}
                       </span>
                     </button>
                   </div>
                   {(engineMode === 'veo_ai' || engineMode === 'luma_ai') && veoVideoUrl && (
                     <a
                       href={veoVideoUrl}
-                      download={`nexora-${engineMode === 'luma_ai' ? 'luma-ray2' : 'veo'}-${Date.now()}.mp4`}
+                      download={`nexora-${engineMode === 'luma_ai' ? 'luma-ray2' : 'meta-yt'}-${Date.now()}.mp4`}
                       className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
                     >
                       <Download className="h-3 w-3" />
                       <span>Download MP4</span>
                     </a>
                   )}
-                  {onEditStoryboard && engineMode === 'nexora_cinema' && hasRealImagenScenes && (
+                  {onEditStoryboard && isCanvasPlaybackActive && hasRealImagenScenes && (
                     <button
                       type="button"
                       onClick={() => onEditStoryboard(storyboard)}
@@ -2064,7 +2223,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                 </div>
               </div>
 
-              {engineMode === 'nexora_cinema' && (
+              {isCanvasPlaybackActive && (
                 <div className="grid gap-2 sm:grid-cols-2">
                   {storyboard.scenes.map((scene: VideoScene, idx: number) => {
                     const startOffset = storyboard.scenes

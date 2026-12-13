@@ -550,7 +550,7 @@ export class Motion2DEngine implements VideoEngineController {
       ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
       ctx.font = '500 12px "DM Sans", sans-serif';
       ctx.fillText(
-        `Scene ${sceneIndex + 1} / ${Math.max(1, totalScenes)} · Generate to render Pollinations.ai visuals`,
+        `Scene ${sceneIndex + 1} / ${Math.max(1, totalScenes)} · Generate to render AI scene visuals`,
         w / 2,
         h * 0.54
       );
@@ -794,7 +794,8 @@ export class Motion2DEngine implements VideoEngineController {
     const hookText = (scene.keyPoints?.[0] || scene.title || storyboard.title).slice(0, 32);
     ctx.save();
     ctx.font = `800 ${Math.max(11, Math.round(w * 0.032))}px "Plus Jakarta Sans", sans-serif`;
-    const hookW = Math.min(w - padX * 2, ctx.measureText(hookText).width + 32);
+    const hookMaxTextW = Math.max(80, w - padX * 2 - 28);
+    const hookW = Math.min(w - padX * 2, ctx.measureText(hookText.toUpperCase()).width + 32);
     const hookX = (w - hookW) / 2;
     const hookY = 30;
     const pillGrad = ctx.createLinearGradient(hookX, hookY, hookX + hookW, hookY);
@@ -810,7 +811,7 @@ export class Motion2DEngine implements VideoEngineController {
 
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'center';
-    ctx.fillText(hookText.toUpperCase(), w / 2, hookY + 19.5);
+    ctx.fillText(hookText.toUpperCase(), w / 2, hookY + 19.5, hookMaxTextW);
     ctx.restore();
 
     // 3. Lower-Third Kinetic Word-Highlighted Captions (viral short-form style)
@@ -828,22 +829,38 @@ export class Motion2DEngine implements VideoEngineController {
       const localProgress = Math.max(0, Math.min(1, (sceneProgress - chunkIdx * chunkSpan) / chunkSpan));
       const activeWordIdx = Math.min(activeChunk.length - 1, Math.floor(localProgress * activeChunk.length));
 
-      const capFontSize = Math.max(18, Math.min(34, Math.round(w * 0.058)));
+      let capFontSize = Math.max(15, Math.min(34, Math.round(w * 0.056)));
+      const maxBoxW = Math.max(120, w - padX * 2 - 24);
+      const spacedWords = activeChunk.map((word) => word.toUpperCase());
+
       ctx.save();
       ctx.font = `900 ${capFontSize}px "Plus Jakarta Sans", sans-serif`;
-      const spacedWords = activeChunk.map((word) => word.toUpperCase());
-      const widths = spacedWords.map((wd) => ctx.measureText(`${wd} `).width);
-      const totalLineW = widths.reduce((sum, item) => sum + item, 0);
-      let cursorX = Math.max(padX, (w - totalLineW) / 2);
-      const captionY = h * 0.84;
+      let widths = spacedWords.map((wd, i) =>
+        ctx.measureText(i < spacedWords.length - 1 ? `${wd} ` : wd).width
+      );
+      let totalLineW = widths.reduce((sum, item) => sum + item, 0);
+      if (totalLineW > maxBoxW) {
+        const scale = Math.max(0.55, maxBoxW / totalLineW);
+        capFontSize = Math.max(12, Math.floor(capFontSize * scale));
+        ctx.font = `900 ${capFontSize}px "Plus Jakarta Sans", sans-serif`;
+        widths = spacedWords.map((wd, i) =>
+          ctx.measureText(i < spacedWords.length - 1 ? `${wd} ` : wd).width
+        );
+        totalLineW = widths.reduce((sum, item) => sum + item, 0);
+      }
 
-      ctx.fillStyle = 'rgba(4, 6, 14, 0.62)';
+      let cursorX = Math.max(padX + 12, (w - totalLineW) / 2);
+      const captionY = h * 0.84;
+      const bgW = Math.min(w - padX * 2, totalLineW + 28);
+      const bgX = Math.max(padX, (w - bgW) / 2);
+
+      ctx.fillStyle = 'rgba(4, 6, 14, 0.68)';
       ctx.beginPath();
       ctx.roundRect(
-        Math.max(padX, cursorX - 16),
+        bgX,
         captionY - capFontSize - 6,
-        Math.min(w - padX * 2, totalLineW + 32),
-        capFontSize + 20,
+        bgW,
+        capFontSize + 18,
         12
       );
       ctx.fill();
@@ -852,7 +869,7 @@ export class Motion2DEngine implements VideoEngineController {
       ctx.lineJoin = 'round';
       spacedWords.forEach((wd, wi) => {
         const isHot = wi === activeWordIdx;
-        ctx.lineWidth = 5;
+        ctx.lineWidth = Math.max(3, Math.round(capFontSize * 0.2));
         ctx.strokeStyle = '#030712';
         ctx.strokeText(wd, cursorX, captionY);
         ctx.fillStyle = isHot ? '#FACC15' : '#FFFFFF';

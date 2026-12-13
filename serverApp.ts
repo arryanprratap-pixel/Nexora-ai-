@@ -32,7 +32,10 @@ import {
 } from './src/utils/assetLibraryLogic.ts';
 import { registerCreditAndAdminRoutes } from './serverLedger.ts';
 import { generateNexoraChatReply } from './src/utils/nexoraChatbot.ts';
-import { synthesizeLocalVideoStoryboard } from './src/utils/localVideoDirector.ts';
+import {
+  extendLocalVideoStoryboard,
+  synthesizeLocalVideoStoryboard,
+} from './src/utils/localVideoDirector.ts';
 import type {
   AiProviderId,
   AppLanguage,
@@ -2763,7 +2766,126 @@ app.post('/api/captions', async (req, res) => {
   }
 });
 
-// 9b. Free Zero-Key Pollinations.ai Scene Images for Shorts & Slideshows (no API key / no billing required)
+function buildEditorialSceneSvgDataUrl(
+  sc: { id?: string; title?: string; prompt?: string },
+  idx: number,
+  dims: { width: number; height: number },
+  style: string
+): string {
+  const { width: w, height: h } = dims;
+  const text = `${sc.title || ''} ${sc.prompt || ''} ${style}`.toLowerCase();
+
+  const palettes = [
+    { top: '#040814', mid: '#0F1B38', bot: '#1E1B4B', accent: '#38BDF8', warm: '#F59E0B' },
+    { top: '#070412', mid: '#1F1147', bot: '#311042', accent: '#EC4899', warm: '#22D3EE' },
+    { top: '#031214', mid: '#092D36', bot: '#0B1726', accent: '#2DD4BF', warm: '#FBBF24' },
+    { top: '#110806', mid: '#2C140C', bot: '#0F172A', accent: '#FB923C', warm: '#FACC15' },
+  ];
+
+  let pal = palettes[idx % palettes.length];
+  let motif: 'city' | 'mountain' | 'ocean' | 'space' | 'studio' | 'deck' = 'studio';
+
+  if (/ocean|sea|water|coral|reef|manta|wave|marine|island/.test(text)) {
+    motif = 'ocean';
+    pal = { top: '#021224', mid: '#063254', bot: '#041B30', accent: '#22D3EE', warm: '#38BDF8' };
+  } else if (/space|cosmos|galaxy|planet|nebula|orbit|rocket|star|lunar/.test(text)) {
+    motif = 'space';
+    pal = { top: '#03040E', mid: '#130D32', bot: '#1E103D', accent: '#A855F7', warm: '#38BDF8' };
+  } else if (/mountain|alpine|peak|forest|sunset|sunrise|valley|snow|nature|desert/.test(text)) {
+    motif = 'mountain';
+    pal = { top: '#0A0D1C', mid: '#26234B', bot: '#121828', accent: '#F59E0B', warm: '#FB7185' };
+  } else if (/city|street|tokyo|neon|cyber|supercar|car|drift|skyline|night/.test(text)) {
+    motif = 'city';
+    pal = { top: '#050612', mid: '#121536', bot: '#1E1033', accent: '#06B6D4', warm: '#F43F5E' };
+  } else if (/slide|deck|startup|analytics|kpi|roadmap|business|growth|chart|finance/.test(text)) {
+    motif = 'deck';
+    pal = { top: '#050914', mid: '#0E1933', bot: '#091124', accent: '#38BDF8', warm: '#818CF8' };
+  }
+
+  const gid = `s${idx}_${Math.abs((sc.id || 'x').split('').reduce((a, c) => a + c.charCodeAt(0), 0)) % 999}`;
+  const cx = Math.round(w * (0.48 + ((idx % 3) - 1) * 0.14));
+  const cy = Math.round(h * 0.42);
+  const rOrb = Math.round(Math.min(w, h) * 0.34);
+
+  let motifLayer = '';
+  if (motif === 'mountain') {
+    motifLayer = `
+      <circle cx="${cx}" cy="${Math.round(h * 0.36)}" r="${Math.round(rOrb * 0.45)}" fill="${pal.warm}" opacity="0.28" filter="url(#blur_${gid})"/>
+      <circle cx="${cx}" cy="${Math.round(h * 0.36)}" r="${Math.round(rOrb * 0.24)}" fill="#FDE68A" opacity="0.72"/>
+      <path d="M0,${Math.round(h * 0.72)} Q${Math.round(w * 0.22)},${Math.round(h * 0.46)} ${Math.round(w * 0.44)},${Math.round(h * 0.64)} T${w},${Math.round(h * 0.56)} L${w},${h} L0,${h} Z" fill="#0B1328" opacity="0.88"/>
+      <path d="M0,${Math.round(h * 0.82)} Q${Math.round(w * 0.34)},${Math.round(h * 0.62)} ${Math.round(w * 0.62)},${Math.round(h * 0.76)} T${w},${Math.round(h * 0.68)} L${w},${h} L0,${h} Z" fill="#050914" opacity="0.96"/>
+    `;
+  } else if (motif === 'ocean') {
+    motifLayer = `
+      <ellipse cx="${cx}" cy="${Math.round(h * 0.18)}" rx="${Math.round(w * 0.42)}" ry="${Math.round(h * 0.18)}" fill="${pal.accent}" opacity="0.22" filter="url(#blur_${gid})"/>
+      <polygon points="${Math.round(w * 0.3)},0 ${Math.round(w * 0.45)},0 ${Math.round(w * 0.68)},${h} ${Math.round(w * 0.18)},${h}" fill="${pal.accent}" opacity="0.09"/>
+      <path d="M0,${Math.round(h * 0.68)} C${Math.round(w * 0.3)},${Math.round(h * 0.58)} ${Math.round(w * 0.65)},${Math.round(h * 0.78)} ${w},${Math.round(h * 0.64)} L${w},${h} L0,${h} Z" fill="#04263D" opacity="0.85"/>
+      <path d="M0,${Math.round(h * 0.8)} C${Math.round(w * 0.28)},${Math.round(h * 0.74)} ${Math.round(w * 0.72)},${Math.round(h * 0.88)} ${w},${Math.round(h * 0.76)} L${w},${h} L0,${h} Z" fill="#02101D" opacity="0.95"/>
+    `;
+  } else if (motif === 'space') {
+    motifLayer = `
+      <circle cx="${cx}" cy="${cy}" r="${rOrb}" fill="url(#orb_${gid})" opacity="0.88"/>
+      <ellipse cx="${cx}" cy="${cy}" rx="${Math.round(rOrb * 1.65)}" ry="${Math.round(rOrb * 0.34)}" transform="rotate(-18 ${cx} ${cy})" fill="none" stroke="${pal.accent}" stroke-width="2.5" opacity="0.48"/>
+      <ellipse cx="${cx}" cy="${cy}" rx="${Math.round(rOrb * 1.9)}" ry="${Math.round(rOrb * 0.42)}" transform="rotate(-18 ${cx} ${cy})" fill="none" stroke="${pal.warm}" stroke-width="1.2" opacity="0.32"/>
+      <circle cx="${Math.round(w * 0.18)}" cy="${Math.round(h * 0.22)}" r="2" fill="#FFFFFF" opacity="0.85"/>
+      <circle cx="${Math.round(w * 0.82)}" cy="${Math.round(h * 0.16)}" r="2.5" fill="#FFFFFF" opacity="0.75"/>
+      <circle cx="${Math.round(w * 0.76)}" cy="${Math.round(h * 0.72)}" r="1.8" fill="${pal.accent}" opacity="0.9"/>
+    `;
+  } else if (motif === 'city') {
+    motifLayer = `
+      <ellipse cx="${cx}" cy="${Math.round(h * 0.55)}" rx="${Math.round(w * 0.45)}" ry="${Math.round(h * 0.22)}" fill="${pal.warm}" opacity="0.22" filter="url(#blur_${gid})"/>
+      <path d="M0,${Math.round(h * 0.68)} L${w},${Math.round(h * 0.68)} L${w},${h} L0,${h} Z" fill="#060814" opacity="0.92"/>
+      <line x1="0" y1="${Math.round(h * 0.68)}" x2="${w}" y2="${Math.round(h * 0.68)}" stroke="${pal.accent}" stroke-width="2" opacity="0.65"/>
+      <path d="M${Math.round(w * 0.5)},${Math.round(h * 0.68)} L${Math.round(w * 0.14)},${h} M${Math.round(w * 0.5)},${Math.round(h * 0.68)} L${Math.round(w * 0.86)},${h}" stroke="${pal.warm}" stroke-width="2" opacity="0.42"/>
+      <ellipse cx="${Math.round(w * 0.28)}" cy="${Math.round(h * 0.44)}" rx="${Math.round(w * 0.08)}" ry="${Math.round(w * 0.16)}" fill="${pal.accent}" opacity="0.16" filter="url(#blur_${gid})"/>
+      <ellipse cx="${Math.round(w * 0.74)}" cy="${Math.round(h * 0.38)}" rx="${Math.round(w * 0.1)}" ry="${Math.round(w * 0.2)}" fill="${pal.warm}" opacity="0.18" filter="url(#blur_${gid})"/>
+    `;
+  } else if (motif === 'deck') {
+    motifLayer = `
+      <g opacity="0.16" stroke="${pal.accent}" stroke-width="1">
+        <line x1="${Math.round(w * 0.6)}" y1="0" x2="${Math.round(w * 0.6)}" y2="${h}"/>
+        <line x1="${Math.round(w * 0.78)}" y1="0" x2="${Math.round(w * 0.78)}" y2="${h}"/>
+        <line x1="0" y1="${Math.round(h * 0.34)}" x2="${w}" y2="${Math.round(h * 0.34)}"/>
+        <line x1="0" y1="${Math.round(h * 0.66)}" x2="${w}" y2="${Math.round(h * 0.66)}"/>
+      </g>
+      <circle cx="${Math.round(w * 0.76)}" cy="${Math.round(h * 0.48)}" r="${Math.round(rOrb * 0.9)}" fill="none" stroke="${pal.accent}" stroke-width="2" opacity="0.35"/>
+      <circle cx="${Math.round(w * 0.76)}" cy="${Math.round(h * 0.48)}" r="${Math.round(rOrb * 0.58)}" fill="${pal.accent}" opacity="0.14" filter="url(#blur_${gid})"/>
+    `;
+  } else {
+    motifLayer = `
+      <ellipse cx="${cx}" cy="${Math.round(h * 0.35)}" rx="${Math.round(rOrb * 1.15)}" ry="${Math.round(rOrb * 0.95)}" fill="${pal.accent}" opacity="0.22" filter="url(#blur_${gid})"/>
+      <ellipse cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.76)}" rx="${Math.round(w * 0.46)}" ry="${Math.round(h * 0.12)}" fill="${pal.warm}" opacity="0.14" filter="url(#blur_${gid})"/>
+      <path d="M0,${Math.round(h * 0.76)} Q${Math.round(w * 0.5)},${Math.round(h * 0.62)} ${w},${Math.round(h * 0.78)} L${w},${h} L0,${h} Z" fill="#040712" opacity="0.88"/>
+    `;
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+  <defs>
+    <linearGradient id="bg_${gid}" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${pal.top}"/>
+      <stop offset="52%" stop-color="${pal.mid}"/>
+      <stop offset="100%" stop-color="${pal.bot}"/>
+    </linearGradient>
+    <radialGradient id="orb_${gid}" cx="38%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="${pal.warm}"/>
+      <stop offset="55%" stop-color="${pal.accent}"/>
+      <stop offset="100%" stop-color="${pal.bot}"/>
+    </radialGradient>
+    <filter id="blur_${gid}" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="${Math.round(Math.min(w, h) * 0.045)}"/>
+    </filter>
+  </defs>
+  <rect width="${w}" height="${h}" fill="url(#bg_${gid})"/>
+  ${motifLayer}
+</svg>`;
+
+  return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+}
+
+// 9b. Scene Images for Shorts & Slideshows:
+//     1) Gemini Native Image Generation (gemini-2.5-flash-image -> gemini-3.1-flash-lite-image) using existing GEMINI_API_KEY
+//     2) Optional Pollinations.ai Flux (https://gen.pollinations.ai/image/{prompt}?model=flux + Bearer POLLINATIONS_API_KEY)
+//     3) Clean Illustrated SVG Scene Frame fallback when Pollinations key is missing or HTTP 402 is returned
 app.post('/api/video/scene-images', async (req, res) => {
   try {
     const {
@@ -2800,13 +2922,15 @@ app.post('/api/video/scene-images', async (req, res) => {
     const isSlideshow = videoType === 'presentation_slideshow';
     const limitedScenes = scenes.slice(0, 6);
     const seedBase = Math.floor(Date.now() % 100000);
+    const hasGeminiKey = isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY');
     const pollinationsKey = (process.env.POLLINATIONS_API_KEY || '').trim();
+    const ai = hasGeminiKey ? getGeminiClient() : null;
 
     const buildScenePrompt = (sc: { title?: string; prompt?: string }, idx: number): string => {
       const base = (sc.prompt || sc.title || `Scene ${idx + 1}`)
         .replace(/[\r\n]+/g, ' ')
         .trim()
-        .slice(0, 240);
+        .slice(0, 260);
       if (isShorts) {
         return `Photorealistic vertical 9:16 cinematic frame, dramatic studio lighting, ultra-detailed photography, shallow depth of field, no text, no watermark: ${base}, ${style}`;
       }
@@ -2816,147 +2940,128 @@ app.post('/api/video/scene-images', async (req, res) => {
       return `Photorealistic cinematic film still, volumetric lighting, rich atmospheric depth, ultra-detailed textures, no text, no watermark: ${base}, ${style}`;
     };
 
-    const fetchPollinationsSingle = async (
-      pollinationsUrl: string,
-      maxWaitSec = 10
-    ): Promise<{
-      imageUrl?: string;
-      model?: string;
-      retryAfterSec?: number;
-      error?: string;
-    }> => {
-      const headers: Record<string, string> = {
-        Accept: 'image/jpeg,image/png,image/webp,image/*',
-        'User-Agent': 'Mozilla/5.0 (compatible; NexoraStudio/1.0)',
-        ...(pollinationsKey ? { Authorization: `Bearer ${pollinationsKey}` } : {}),
-      };
+    let geminiQuotaExhausted = !ai;
+    let pollinationsBlocked = !pollinationsKey;
 
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const resp = await fetch(pollinationsUrl, {
-          method: 'GET',
-          headers,
-          signal: AbortSignal.timeout(28000),
-        });
-
-        if (resp.ok) {
-          const contentType = (resp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
-          if (contentType.startsWith('image/')) {
-            const bytes = Buffer.from(await resp.arrayBuffer());
-            if (bytes.length >= 1024) {
-              const actualModel = resp.headers.get('x-model-used') || 'sana';
+    const tryGeminiNativeImage = async (
+      fullPrompt: string
+    ): Promise<{ imageUrl: string; model: string } | null> => {
+      if (!ai || geminiQuotaExhausted) return null;
+      const models = ['gemini-2.5-flash-image', 'gemini-3.1-flash-lite-image'];
+      for (const modelName of models) {
+        try {
+          const resp = await ai.models.generateContent({
+            model: modelName,
+            contents: {
+              parts: [{ text: fullPrompt }],
+            },
+            config: {
+              abortSignal: AbortSignal.timeout(25000),
+              imageConfig: {
+                aspectRatio: validRatio,
+              },
+            },
+          });
+          for (const part of resp.candidates?.[0]?.content?.parts ?? []) {
+            if (part.thought) continue;
+            if (part.inlineData?.data) {
+              const mime = part.inlineData.mimeType || 'image/png';
               return {
-                imageUrl: `data:${contentType};base64,${bytes.toString('base64')}`,
-                model: `pollinations/${actualModel}`,
+                imageUrl: `data:${mime};base64,${part.inlineData.data}`,
+                model: modelName,
               };
             }
           }
-          return { error: 'Pollinations.ai returned an invalid image payload.' };
-        }
-
-        const retryHdr = Number(resp.headers.get('retry-after') || '0');
-        let retryWait = Number.isFinite(retryHdr) && retryHdr > 0 ? retryHdr : 0;
-        const errText = await resp.text().catch(() => '');
-        const match = errText.match(/Retry after\s+(\d+)s/i);
-        if (!retryWait && match) {
-          retryWait = Number(match[1]);
-        }
-
-        if ((resp.status === 402 || resp.status === 503 || resp.status === 429) && retryWait > 0) {
-          if (attempt === 0 && retryWait <= maxWaitSec) {
-            await new Promise((r) => setTimeout(r, (retryWait + 1) * 1000));
-            continue;
+        } catch (err) {
+          const info = extractErrorInfo(err);
+          const lower = info.message.toLowerCase();
+          if (
+            info.status === 401 ||
+            info.status === 402 ||
+            info.status === 403 ||
+            info.status === 429 ||
+            /quota|billing|paid|tier|permission|exceeded|exhausted/.test(lower)
+          ) {
+            geminiQuotaExhausted = true;
+            return null;
           }
-          return {
-            retryAfterSec: retryWait,
-            error: `Pollinations.ai rate limit (HTTP ${resp.status}, retry after ${retryWait}s)`,
-          };
+          // Try next Gemini image model on 404/NOT_FOUND
         }
-
-        return {
-          error: `Pollinations.ai returned HTTP ${resp.status}`,
-        };
       }
-
-      return { error: 'Pollinations.ai request timed out.' };
+      return null;
     };
 
-    const results: Array<{
-      id: string;
-      imageUrl: string;
-      pollinationsUrl: string;
-      model: string;
-      retryAfterSec?: number;
-    }> = [];
-
-    if (pollinationsKey) {
-      // With a Pollinations key, fetch all scenes cleanly in batches of 3
-      for (let i = 0; i < limitedScenes.length; i += 3) {
-        const batch = limitedScenes.slice(i, i + 3);
-        const settled = await Promise.all(
-          batch.map(async (sc, offset) => {
-            const idx = i + offset;
-            const sceneId = sc.id || `scene_${idx + 1}`;
-            const fullPrompt = buildScenePrompt(sc, idx);
-            const seed = seedBase + idx * 137;
-            const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}?width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed}`;
-            const fetched = await fetchPollinationsSingle(pollinationsUrl, 12);
-            if (!fetched.imageUrl) {
-              throw new Error(fetched.error || `Failed generating scene ${idx + 1}`);
-            }
-            return {
-              id: sceneId,
-              imageUrl: fetched.imageUrl,
-              pollinationsUrl,
-              model: fetched.model || 'pollinations/flux',
-            };
-          })
-        );
-        results.push(...settled);
-      }
-    } else {
-      // Anonymous zero-key Pollinations.ai: fetch Scene 1 from server if clear, and provide
-      // CORS-enabled Pollinations URLs so the browser can resolve remaining scenes from the user's own IP!
-      let serverThrottled = false;
-      for (let idx = 0; idx < limitedScenes.length; idx++) {
-        const sc = limitedScenes[idx];
-        const sceneId = sc.id || `scene_${idx + 1}`;
-        const fullPrompt = buildScenePrompt(sc, idx);
-        const seed = seedBase + idx * 137;
-        const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}?width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed}`;
-
-        if (!serverThrottled && idx === 0) {
-          const fetched = await fetchPollinationsSingle(pollinationsUrl, 10);
-          if (fetched.imageUrl) {
-            results.push({
-              id: sceneId,
-              imageUrl: fetched.imageUrl,
-              pollinationsUrl,
-              model: fetched.model || 'pollinations/sana',
-            });
-            continue;
-          }
-          serverThrottled = true;
-          results.push({
-            id: sceneId,
-            imageUrl: '',
-            pollinationsUrl,
-            model: 'pollinations/sana',
-            retryAfterSec: fetched.retryAfterSec || 0,
-          });
-        } else {
-          results.push({
-            id: sceneId,
-            imageUrl: '',
-            pollinationsUrl,
-            model: 'pollinations/sana',
-          });
+    const tryPollinationsFlux = async (
+      fullPrompt: string,
+      seed: number
+    ): Promise<{ imageUrl: string; model: string } | null> => {
+      if (!pollinationsKey || pollinationsBlocked) return null;
+      const url = `https://gen.pollinations.ai/image/${encodeURIComponent(fullPrompt)}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed}`;
+      try {
+        const resp = await fetch(url, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${pollinationsKey}`,
+            Accept: 'image/jpeg,image/png,image/webp,image/*',
+          },
+          signal: AbortSignal.timeout(28000),
+        });
+        if (resp.status === 402 || resp.status === 401 || resp.status === 403) {
+          pollinationsBlocked = true;
+          return null;
         }
+        if (!resp.ok) return null;
+        const contentType = (resp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+        if (!contentType.startsWith('image/')) return null;
+        const bytes = Buffer.from(await resp.arrayBuffer());
+        if (bytes.length < 1024) return null;
+        return {
+          imageUrl: `data:${contentType};base64,${bytes.toString('base64')}`,
+          model: 'pollinations/flux',
+        };
+      } catch {
+        return null;
       }
+    };
+
+    const generateOneSceneFrame = async (
+      sc: { id?: string; title?: string; prompt?: string },
+      idx: number
+    ): Promise<{ id: string; imageUrl: string; model: string }> => {
+      const sceneId = sc.id || `scene_${idx + 1}`;
+      const fullPrompt = buildScenePrompt(sc, idx);
+      const seed = seedBase + idx * 137;
+
+      const geminiHit = await tryGeminiNativeImage(fullPrompt);
+      if (geminiHit) {
+        return { id: sceneId, ...geminiHit };
+      }
+
+      const pollinationsHit = await tryPollinationsFlux(fullPrompt, seed);
+      if (pollinationsHit) {
+        return { id: sceneId, ...pollinationsHit };
+      }
+
+      // Clean editorial SVG scene fallback when neither Gemini image nor Pollinations key/balance is available
+      return {
+        id: sceneId,
+        imageUrl: buildEditorialSceneSvgDataUrl(sc, idx, dims, style),
+        model: 'editorial-svg-fallback',
+      };
+    };
+
+    const results: Array<{ id: string; imageUrl: string; model: string }> = [];
+    for (let i = 0; i < limitedScenes.length; i += 2) {
+      const batch = limitedScenes.slice(i, i + 2);
+      const settled = await Promise.all(
+        batch.map((sc, offset) => generateOneSceneFrame(sc, i + offset))
+      );
+      results.push(...settled);
     }
 
     res.json({
       images: results,
-      model: results[0]?.model || 'pollinations/sana',
+      model: results[0]?.model || 'gemini-2.5-flash-image',
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -2964,19 +3069,21 @@ app.post('/api/video/scene-images', async (req, res) => {
   }
 });
 
-// 10. Genuine MP4 Video Generation (Veo 2 `veo-2.0-generate-001` & Gemini Omni `gemini-omni-1.2-flash`)
+// 10. Meta AI & YT AI Video Generation (Zero Paid Gemini — Free & Open-Weight Pipeline)
 app.post('/api/video/veo', async (req, res) => {
   try {
-    const ai = getGeminiClient();
     const {
       prompt = '',
-      durationSeconds = 8,
+      durationSeconds = 15,
       aspectRatio = '16:9',
       resolution = '720p',
-      style = 'Photorealistic Cinema',
+      style = 'Realistic 3D',
       cameraOverride = 'auto',
       filmGrade = 'auto',
+      language = 'English',
+      videoSource = 'auto',
       previousInteractionId = '',
+      previousStoryboard = null,
       referenceImages = [],
     } = req.body as {
       prompt: string;
@@ -2986,22 +3093,54 @@ app.post('/api/video/veo', async (req, res) => {
       style?: string;
       cameraOverride?: string;
       filmGrade?: string;
+      language?: string;
+      videoSource?: 'auto' | 'meta_ai' | 'yt_ai';
       previousInteractionId?: string;
+      previousStoryboard?: {
+        id?: string;
+        title?: string;
+        videoType?: string;
+        style?: string;
+        aspectRatio?: string;
+        totalDurationSeconds?: number;
+        createdAt?: number;
+        scenes?: Array<Record<string, unknown>>;
+      } | null;
       referenceImages?: Array<{ mimeType?: string; dataBase64?: string }>;
     };
 
     const cleanPrompt = prompt.trim();
     const cleanPrevId = typeof previousInteractionId === 'string' ? previousInteractionId.trim() : '';
-    if (!cleanPrompt && !cleanPrevId) {
-      res.status(400).json({ error: 'Please describe your video prompt.' });
+    const isExtend = Boolean(cleanPrevId || (previousStoryboard && Array.isArray(previousStoryboard.scenes) && previousStoryboard.scenes.length > 0));
+    if (!cleanPrompt && !isExtend) {
+      res.status(400).json({ error: 'Please describe your video prompt for Meta AI / YT AI.' });
       return;
     }
 
-    const isExtend = Boolean(cleanPrevId);
-    const maxAllowed = isExtend ? 10 : 15;
-    const clampedSecs = Math.max(3, Math.min(maxAllowed, Math.round(Number(durationSeconds) || 8)));
-    const veoRatio = aspectRatio === '9:16' ? '9:16' : '16:9';
-    const veoRes = resolution === '1080p' ? '1080p' : '720p';
+    const effectiveSource: 'auto' | 'meta_ai' | 'yt_ai' =
+      videoSource === 'meta_ai' || videoSource === 'yt_ai'
+        ? videoSource
+        : /\b(yt|youtube|shorts?|reels?|viral|hook|subscribe|caption)\b/i.test(cleanPrompt)
+          ? 'yt_ai'
+          : 'auto';
+
+    const clampedSecs = Math.max(5, Math.min(180, Math.round(Number(durationSeconds) || 15)));
+    const validRatio: VideoAspectRatio =
+      aspectRatio === '9:16'
+        ? '9:16'
+        : aspectRatio === '1:1'
+          ? '1:1'
+          : effectiveSource === 'yt_ai' && /\b(short|shorts|reel|9:16)\b/i.test(cleanPrompt)
+            ? '9:16'
+            : '16:9';
+    const veoRes = resolution === '1080p' ? '1080p' : resolution === '540p' ? '540p' : '720p';
+    const dims =
+      validRatio === '9:16'
+        ? { width: 720, height: 1280 }
+        : validRatio === '1:1'
+          ? { width: 1024, height: 1024 }
+          : { width: 1280, height: 720 };
+
     const camDirective =
       cameraOverride && cameraOverride !== 'auto'
         ? ` Use ${cameraOverride} cinematography.`
@@ -3012,10 +3151,8 @@ app.post('/api/video/veo', async (req, res) => {
         : ' Film-grade lighting, shallow depth of field, and atmospheric depth.';
 
     const baseText =
-      cleanPrompt || 'Continue the scene smoothly with continuous camera motion and natural lighting.';
-    const directedPrompt = isExtend
-      ? `Continue the scene seamlessly from the previous shot: ${baseText}.${camDirective}${gradeDirective}`
-      : `${baseText}. Style: ${style}.${camDirective}${gradeDirective} Continuous fluid photorealistic cinema motion, natural physics, zero static slideshow cuts.`;
+      cleanPrompt || 'Continue the scene seamlessly with continuous camera motion and natural lighting.';
+    const directedPrompt = `${baseText}. Style: ${style}.${camDirective}${gradeDirective} Photorealistic continuous motion.`;
 
     const validImages = Array.isArray(referenceImages)
       ? referenceImages
@@ -3025,220 +3162,301 @@ app.post('/api/video/veo', async (req, res) => {
               typeof img.dataBase64 === 'string' &&
               img.dataBase64.trim().length > 32
           )
-          .slice(0, 3)
+          .slice(0, 2)
       : [];
 
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-    const downloadGoogleVideoBase64 = async (remoteUri: string): Promise<string> => {
-      const isGoogleUri = /googleapis\.com|generativelanguage/i.test(remoteUri);
-      const vidResp = await fetch(remoteUri, {
-        headers: isGoogleUri && apiKey ? { 'x-goog-api-key': apiKey } : undefined,
-        signal: AbortSignal.timeout(45000),
-      });
-      if (!vidResp.ok) return '';
-      const len = Number(vidResp.headers.get('content-length') || '0');
-      if (len && len >= 35 * 1024 * 1024) return '';
-      const buf = Buffer.from(await vidResp.arrayBuffer());
-      return buf.length > 0 && buf.length < 35 * 1024 * 1024 ? buf.toString('base64') : '';
-    };
-
-    // 1. Primary path for new clips (when not continuing a Gemini Omni interaction): Veo 2 (`veo-2.0-generate-001`)
-    if (!isExtend && validImages.length <= 1) {
-      try {
-        const veo2Duration = Math.max(5, Math.min(8, clampedSecs));
-        const refImg = validImages[0];
-        let op = await ai.models.generateVideos({
-          model: 'veo-2.0-generate-001',
-          source: {
-            prompt: directedPrompt,
-            ...(refImg
-              ? {
-                  image: {
-                    imageBytes: refImg.dataBase64!.replace(/^data:image\/[^;]+;base64,/, ''),
-                    mimeType:
-                      refImg.mimeType && refImg.mimeType.startsWith('image/')
-                        ? refImg.mimeType
-                        : 'image/png',
-                  },
-                }
-              : {}),
-          },
-          config: {
-            numberOfVideos: 1,
-            aspectRatio: veoRatio,
-            durationSeconds: veo2Duration,
-          },
-        });
-
-        const pollStart = Date.now();
-        while (!op.done && Date.now() - pollStart < 150000) {
-          await new Promise((r) => setTimeout(r, 4000));
-          op = await ai.operations.getVideosOperation({ operation: op });
-        }
-
-        if (op.error) {
-          throw new Error(
-            typeof op.error.message === 'string'
-              ? op.error.message
-              : 'Veo 2 operation returned an error.'
-          );
-        }
-
-        const genVideo = op.response?.generatedVideos?.[0]?.video;
-        let veo2Base64 = genVideo?.videoBytes || '';
-        if (!veo2Base64 && genVideo?.uri) {
-          veo2Base64 = await downloadGoogleVideoBase64(genVideo.uri);
-        }
-
-        if (veo2Base64) {
-          res.json({
-            videoBase64: veo2Base64,
-            mimeType: genVideo?.mimeType || 'video/mp4',
-            model: 'veo-2.0-generate-001',
-            durationSeconds: veo2Duration,
-            aspectRatio: veoRatio,
-            resolution: veoRes,
-            interactionId: null,
-          });
-          return;
-        }
-      } catch (veo2Err) {
-        const info = extractErrorInfo(veo2Err);
-        const lower = info.message.toLowerCase();
-        const shouldTryOmni =
-          info.status === 404 ||
-          info.status === 400 ||
-          /not found|not_found|unsupported|unavailable|method|model/.test(lower);
-        if (!shouldTryOmni) {
-          throw veo2Err;
-        }
-      }
-    }
-
-    // 2. Interactions API video model (`gemini-omni-1.2-flash`) for AI Studio proxy & multi-turn Extend
-    const interactionInput: unknown =
-      validImages.length > 0
-        ? [
-            ...validImages.map((img) => ({
-              type: 'image',
-              mime_type:
-                img.mimeType && img.mimeType.startsWith('image/') ? img.mimeType : 'image/png',
-              data: img.dataBase64!.replace(/^data:image\/[^;]+;base64,/, ''),
-            })),
-            {
-              type: 'text',
-              text: directedPrompt,
+    // 1. Optional open-weight video synthesis (HuggingFace Inference / Meta-compatible video endpoint if HF_TOKEN is provided)
+    const hfToken = (process.env.HF_TOKEN || process.env.HUGGINGFACE_API_KEY || '').trim();
+    if (hfToken && !isExtend && validImages.length === 0) {
+      const hfVideoModels = ['Lightricks/LTX-Video', 'Wan-AI/Wan2.1-T2V-14B'];
+      for (const hfModel of hfVideoModels) {
+        try {
+          const hfResp = await fetch(`https://router.huggingface.co/hf-inference/models/${hfModel}`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${hfToken}`,
+              'Content-Type': 'application/json',
+              Accept: 'video/mp4',
             },
-          ]
-        : directedPrompt;
-
-    const createPayload: Record<string, unknown> = {
-      model: 'gemini-omni-1.2-flash',
-      input: interactionInput,
-      background: false,
-      store: true,
-      stream: false,
-      response_format: {
-        type: 'video',
-        aspect_ratio: veoRatio,
-        duration: `${clampedSecs}s`,
-        resolution: veoRes,
-      },
-    };
-    if (cleanPrevId) {
-      createPayload.previous_interaction_id = cleanPrevId;
-    }
-
-    let interaction = (await ai.interactions.create(
-      createPayload as Parameters<typeof ai.interactions.create>[0],
-      { timeout: 300000 }
-    )) as {
-      id?: string;
-      status?: string;
-      output_video?: { data?: string; uri?: string; url?: string; mime_type?: string };
-      outputs?: Array<{ type?: string; data?: string; uri?: string; url?: string; mime_type?: string }>;
-      steps?: Array<{
-        type?: string;
-        content?: Array<{ type?: string; data?: string; uri?: string; url?: string; mime_type?: string }>;
-      }>;
-    };
-
-    if (
-      interaction.id &&
-      (interaction.status === 'in_progress' || interaction.status === 'queued')
-    ) {
-      const interactionId = interaction.id;
-      const pollStart = Date.now();
-      while (Date.now() - pollStart < 150000) {
-        await new Promise((r) => setTimeout(r, 3500));
-        const latest = (await ai.interactions.get(interactionId)) as typeof interaction;
-        interaction = latest;
-        if (latest.status !== 'in_progress' && latest.status !== 'queued') {
-          break;
+            body: JSON.stringify({ inputs: directedPrompt }),
+            signal: AbortSignal.timeout(45000),
+          });
+          if (hfResp.ok) {
+            const ctype = (hfResp.headers.get('content-type') || '').toLowerCase();
+            if (ctype.startsWith('video/')) {
+              const buf = Buffer.from(await hfResp.arrayBuffer());
+              if (buf.length > 4096 && buf.length < 35 * 1024 * 1024) {
+                res.json({
+                  mode: 'mp4',
+                  provider: effectiveSource === 'yt_ai' ? 'yt_ai' : 'meta_ai',
+                  videoBase64: buf.toString('base64'),
+                  mimeType: ctype.split(';')[0] || 'video/mp4',
+                  model: `${effectiveSource === 'yt_ai' ? 'YT AI' : 'Meta AI'} · ${hfModel}`,
+                  durationSeconds: Math.min(15, clampedSecs),
+                  aspectRatio: validRatio,
+                  resolution: veoRes,
+                  interactionId: `meta_yt_mp4_${Date.now()}`,
+                });
+                return;
+              }
+            }
+          }
+        } catch {
+          // Fall through seamlessly to free Meta AI + YT AI Multi-Scene Director
         }
       }
     }
 
-    let videoPart = interaction.output_video;
-    if (!videoPart || (!videoPart.data && !videoPart.uri && !videoPart.url)) {
-      const outItem = interaction.outputs?.find(
-        (o) => (o.type === 'video' || o.mime_type?.startsWith('video/')) && (o.data || o.uri || o.url)
-      );
-      if (outItem) {
-        videoPart = outItem;
-      } else {
-        for (const step of interaction.steps || []) {
-          const found = step.content?.find(
-            (b) => (b.type === 'video' || b.mime_type?.startsWith('video/')) && (b.data || b.uri || b.url)
-          );
-          if (found) {
-            videoPart = found;
-            break;
+    // 2. Free Meta AI (Llama 3.3 Director) + YT AI Script & Multi-Scene Visual Pipeline
+    const inferredFormat: Exclude<VideoFormatType, 'auto'> =
+      effectiveSource === 'yt_ai'
+        ? validRatio === '9:16'
+          ? 'shorts'
+          : '2d_motion'
+        : validRatio === '9:16'
+          ? 'shorts'
+          : 'cinematic_story';
+
+    let baseBoard =
+      isExtend && previousStoryboard && Array.isArray(previousStoryboard.scenes) && previousStoryboard.scenes.length > 0
+        ? extendLocalVideoStoryboard(
+            previousStoryboard as unknown as Parameters<typeof extendLocalVideoStoryboard>[0],
+            Math.max(8, Math.min(30, clampedSecs)),
+            cleanPrompt
+          )
+        : synthesizeLocalVideoStoryboard({
+            topic: cleanPrompt,
+            durationSeconds: clampedSecs,
+            videoType: inferredFormat,
+            style: (style as VideoVisualStyle) || 'Realistic 3D',
+            aspectRatio: validRatio,
+            language: (language as AppLanguage) || 'English',
+            cameraOverride: (cameraOverride as Parameters<typeof synthesizeLocalVideoStoryboard>[0]['cameraOverride']) || 'auto',
+          });
+
+    // Optional Meta Llama 3.3 enhancement via OpenRouter / Together / Meta endpoint when configured (no paid Gemini)
+    let directorModelLabel =
+      effectiveSource === 'yt_ai'
+        ? 'YT AI Creator Pipeline'
+        : effectiveSource === 'meta_ai'
+          ? 'Meta AI Visual Director'
+          : 'Meta AI + YT AI Studio';
+
+    const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
+    const togetherKey = (process.env.TOGETHER_API_KEY || '').trim();
+    const llamaAuthUrl = togetherKey
+      ? 'https://api.together.xyz/v1/chat/completions'
+      : openRouterKey
+        ? 'https://openrouter.ai/api/v1/chat/completions'
+        : '';
+    const llamaAuthKey = togetherKey || openRouterKey;
+    const llamaModelId = togetherKey
+      ? 'meta-llama/Llama-3.3-70B-Instruct-Turbo'
+      : 'meta-llama/llama-3.3-70b-instruct';
+
+    if (llamaAuthUrl && llamaAuthKey && !isExtend) {
+      try {
+        const llamaPrompt = `Create a cohesive ${baseBoard.scenes.length}-scene ${
+          effectiveSource === 'yt_ai' ? 'YouTube AI Shorts/Video' : 'Meta AI Cinema'
+        } production plan about: "${cleanPrompt}". Style: ${style}. Language: ${language}.
+Return ONLY valid JSON:
+{"title":"...","scenes":[{"title":"...","narration":"...","subtitle":"...","keyPoints":["...","..."],"imagePrompt":"detailed photorealistic scene prompt in English without text"}]}`;
+        const llamaResp = await fetch(llamaAuthUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${llamaAuthKey}`,
+            'Content-Type': 'application/json',
+            ...(openRouterKey ? { 'X-Title': 'NEXORA AI' } : {}),
+          },
+          body: JSON.stringify({
+            model: llamaModelId,
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'You are Meta AI & YT AI Video Director. Output strictly valid JSON with vivid narration, captions, and photorealistic image prompts.',
+              },
+              { role: 'user', content: llamaPrompt },
+            ],
+            temperature: 0.7,
+          }),
+          signal: AbortSignal.timeout(14000),
+        });
+        if (llamaResp.ok) {
+          const llamaJson = (await llamaResp.json().catch(() => ({}))) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const rawContent = llamaJson.choices?.[0]?.message?.content || '';
+          const parsed = extractStoryboardJson(rawContent, cleanPrompt);
+          if (parsed.scenes.length > 0) {
+            directorModelLabel =
+              effectiveSource === 'yt_ai'
+                ? 'YT AI · Meta Llama 3.3'
+                : 'Meta AI · Llama 3.3';
+            baseBoard = {
+              ...baseBoard,
+              title: parsed.title || baseBoard.title,
+              scenes: baseBoard.scenes.map((sc, idx) => {
+                const aiSc = parsed.scenes[idx] as Record<string, unknown> | undefined;
+                if (!aiSc) return sc;
+                return {
+                  ...sc,
+                  title: typeof aiSc.title === 'string' && aiSc.title.trim() ? aiSc.title.trim() : sc.title,
+                  narration:
+                    typeof aiSc.narration === 'string' && aiSc.narration.trim()
+                      ? aiSc.narration.trim()
+                      : sc.narration,
+                  subtitle:
+                    typeof aiSc.subtitle === 'string' && aiSc.subtitle.trim()
+                      ? aiSc.subtitle.trim()
+                      : sc.subtitle,
+                  keyPoints: Array.isArray(aiSc.keyPoints)
+                    ? aiSc.keyPoints.filter((k): k is string => typeof k === 'string' && Boolean(k.trim())).slice(0, 3)
+                    : sc.keyPoints,
+                  imagePrompt:
+                    typeof aiSc.imagePrompt === 'string' && aiSc.imagePrompt.trim()
+                      ? aiSc.imagePrompt.trim()
+                      : sc.imagePrompt,
+                };
+              }),
+            };
           }
         }
+      } catch {
+        // Keep synthesized local Meta + YT storyboard
       }
     }
 
-    let finalVideoBase64 = videoPart?.data || '';
-    const remoteUri = videoPart?.uri || videoPart?.url || '';
-    if (!finalVideoBase64 && remoteUri) {
-      finalVideoBase64 = await downloadGoogleVideoBase64(remoteUri);
+    // 3. Render free visual scene frames (uploaded ref frames -> Pollinations Flux if key present -> HuggingFace Flux if HF_TOKEN present -> rich SVG Cinema backdrop)
+    const pollinationsKey = (process.env.POLLINATIONS_API_KEY || '').trim();
+    let pollinationsBlocked = !pollinationsKey;
+    const seedBase = Math.floor(Date.now() % 100000);
+
+    const resolveMetaYtSceneFrame = async (
+      sc: (typeof baseBoard.scenes)[number],
+      idx: number
+    ): Promise<string> => {
+      if (sc.imageUrl && sc.imageUrl.trim()) {
+        return sc.imageUrl;
+      }
+      if (!isExtend && validImages[idx]?.dataBase64) {
+        const mime =
+          validImages[idx].mimeType && validImages[idx].mimeType!.startsWith('image/')
+            ? validImages[idx].mimeType
+            : 'image/png';
+        const cleanB64 = validImages[idx].dataBase64!.replace(/^data:image\/[^;]+;base64,/, '');
+        return `data:${mime};base64,${cleanB64}`;
+      }
+
+      const scenePrompt = `${sc.imagePrompt || `${sc.title}. ${sc.narration}`}. ${style}, photorealistic cinema, no text, no watermark`;
+      if (pollinationsKey && !pollinationsBlocked) {
+        try {
+          const url = `https://gen.pollinations.ai/image/${encodeURIComponent(scenePrompt)}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seedBase + idx * 131}`;
+          const resp = await fetch(url, {
+            headers: {
+              Authorization: `Bearer ${pollinationsKey}`,
+              Accept: 'image/jpeg,image/png,image/webp,image/*',
+            },
+            signal: AbortSignal.timeout(22000),
+          });
+          if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
+            pollinationsBlocked = true;
+          } else if (resp.ok) {
+            const ctype = (resp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+            if (ctype.startsWith('image/')) {
+              const buf = Buffer.from(await resp.arrayBuffer());
+              if (buf.length >= 1024) {
+                return `data:${ctype};base64,${buf.toString('base64')}`;
+              }
+            }
+          }
+        } catch {
+          // Fall through cleanly
+        }
+      }
+
+      if (hfToken) {
+        try {
+          const hfImgResp = await fetch(
+            'https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell',
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${hfToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ inputs: scenePrompt }),
+              signal: AbortSignal.timeout(22000),
+            }
+          );
+          if (hfImgResp.ok) {
+            const ctype = (hfImgResp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+            if (ctype.startsWith('image/')) {
+              const buf = Buffer.from(await hfImgResp.arrayBuffer());
+              if (buf.length >= 1024) {
+                return `data:${ctype};base64,${buf.toString('base64')}`;
+              }
+            }
+          }
+        } catch {
+          // Fall through cleanly
+        }
+      }
+
+      return buildEditorialSceneSvgDataUrl(
+        { id: sc.id, title: sc.title, prompt: sc.imagePrompt || sc.narration },
+        idx,
+        dims,
+        style
+      );
+    };
+
+    const resolvedScenes: typeof baseBoard.scenes = [];
+    for (let i = 0; i < baseBoard.scenes.length; i += 2) {
+      const batch = baseBoard.scenes.slice(i, i + 2);
+      const frames = await Promise.all(
+        batch.map((sc, offset) => resolveMetaYtSceneFrame(sc, i + offset))
+      );
+      batch.forEach((sc, offset) => {
+        resolvedScenes.push({
+          ...sc,
+          actors: [],
+          props: [],
+          imageUrl: frames[offset],
+        });
+      });
     }
 
-    if (!finalVideoBase64) {
-      res.status(502).json({
-        error:
-          'Veo video generation returned empty MP4 video data. Please check your prompt or billing key quota and try again.',
-      });
-      return;
-    }
+    const sessionId = cleanPrevId || `meta_yt_${Date.now()}`;
+    const finalStoryboard = {
+      ...baseBoard,
+      id: baseBoard.id || sessionId,
+      aspectRatio: validRatio,
+      filmGrade: (filmGrade as typeof baseBoard.filmGrade) || baseBoard.filmGrade,
+      scenes: resolvedScenes,
+    };
 
     res.json({
-      videoBase64: finalVideoBase64,
-      mimeType: videoPart?.mime_type || 'video/mp4',
-      model: 'gemini-omni-1.2-flash',
-      durationSeconds: clampedSecs,
-      aspectRatio: veoRatio,
+      mode: 'storyboard',
+      provider: effectiveSource === 'yt_ai' ? 'yt_ai' : effectiveSource === 'meta_ai' ? 'meta_ai' : 'meta_yt_ai',
+      videoBase64: '',
+      mimeType: 'video/webm',
+      model: directorModelLabel,
+      durationSeconds: finalStoryboard.totalDurationSeconds,
+      aspectRatio: validRatio,
       resolution: veoRes,
-      interactionId: interaction.id || null,
+      interactionId: sessionId,
+      storyboard: finalStoryboard,
+      externalLaunch: {
+        metaAiUrl: 'https://www.meta.ai/',
+        ytAiUrl: 'https://studio.youtube.com/',
+        googleVidsUrl: 'https://docs.google.com/videos/u/0',
+        zskyUrl: 'https://zsky.ai/',
+      },
     });
   } catch (err) {
     const info = extractErrorInfo(err);
-    const lower = info.message.toLowerCase();
-    const isBillingOrQuota =
-      info.status === 401 ||
-      info.status === 402 ||
-      info.status === 403 ||
-      info.status === 429 ||
-      /billing|paid|tier|quota|permission|not enabled|found|unavailable/.test(lower);
-
-    if (isBillingOrQuota) {
-      res.status(info.status >= 400 ? info.status : 402).json({
-        error: `Veo AI Video (veo-2.0-generate-001 / gemini-omni-1.2-flash) requires a billing-enabled paid Gemini API key in Settings > Secrets (${info.message}).`,
-      });
-      return;
-    }
-    res.status(info.status).json({ error: info.message });
+    res.status(info.status >= 400 ? info.status : 500).json({ error: info.message });
   }
 });
 
@@ -3249,7 +3467,7 @@ app.post('/api/video/luma', async (req, res) => {
     if (!lumaKey || lumaKey === 'MY_LUMA_API_KEY') {
       res.status(503).json({
         error:
-          'Luma Labs Dream Machine requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key or use Veo AI MP4.',
+          'Luma Labs Dream Machine requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key or use Meta AI · YT AI.',
       });
       return;
     }

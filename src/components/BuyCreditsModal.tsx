@@ -19,11 +19,17 @@ import {
   MAX_PURCHASE_CREDITS,
   MIN_PURCHASE_CREDITS,
 } from '../utils/creditsConfig';
+import type { User } from 'firebase/auth';
+import {
+  createPaymentRequestInFirestore,
+  loadMyPaymentRequestsFromFirestore,
+} from '../firebase';
 import {
   fetchAccountStatusFromServer,
   getActiveAccountUid,
   submitPaymentConfirmation,
 } from '../utils/apiClient';
+import { mergeAdminPaymentRequests } from '../utils/adminSync';
 import type { PaymentRequestRecord } from '../types/nexora';
 
 interface BuyCreditsModalProps {
@@ -32,6 +38,7 @@ interface BuyCreditsModalProps {
   currentCreditTenths: number;
   isUnlimited?: boolean;
   initialReason?: string | null;
+  firebaseUser?: User | null;
 }
 
 export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
@@ -40,6 +47,7 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
   currentCreditTenths,
   isUnlimited = false,
   initialReason,
+  firebaseUser = null,
 }) => {
   const [selectedCredits, setSelectedCredits] = useState<number>(CREDIT_PACKS[0].credits);
   const [creditsInputText, setCreditsInputText] = useState<string>(
@@ -62,10 +70,15 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
     setConfirmationId('');
     setSelectedCredits(CREDIT_PACKS[0].credits);
     setCreditsInputText(String(CREDIT_PACKS[0].credits));
-    fetchAccountStatusFromServer(getActiveAccountUid())
-      .then((res) => setRecentPayments(res.paymentRequests || []))
+    Promise.all([
+      fetchAccountStatusFromServer(getActiveAccountUid()).then((r) => r.paymentRequests || []).catch(() => []),
+      loadMyPaymentRequestsFromFirestore(firebaseUser).catch(() => []),
+    ])
+      .then(([serverReqs, cloudReqs]) => {
+        setRecentPayments(mergeAdminPaymentRequests(serverReqs, cloudReqs));
+      })
       .catch(() => {});
-  }, [open]);
+  }, [open, firebaseUser]);
 
   if (!open) return null;
 
@@ -115,6 +128,9 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
         amountInr: calculatedInr,
         confirmationId: confirmationId.trim(),
       });
+      if (firebaseUser?.emailVerified) {
+        await createPaymentRequestInFirestore(firebaseUser, res.request).catch(() => {});
+      }
       setRecentPayments((prev) => [res.request, ...prev]);
       setStep('submitted');
     } catch (err) {

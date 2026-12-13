@@ -28,6 +28,7 @@ import {
   checkGoogleRedirectResult,
   saveCloudHistoryItem,
   subscribeToAuthState,
+  syncOwnerUsageToFirestore,
   syncUserProfileDoc,
   testConnection,
 } from './firebase';
@@ -144,8 +145,12 @@ export default function App() {
     void testConnection();
     void checkGoogleRedirectResult();
 
+    let currentFbUser: User | null = null;
     const unsubAcct = subscribeAccountUpdates((acct) => {
       setAccountRecord(acct);
+      if (currentFbUser?.emailVerified) {
+        void syncOwnerUsageToFirestore(currentFbUser, acct).catch(() => {});
+      }
     });
     const unsubBuy = subscribeBuyCreditsTrigger((reason) => {
       setBuyCreditsReason(reason || null);
@@ -153,6 +158,7 @@ export default function App() {
     });
 
     const unsubAuth = subscribeToAuthState(async (user) => {
+      currentFbUser = user;
       setFirebaseUser(user);
       const guestUid = getOrCreateGuestUid();
       if (user) {
@@ -172,6 +178,9 @@ export default function App() {
             avatarUrl: user.photoURL || prev.profile.avatarUrl,
           },
         }));
+        if (user.emailVerified) {
+          await syncUserProfileDoc(user).catch(() => {});
+        }
         const idToken = await user.getIdToken().catch(() => undefined);
         await syncAccountWithServer({
           uid: user.uid,
@@ -181,9 +190,6 @@ export default function App() {
           idToken,
           guestUidToMerge: guestUid,
         }).catch(() => {});
-        if (user.emailVerified) {
-          void syncUserProfileDoc(user).catch(() => {});
-        }
       } else {
         const savedLocal = loadSavedNexoraLocalUser();
         if (savedLocal) {
@@ -755,7 +761,7 @@ export default function App() {
           {activeTool === 'brainstorming' && (
             <BrainstormingView language={settings.language} />
           )}
-          {activeTool === 'admin' && <AdminDashboardView />}
+          {activeTool === 'admin' && <AdminDashboardView firebaseUser={firebaseUser} />}
         </main>
       </div>
 
@@ -773,6 +779,7 @@ export default function App() {
         currentCreditTenths={accountRecord?.creditTenths ?? STARTER_CREDIT_TENTHS}
         isUnlimited={Boolean(accountRecord?.isUnlimited)}
         initialReason={buyCreditsReason}
+        firebaseUser={firebaseUser}
       />
 
       <AuthModal

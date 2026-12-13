@@ -17,6 +17,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
@@ -27,9 +28,19 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
+  where,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import {
+  isUnlimitedCreditEmail,
+  STARTER_CREDIT_TENTHS,
+} from './utils/creditsConfig';
+import type {
+  AccountCreditRecord,
+  PaymentRequestRecord,
+} from './types/nexora';
 
 export enum OperationType {
   CREATE = 'create',
@@ -213,41 +224,351 @@ function sanitizeDocId(raw: string): string {
   return clean || `item_${Date.now()}`;
 }
 
-export async function syncUserProfileDoc(user: User): Promise<void> {
-  if (!user || !user.emailVerified) return;
+function timestampToMs(v: unknown): number {
+  if (v && typeof (v as { toMillis?: () => number }).toMillis === 'function') {
+    return (v as { toMillis: () => number }).toMillis();
+  }
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    return v;
+  }
+  return Date.now();
+}
+
+function mapFirestoreUserDoc(docId: string, data: Record<string, unknown>): AccountCreditRecord {
+  const email = typeof data.email === 'string' && data.email.trim()
+    ? data.email.trim().slice(0, 160)
+    : `${docId.slice(0, 16)}@nexora.user`;
+  const displayName = typeof data.displayName === 'string' && data.displayName.trim()
+    ? data.displayName.trim().slice(0, 100)
+    : email.split('@')[0] || 'Creator';
+  const creditTenths =
+    typeof data.creditTenths === 'number' && Number.isFinite(data.creditTenths)
+      ? Math.max(0, Math.round(data.creditTenths))
+      : STARTER_CREDIT_TENTHS;
+  const banUntil =
+    data.banUntil === -1 || (typeof data.banUntil === 'number' && Number.isFinite(data.banUntil))
+      ? data.banUntil
+      : null;
+
+  return {
+    uid: typeof data.uid === 'string' && data.uid ? data.uid : docId,
+    email,
+    displayName,
+    ...(typeof data.photoURL === 'string' && data.photoURL ? { photoURL: data.photoURL } : {}),
+    creditTenths,
+    isUnlimited: Boolean(data.isUnlimited) || isUnlimitedCreditEmail(email),
+    banUntil,
+    ...(typeof data.banReason === 'string' && data.banReason ? { banReason: data.banReason } : {}),
+    totalChatsUsed:
+      typeof data.totalChatsUsed === 'number' && Number.isFinite(data.totalChatsUsed)
+        ? Math.max(0, Math.round(data.totalChatsUsed))
+        : 0,
+    totalAppsBuilt:
+      typeof data.totalAppsBuilt === 'number' && Number.isFinite(data.totalAppsBuilt)
+        ? Math.max(0, Math.round(data.totalAppsBuilt))
+        : 0,
+    createdAt: timestampToMs(data.createdAt),
+    updatedAt: timestampToMs(data.updatedAt),
+  };
+}
+
+function mapFirestorePaymentDoc(docId: string, data: Record<string, unknown>): PaymentRequestRecord {
+  const statusRaw = String(data.status || 'pending');
+  const status: PaymentRequestRecord['status'] =
+    statusRaw === 'approved' || statusRaw === 'rejected' ? statusRaw : 'pending';
+  return {
+    id: typeof data.id === 'string' && data.id ? data.id : docId,
+    uid: String(data.uid || ''),
+    email: String(data.email || ''),
+    displayName: String(data.displayName || 'Creator'),
+    creditsAmount: Math.max(0, Math.round(Number(data.creditsAmount) || 0)),
+    amountInr: Math.max(0, Number(data.amountInr) || 0),
+    confirmationId: typeof data.confirmationId === 'string' ? data.confirmationId : '',
+    status,
+    ...(typeof data.adminNote === 'string' && data.adminNote ? { adminNote: data.adminNote } : {}),
+    createdAt: timestampToMs(data.createdAt),
+    ...(data.resolvedAt ? { resolvedAt: timestampToMs(data.resolvedAt) } : {}),
+  };
+}
+
+export async function syncUserProfileDoc(user: User): Promise<AccountCreditRecord | null> {
+  if (!user || !user.emailVerified) return null;
   const { db: firestore } = ensureFirebaseInitialized();
   const path = `users/${user.uid}`;
   try {
     const userRef = doc(firestore, 'users', user.uid);
     const snap = await getDoc(userRef).catch(() => null);
-    const baseData: Record<string, unknown> = {
-      uid: user.uid,
-      email: (user.email || `${user.uid}@nexora.local`).slice(0, 160),
-      displayName: (user.displayName || user.email?.split('@')[0] || 'Creator').slice(0, 100),
+    const email = (user.email || `${user.uid}@nexora.local`).slice(0, 160);
+    const displayName = (user.displayName || user.email?.split('@')[0] || 'Creator').slice(0, 100);
+
+    if (!snap || !snap.exists()) {
+      const createData: Record<string, unknown> = {
+        uid: user.uid,
+        email,
+        displayName,
+        creditTenths: STARTER_CREDIT_TENTHS,
+        isUnlimited: isUnlimitedCreditEmail(email),
+        banUntil: null,
+        totalChatsUsed: 0,
+        totalAppsBuilt: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (user.photoURL) {
+        createData.photoURL = user.photoURL.slice(0, 512);
+      }
+      await setDoc(userRef, createData);
+      const createdSnap = await getDoc(userRef).catch(() => null);
+      if (createdSnap?.exists()) {
+        return mapFirestoreUserDoc(user.uid, createdSnap.data() as Record<string, unknown>);
+      }
+      return null;
+    }
+
+    const patch: Record<string, unknown> = {
+      displayName,
       updatedAt: serverTimestamp(),
     };
     if (user.photoURL) {
-      baseData.photoURL = user.photoURL.slice(0, 512);
+      patch.photoURL = user.photoURL.slice(0, 512);
     }
-    if (!snap || !snap.exists()) {
-      baseData.createdAt = serverTimestamp();
-      await setDoc(userRef, baseData);
-    } else {
-      await setDoc(
-        userRef,
-        {
-          displayName: baseData.displayName,
-          ...(user.photoURL ? { photoURL: baseData.photoURL } : {}),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    }
+    await updateDoc(userRef, patch);
+    return mapFirestoreUserDoc(user.uid, snap.data() as Record<string, unknown>);
   } catch (err) {
     console.warn('Could not sync user profile doc:', err);
     if (err instanceof Error && /permission/i.test(err.message)) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
+    return null;
+  }
+}
+
+export async function syncOwnerUsageToFirestore(
+  user: User | null,
+  account: AccountCreditRecord
+): Promise<void> {
+  if (!user || !user.emailVerified || user.uid !== account.uid) return;
+  const { db: firestore } = ensureFirebaseInitialized();
+  const path = `users/${user.uid}`;
+  try {
+    const userRef = doc(firestore, 'users', user.uid);
+    const snap = await getDoc(userRef).catch(() => null);
+    if (!snap || !snap.exists()) return;
+    const data = snap.data() as Record<string, unknown>;
+    const existingTenths =
+      typeof data.creditTenths === 'number' && Number.isFinite(data.creditTenths)
+        ? Math.max(0, Math.round(data.creditTenths))
+        : STARTER_CREDIT_TENTHS;
+    const existingChats =
+      typeof data.totalChatsUsed === 'number' && Number.isFinite(data.totalChatsUsed)
+        ? Math.max(0, Math.round(data.totalChatsUsed))
+        : 0;
+    const existingApps =
+      typeof data.totalAppsBuilt === 'number' && Number.isFinite(data.totalAppsBuilt)
+        ? Math.max(0, Math.round(data.totalAppsBuilt))
+        : 0;
+
+    // Owner rule allows equal-or-lower creditTenths and non-decreasing usage counters
+    const nextTenths = Math.min(
+      existingTenths,
+      Math.max(0, Math.round(account.creditTenths))
+    );
+    const nextChats = Math.max(existingChats, Math.round(account.totalChatsUsed || 0));
+    const nextApps = Math.max(existingApps, Math.round(account.totalAppsBuilt || 0));
+
+    if (
+      nextTenths === existingTenths &&
+      nextChats === existingChats &&
+      nextApps === existingApps &&
+      typeof data.creditTenths === 'number'
+    ) {
+      return;
+    }
+
+    await updateDoc(userRef, {
+      creditTenths: nextTenths,
+      totalChatsUsed: nextChats,
+      totalAppsBuilt: nextApps,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Firestore usage sync skipped:', path, err);
+  }
+}
+
+export async function createPaymentRequestInFirestore(
+  user: User | null,
+  payment: PaymentRequestRecord
+): Promise<void> {
+  if (!user || !user.emailVerified || user.uid !== payment.uid) return;
+  const { db: firestore } = ensureFirebaseInitialized();
+  const safeId = sanitizeDocId(payment.id);
+  const path = `paymentRequests/${safeId}`;
+  try {
+    await syncUserProfileDoc(user);
+    const reqRef = doc(firestore, 'paymentRequests', safeId);
+    await setDoc(reqRef, {
+      id: safeId,
+      uid: user.uid,
+      email: (payment.email || user.email || `${user.uid}@nexora.local`).slice(0, 160),
+      displayName: (payment.displayName || user.displayName || 'Creator').slice(0, 100),
+      creditsAmount: Math.max(10, Math.min(10000, Math.round(payment.creditsAmount))),
+      amountInr: Math.max(2, Math.min(2000, Number(payment.amountInr))),
+      ...(payment.confirmationId
+        ? { confirmationId: payment.confirmationId.trim().slice(0, 120) }
+        : {}),
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Cloud payment request save skipped:', path, err);
+  }
+}
+
+export async function loadMyPaymentRequestsFromFirestore(
+  user: User | null
+): Promise<PaymentRequestRecord[]> {
+  if (!user || !user.emailVerified) return [];
+  const { db: firestore } = ensureFirebaseInitialized();
+  const path = 'paymentRequests';
+  try {
+    const q = query(
+      collection(firestore, 'paymentRequests'),
+      where('uid', '==', user.uid),
+      limit(40)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapFirestorePaymentDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  } catch (err) {
+    console.warn('My payment requests read skipped:', path, err);
+    return [];
+  }
+}
+
+export async function fetchAllUsersFromFirestore(
+  adminUser: User | null
+): Promise<AccountCreditRecord[]> {
+  if (!adminUser || !adminUser.emailVerified || !isUnlimitedCreditEmail(adminUser.email)) {
+    return [];
+  }
+  const { db: firestore } = ensureFirebaseInitialized();
+  const path = 'users';
+  try {
+    const q = query(collection(firestore, 'users'), limit(500));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapFirestoreUserDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllPaymentRequestsFromFirestore(
+  adminUser: User | null
+): Promise<PaymentRequestRecord[]> {
+  if (!adminUser || !adminUser.emailVerified || !isUnlimitedCreditEmail(adminUser.email)) {
+    return [];
+  }
+  const { db: firestore } = ensureFirebaseInitialized();
+  const path = 'paymentRequests';
+  try {
+    const q = query(collection(firestore, 'paymentRequests'), limit(300));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapFirestorePaymentDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function adminUpsertUserInFirestore(
+  adminUser: User | null,
+  account: AccountCreditRecord
+): Promise<void> {
+  if (!adminUser || !adminUser.emailVerified || !isUnlimitedCreditEmail(adminUser.email)) {
+    return;
+  }
+  const safeUid = sanitizeDocId(account.uid);
+  const { db: firestore } = ensureFirebaseInitialized();
+  const path = `users/${safeUid}`;
+  try {
+    const userRef = doc(firestore, 'users', safeUid);
+    const snap = await getDoc(userRef).catch(() => null);
+    const cleanEmail = (account.email || `${safeUid}@nexora.user`).slice(0, 160);
+    const cleanName = (account.displayName || 'NEXORA Creator').slice(0, 100);
+    const cleanCredits = Math.max(0, Math.min(10000000, Math.round(account.creditTenths)));
+    const cleanBanUntil =
+      account.banUntil === -1 || (typeof account.banUntil === 'number' && account.banUntil > 0)
+        ? Math.round(account.banUntil)
+        : null;
+    const cleanReason = account.banReason ? account.banReason.trim().slice(0, 240) : '';
+
+    if (!snap || !snap.exists()) {
+      await setDoc(userRef, {
+        uid: safeUid,
+        email: cleanEmail.length >= 3 ? cleanEmail : `${safeUid}@nexora.user`,
+        displayName: cleanName || 'NEXORA Creator',
+        ...(account.photoURL ? { photoURL: account.photoURL.slice(0, 512) } : {}),
+        creditTenths: cleanCredits,
+        isUnlimited: Boolean(account.isUnlimited),
+        banUntil: cleanBanUntil,
+        ...(cleanReason ? { banReason: cleanReason } : {}),
+        totalChatsUsed: Math.max(0, Math.round(account.totalChatsUsed || 0)),
+        totalAppsBuilt: Math.max(0, Math.round(account.totalAppsBuilt || 0)),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    await updateDoc(userRef, {
+      displayName: cleanName || 'NEXORA Creator',
+      ...(account.photoURL ? { photoURL: account.photoURL.slice(0, 512) } : {}),
+      creditTenths: cleanCredits,
+      isUnlimited: Boolean(account.isUnlimited),
+      banUntil: cleanBanUntil,
+      banReason: cleanBanUntil && cleanReason ? cleanReason : deleteField(),
+      totalChatsUsed: Math.max(0, Math.round(account.totalChatsUsed || 0)),
+      totalAppsBuilt: Math.max(0, Math.round(account.totalAppsBuilt || 0)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function adminResolvePaymentInFirestore(
+  adminUser: User | null,
+  payment: PaymentRequestRecord,
+  action: 'approve' | 'reject',
+  adminNote?: string
+): Promise<void> {
+  if (!adminUser || !adminUser.emailVerified || !isUnlimitedCreditEmail(adminUser.email)) {
+    return;
+  }
+  const safeId = sanitizeDocId(payment.id);
+  const { db: firestore } = ensureFirebaseInitialized();
+  const path = `paymentRequests/${safeId}`;
+  try {
+    const reqRef = doc(firestore, 'paymentRequests', safeId);
+    const snap = await getDoc(reqRef).catch(() => null);
+    if (!snap || !snap.exists()) return;
+    const existingData = snap.data() as Record<string, unknown>;
+    if (existingData.status !== 'pending') return;
+
+    await updateDoc(reqRef, {
+      status: action === 'approve' ? 'approved' : 'rejected',
+      ...(adminNote?.trim() ? { adminNote: adminNote.trim().slice(0, 200) } : {}),
+      resolvedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
@@ -301,12 +622,6 @@ export async function loadCloudHistoryItems(user: User | null): Promise<CloudHis
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
       const data = d.data() as Record<string, unknown>;
-      const toMs = (v: unknown): number => {
-        if (v && typeof (v as { toMillis?: () => number }).toMillis === 'function') {
-          return (v as { toMillis: () => number }).toMillis();
-        }
-        return Date.now();
-      };
       return {
         id: String(data.id || d.id),
         ownerId: String(data.ownerId || user.uid),
@@ -316,8 +631,8 @@ export async function loadCloudHistoryItems(user: User | null): Promise<CloudHis
         prompt: typeof data.prompt === 'string' ? data.prompt : undefined,
         engine: typeof data.engine === 'string' ? data.engine : undefined,
         summary: typeof data.summary === 'string' ? data.summary : undefined,
-        createdAtMs: toMs(data.createdAt),
-        updatedAtMs: toMs(data.updatedAt),
+        createdAtMs: timestampToMs(data.createdAt),
+        updatedAtMs: timestampToMs(data.updatedAt),
       };
     });
   } catch (err) {

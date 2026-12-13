@@ -2,7 +2,7 @@
   "entities": {
     "UserProfileDoc": {
       "title": "UserProfileDoc",
-      "description": "Authenticated user account record storing identity metadata synced with Firebase Auth.",
+      "description": "Authenticated user account record storing identity metadata, credit balance, usage stats, and moderation state.",
       "type": "object",
       "properties": {
         "uid": {
@@ -21,7 +21,7 @@
         },
         "displayName": {
           "type": "string",
-          "description": "Display name shown in profile and history.",
+          "description": "Display name shown in profile and admin dashboard.",
           "minLength": 1,
           "maxLength": 100
         },
@@ -29,6 +29,31 @@
           "type": "string",
           "description": "Optional profile avatar HTTPS URL.",
           "maxLength": 512
+        },
+        "creditTenths": {
+          "type": "integer",
+          "description": "User credit balance in integer tenths (e.g. 150 = 15.0 credits)."
+        },
+        "isUnlimited": {
+          "type": "boolean",
+          "description": "Admin-granted unlimited credits flag."
+        },
+        "banUntil": {
+          "type": "integer",
+          "description": "Suspension expiry epoch ms, -1 for permanent ban, or null when active."
+        },
+        "banReason": {
+          "type": "string",
+          "description": "Optional suspension reason set by Admin.",
+          "maxLength": 240
+        },
+        "totalChatsUsed": {
+          "type": "integer",
+          "description": "Cumulative chat/utility AI requests completed."
+        },
+        "totalAppsBuilt": {
+          "type": "integer",
+          "description": "Cumulative apps/games/3D builds generated."
         },
         "createdAt": {
           "type": "string",
@@ -100,6 +125,67 @@
       },
       "required": ["id", "ownerId", "category", "title", "subtitle", "createdAt", "updatedAt"]
     },
+    "PaymentRequestDoc": {
+      "title": "PaymentRequestDoc",
+      "description": "UPI/QR credit purchase confirmation submitted by a user and resolved by Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "creditsAmount": {
+          "type": "integer"
+        },
+        "amountInr": {
+          "type": "number"
+        },
+        "confirmationId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "resolvedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "email", "displayName", "creditsAmount", "amountInr", "status", "createdAt", "updatedAt"]
+    },
     "AdminMarkerDoc": {
       "title": "AdminMarkerDoc",
       "description": "Trusted read-only server-seeded admin marker.",
@@ -118,11 +204,15 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfileDoc" },
-      "description": "Private user account profile isolated to owner or verified admin."
+      "description": "User account profile & credit status readable by owner or verified admin."
     },
     "/users/{userId}/history/{itemId}": {
       "schema": { "$ref": "#/entities/UserHistoryDoc" },
       "description": "User-owned creation history items (chats, games, videos, scripts, images)."
+    },
+    "/paymentRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PaymentRequestDoc" },
+      "description": "Credit purchase confirmation queue readable by owner or verified admin."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminMarkerDoc" },

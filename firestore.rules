@@ -40,11 +40,22 @@ service cloud.firestore {
 
     function isValidUserDoc(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL',
+          'creditTenths', 'isUnlimited', 'banUntil', 'banReason',
+          'totalChatsUsed', 'totalAppsBuilt',
+          'createdAt', 'updatedAt'
+        ])
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && (!('creditTenths' in data) || (data.creditTenths is int && data.creditTenths >= 0 && data.creditTenths <= 10000000))
+        && (!('isUnlimited' in data) || data.isUnlimited is bool)
+        && (!('banUntil' in data) || data.banUntil == null || (data.banUntil is int && (data.banUntil == -1 || data.banUntil > 0)))
+        && (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 240))
+        && (!('totalChatsUsed' in data) || (data.totalChatsUsed is int && data.totalChatsUsed >= 0 && data.totalChatsUsed <= 10000000))
+        && (!('totalAppsBuilt' in data) || (data.totalAppsBuilt is int && data.totalAppsBuilt >= 0 && data.totalAppsBuilt <= 10000000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -64,6 +75,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPaymentRequestDoc(data) {
+      return data.keys().hasAll(['id', 'uid', 'email', 'displayName', 'creditsAmount', 'amountInr', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'uid', 'email', 'displayName',
+          'creditsAmount', 'amountInr', 'confirmationId',
+          'status', 'adminNote', 'createdAt', 'updatedAt', 'resolvedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.creditsAmount is int && data.creditsAmount >= 10 && data.creditsAmount <= 10000
+        && (data.amountInr is int || data.amountInr is float) && data.amountInr >= 2 && data.amountInr <= 2000
+        && (!('confirmationId' in data) || (data.confirmationId is string && data.confirmationId.size() <= 120))
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('resolvedAt' in data) || data.resolvedAt is timestamp);
+    }
+
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && isOwner(adminId);
       allow list, create, update, delete: if false;
@@ -71,14 +103,25 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if false;
+      allow list: if isAdmin();
       allow create: if isValidId(userId)
         && isVerifiedUser()
-        && isOwner(userId)
         && isValidUserDoc(incoming())
         && incoming().uid == userId
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && (!('creditTenths' in incoming()) || incoming().creditTenths == 150)
+            && (!('isUnlimited' in incoming()) || incoming().isUnlimited == false)
+            && (!('banUntil' in incoming()) || incoming().banUntil == null)
+            && !('banReason' in incoming())
+            && (!('totalChatsUsed' in incoming()) || incoming().totalChatsUsed == 0)
+            && (!('totalAppsBuilt' in incoming()) || incoming().totalAppsBuilt == 0)
+          )
+        );
       allow update: if isValidId(userId)
         && isVerifiedUser()
         && isValidUserDoc(incoming())
@@ -87,8 +130,24 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])) ||
-          isAdmin()
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          ) ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'creditTenths', 'totalChatsUsed', 'totalAppsBuilt', 'updatedAt'])
+            && (!('creditTenths' in incoming()) || (('creditTenths' in existing()) ? incoming().creditTenths <= existing().creditTenths : incoming().creditTenths <= 150))
+            && (!('totalChatsUsed' in incoming()) || !('totalChatsUsed' in existing()) || incoming().totalChatsUsed >= existing().totalChatsUsed)
+            && (!('totalAppsBuilt' in incoming()) || !('totalAppsBuilt' in existing()) || incoming().totalAppsBuilt >= existing().totalAppsBuilt)
+          ) ||
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'creditTenths', 'isUnlimited',
+              'banUntil', 'banReason', 'totalChatsUsed', 'totalAppsBuilt', 'updatedAt'
+            ])
+          )
         );
       allow delete: if false;
 
@@ -96,8 +155,10 @@ service cloud.firestore {
         allow get: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
         allow list: if isValidId(userId)
           && isVerifiedUser()
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
+          && (
+            (isOwner(userId) && resource.data.ownerId == request.auth.uid) ||
+            isAdmin()
+          );
         allow create: if isValidId(userId)
           && isValidId(itemId)
           && isVerifiedUser()
@@ -122,6 +183,37 @@ service cloud.firestore {
           );
         allow delete: if isValidId(userId) && isValidId(itemId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
       }
+    }
+
+    match /paymentRequests/{requestId} {
+      allow get: if isValidId(requestId) && isVerifiedUser() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidPaymentRequestDoc(incoming())
+        && incoming().id == requestId
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && !('adminNote' in incoming())
+        && !('resolvedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update: if isValidId(requestId)
+        && isAdmin()
+        && isValidPaymentRequestDoc(incoming())
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().creditsAmount == existing().creditsAmount
+        && incoming().amountInr == existing().amountInr
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (!('resolvedAt' in incoming()) || incoming().resolvedAt == request.time)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'resolvedAt', 'updatedAt']);
+      allow delete: if false;
     }
   }
 }

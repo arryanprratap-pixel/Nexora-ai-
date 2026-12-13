@@ -29,6 +29,7 @@ import type {
   VideoFormatType,
   VideoResolution,
   VideoScene,
+  VideoStoryboard,
   VideoVisualStyle,
   VoiceName,
   YoutubeCategory,
@@ -271,19 +272,32 @@ export async function generateVeoVideo(
     style?: VideoVisualStyle;
     cameraOverride?: VideoCameraOverride;
     filmGrade?: string;
+    language?: AppLanguage;
+    videoSource?: 'auto' | 'meta_ai' | 'yt_ai';
     previousInteractionId?: string;
+    previousStoryboard?: VideoStoryboard | null;
     referenceImages?: Array<{ mimeType: string; dataBase64: string }>;
   },
   signal?: AbortSignal,
   options?: { skipCreditCharge?: boolean }
 ): Promise<{
-  videoBase64: string;
+  mode?: 'mp4' | 'storyboard';
+  provider?: string;
+  videoBase64?: string;
+  videoUrl?: string;
   mimeType: string;
   model: string;
   durationSeconds: number;
   aspectRatio: string;
   resolution: string;
   interactionId?: string | null;
+  storyboard?: VideoStoryboard;
+  externalLaunch?: {
+    metaAiUrl: string;
+    ytAiUrl: string;
+    googleVidsUrl: string;
+    zskyUrl: string;
+  };
 }> {
   if (options?.skipCreditCharge) {
     return postJson('/api/video/veo', params, signal);
@@ -325,69 +339,6 @@ export async function generateLumaVideo(
   });
 }
 
-async function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Failed converting image blob.'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-async function fetchPollinationsImageInBrowser(
-  url: string,
-  sceneTitle: string,
-  onWait?: (waitSec: number) => void,
-  signal?: AbortSignal
-): Promise<string> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const resp = await fetch(url, { mode: 'cors', signal });
-    if (resp.ok) {
-      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-      if (contentType.startsWith('image/')) {
-        const blob = await resp.blob();
-        if (blob.size >= 1024) {
-          return blobToDataUrl(blob);
-        }
-      }
-      throw new Error(`Pollinations.ai returned non-image response for "${sceneTitle}".`);
-    }
-
-    const hdrRetry = Number(resp.headers.get('retry-after') || '0');
-    let retrySec = Number.isFinite(hdrRetry) && hdrRetry > 0 ? hdrRetry : 0;
-    const bodyText = await resp.text().catch(() => '');
-    const m = bodyText.match(/Retry after\s+(\d+)s/i);
-    if (!retrySec && m) {
-      retrySec = Number(m[1]);
-    }
-
-    if ((resp.status === 402 || resp.status === 429 || resp.status === 503) && attempt < 2) {
-      const waitSec = Math.min(50, Math.max(4, retrySec > 0 ? retrySec + 1 : 12));
-      onWait?.(waitSec);
-      await new Promise<void>((resolve, reject) => {
-        const timer = window.setTimeout(() => {
-          signal?.removeEventListener('abort', onAbort);
-          resolve();
-        }, waitSec * 1000);
-        const onAbort = () => {
-          window.clearTimeout(timer);
-          reject(new DOMException('Aborted', 'AbortError'));
-        };
-        if (signal?.aborted) {
-          onAbort();
-        } else {
-          signal?.addEventListener('abort', onAbort, { once: true });
-        }
-      });
-      continue;
-    }
-
-    throw new Error(`Pollinations.ai failed for "${sceneTitle}" (HTTP ${resp.status}).`);
-  }
-
-  throw new Error(`Pollinations.ai queue busy for "${sceneTitle}". Please retry.`);
-}
-
 export async function generateVideoSceneImages(
   params: {
     aspectRatio: VideoAspectRatio;
@@ -401,52 +352,27 @@ export async function generateVideoSceneImages(
   images: Array<{ id: string; imageUrl: string; model: string }>;
   model: string;
 }> {
+  const total = params.scenes.length;
+  onProgress?.(0, total, `Generating ${total} AI scene frames (Gemini Flash Image / Flux)...`);
   const payload = await postJson<{
     images: Array<{
       id: string;
       imageUrl: string;
-      pollinationsUrl?: string;
       model: string;
     }>;
     model: string;
   }>('/api/video/scene-images', params, signal);
 
   const items = Array.isArray(payload.images) ? payload.images : [];
-  const total = items.length;
-  const resolved: Array<{ id: string; imageUrl: string; model: string }> = [];
-
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const sceneTitle = params.scenes[i]?.title || item.id;
-    if (item.imageUrl) {
-      resolved.push({ id: item.id, imageUrl: item.imageUrl, model: item.model });
-      onProgress?.(i + 1, total, `Pollinations.ai · Scene ${i + 1}/${total} ready`);
-      continue;
-    }
-    if (!item.pollinationsUrl || typeof window === 'undefined') {
-      throw new Error(`Pollinations.ai could not generate scene "${sceneTitle}".`);
-    }
-
-    onProgress?.(i, total, `Pollinations.ai · Rendering scene ${i + 1}/${total}...`);
-    const dataUrl = await fetchPollinationsImageInBrowser(
-      item.pollinationsUrl,
-      sceneTitle,
-      (waitSec) => {
-        onProgress?.(
-          i,
-          total,
-          `Pollinations.ai · Free queue cooldown (${waitSec}s) before scene ${i + 1}/${total}...`
-        );
-      },
-      signal
-    );
-    resolved.push({ id: item.id, imageUrl: dataUrl, model: item.model });
-    onProgress?.(i + 1, total, `Pollinations.ai · Scene ${i + 1}/${total} ready`);
-  }
+  onProgress?.(
+    items.length,
+    total,
+    `AI scene visuals ready (${payload.model || items[0]?.model || 'gemini-2.5-flash-image'})`
+  );
 
   return {
-    images: resolved,
-    model: payload.model || resolved[0]?.model || 'pollinations/sana',
+    images: items,
+    model: payload.model || items[0]?.model || 'gemini-2.5-flash-image',
   };
 }
 
@@ -1408,6 +1334,12 @@ export async function adminLoginOnServer(params: {
   return postJson('/api/admin/login', params);
 }
 
+export async function adminLoginWithFirebaseOnServer(
+  idToken: string
+): Promise<{ ok: boolean; adminId: string; token: string }> {
+  return postJson('/api/admin/login-firebase', { idToken });
+}
+
 export async function fetchAdminOverview(token: string): Promise<{
   users: import('../types/nexora').AccountCreditRecord[];
   paymentRequests: import('../types/nexora').PaymentRequestRecord[];
@@ -1461,7 +1393,11 @@ export async function fetchAdminOverview(token: string): Promise<{
 
 export async function adminSendCreditsOnServer(
   token: string,
-  params: { uid: string; credits: number }
+  params: {
+    uid: string;
+    credits: number;
+    userSeed?: Partial<import('../types/nexora').AccountCreditRecord>;
+  }
 ): Promise<{ ok: boolean; account: import('../types/nexora').AccountCreditRecord }> {
   const resp = await fetch('/api/admin/send-credits', {
     method: 'POST',
@@ -1496,7 +1432,11 @@ export async function adminSendCreditsOnServer(
 
 export async function adminDeductCreditsOnServer(
   token: string,
-  params: { uid: string; credits: number }
+  params: {
+    uid: string;
+    credits: number;
+    userSeed?: Partial<import('../types/nexora').AccountCreditRecord>;
+  }
 ): Promise<{
   ok: boolean;
   account: import('../types/nexora').AccountCreditRecord;
@@ -1544,7 +1484,13 @@ export async function adminDeductCreditsOnServer(
 export async function adminResolvePaymentOnServer(
   token: string,
   paymentId: string,
-  params: { action: 'approve' | 'reject'; creditsOverride?: number; adminNote?: string }
+  params: {
+    action: 'approve' | 'reject';
+    creditsOverride?: number;
+    adminNote?: string;
+    paymentSeed?: Partial<import('../types/nexora').PaymentRequestRecord>;
+    userSeed?: Partial<import('../types/nexora').AccountCreditRecord>;
+  }
 ): Promise<{
   ok: boolean;
   request: import('../types/nexora').PaymentRequestRecord;
@@ -1587,7 +1533,13 @@ export async function adminResolvePaymentOnServer(
 export async function adminSetUserBanOnServer(
   token: string,
   uid: string,
-  params: { unban?: boolean; permanent?: boolean; banUntil?: number | null; reason?: string }
+  params: {
+    unban?: boolean;
+    permanent?: boolean;
+    banUntil?: number | null;
+    reason?: string;
+    userSeed?: Partial<import('../types/nexora').AccountCreditRecord>;
+  }
 ): Promise<{
   ok: boolean;
   account: import('../types/nexora').AccountCreditRecord;
@@ -1626,7 +1578,8 @@ export async function adminSetUserBanOnServer(
 export async function adminSetUnlimitedOnServer(
   token: string,
   uid: string,
-  isUnlimited: boolean
+  isUnlimited: boolean,
+  userSeed?: Partial<import('../types/nexora').AccountCreditRecord>
 ): Promise<{
   ok: boolean;
   account: import('../types/nexora').AccountCreditRecord;
@@ -1637,7 +1590,7 @@ export async function adminSetUnlimitedOnServer(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ isUnlimited }),
+    body: JSON.stringify({ isUnlimited, ...(userSeed ? { userSeed } : {}) }),
   });
   const rawText = await resp.text().catch(() => '');
   let data: {

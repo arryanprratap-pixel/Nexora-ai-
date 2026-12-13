@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
 import { registerCreditAndAdminRoutes } from '../../serverLedger';
+import { app as serverApp } from '../../serverApp';
 import {
   DEFAULT_ELEVENLABS_VOICE_ID,
   ELEVENLABS_PRESET_VOICES,
@@ -98,6 +99,10 @@ import {
   splitHtmlIntoModularFiles,
 } from './projectFileTree';
 import {
+  FREE_AI_TOOLS,
+  getFreeAiToolsByCategory,
+} from './freeAiTools';
+import {
   evaluateSafeMathExpression,
   generateNexoraChatReply,
 } from './nexoraChatbot';
@@ -144,7 +149,19 @@ import {
   synthesizeLocalVideoStoryboard,
 } from './localVideoDirector';
 import { extractDirectTypedCode } from './directCodeRunner';
-import type { VideoScene, VideoStoryboard } from '../types/nexora';
+import {
+  computeAdminOverviewStats,
+  isGuestAccountRecord,
+  isVerifiedAdminEmail,
+  mergeAdminPaymentRequests,
+  mergeAdminUsers,
+} from './adminSync';
+import type {
+  AccountCreditRecord,
+  PaymentRequestRecord,
+  VideoScene,
+  VideoStoryboard,
+} from '../types/nexora';
 
 function makeMockScene(overrides: Partial<VideoScene> = {}): VideoScene {
   return {
@@ -2830,4 +2847,448 @@ test('sanitizeGeneratedScenes and local director preserve imagePrompt & imageUrl
   });
   assert.ok(deck.scenes.every((s) => typeof s.imagePrompt === 'string' && s.imagePrompt.length > 20));
 });
+
+test('POST /api/video/scene-images sends Bearer auth to gen.pollinations.ai?model=flux and falls back cleanly to editorial SVG on missing key or HTTP 402', async () => {
+  const server = http.createServer(serverApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const origGeminiKey = process.env.GEMINI_API_KEY;
+  const origPollinationsKey = process.env.POLLINATIONS_API_KEY;
+  const origFetch = globalThis.fetch;
+
+  try {
+    // 1. Missing GEMINI_API_KEY & POLLINATIONS_API_KEY -> clean editorial SVG fallback (9:16)
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.POLLINATIONS_API_KEY;
+
+    const noKeyRes = await origFetch(`${baseUrl}/api/video/scene-images`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aspectRatio: '9:16',
+        style: 'Cinematic 3D',
+        videoType: 'shorts',
+        scenes: [
+          { id: 'sc_ocean', title: 'Ocean Reef', prompt: 'Deep Pacific ocean reef and coral' },
+          { id: 'sc_space', title: 'Orbit Launch', prompt: 'Rocket launch into deep space nebula' },
+        ],
+      }),
+    });
+    assert.equal(noKeyRes.status, 200);
+    const noKeyData = (await noKeyRes.json()) as {
+      images: Array<{ id: string; imageUrl: string; model: string }>;
+      model: string;
+    };
+    assert.equal(noKeyData.images.length, 2);
+    assert.equal(noKeyData.images[0].model, 'editorial-svg-fallback');
+    assert.ok(noKeyData.images[0].imageUrl.startsWith('data:image/svg+xml;base64,'));
+    const decodedSvg = Buffer.from(
+      noKeyData.images[0].imageUrl.replace('data:image/svg+xml;base64,', ''),
+      'base64'
+    ).toString('utf8');
+    assert.ok(decodedSvg.includes('viewBox="0 0 720 1280"'));
+
+    // 2. POLLINATIONS_API_KEY present + gen.pollinations.ai returns HTTP 402 -> verifies URL/header & clean SVG fallback
+    process.env.POLLINATIONS_API_KEY = 'pk_test_123';
+    const capturedCalls: Array<{ url: string; auth: string | null }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.startsWith(baseUrl)) {
+        return origFetch(input, init);
+      }
+      const headers = new Headers(init?.headers);
+      capturedCalls.push({ url: urlStr, auth: headers.get('Authorization') });
+      return new Response(JSON.stringify({ error: 'Payment required' }), { status: 402 });
+    }) as typeof fetch;
+
+    const paywallRes = await origFetch(`${baseUrl}/api/video/scene-images`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aspectRatio: '16:9',
+        style: 'Realistic 3D',
+        videoType: 'presentation_slideshow',
+        scenes: [
+          { id: 'slide_1', title: 'Startup KPIs', prompt: 'AI climate analytics roadmap growth chart' },
+        ],
+      }),
+    });
+    assert.equal(paywallRes.status, 200);
+    const paywallData = (await paywallRes.json()) as {
+      images: Array<{ id: string; imageUrl: string; model: string }>;
+    };
+    assert.equal(capturedCalls.length, 1);
+    assert.ok(capturedCalls[0].url.startsWith('https://gen.pollinations.ai/image/'));
+    assert.ok(capturedCalls[0].url.includes('model=flux'));
+    assert.equal(capturedCalls[0].auth, 'Bearer pk_test_123');
+    assert.equal(paywallData.images[0].model, 'editorial-svg-fallback');
+    assert.ok(paywallData.images[0].imageUrl.startsWith('data:image/svg+xml;base64,'));
+
+    // 3. POLLINATIONS_API_KEY valid image response -> returns data:image/png;base64 with model pollinations/flux
+    const fakePng = Buffer.alloc(1500, 0x89);
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.startsWith(baseUrl)) {
+        return origFetch(input, init);
+      }
+      return new Response(fakePng, {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      });
+    }) as typeof fetch;
+
+    const okFluxRes = await origFetch(`${baseUrl}/api/video/scene-images`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aspectRatio: '9:16',
+        style: 'Cinematic 3D',
+        videoType: 'shorts',
+        scenes: [{ id: 'flux_1', title: 'Espresso', prompt: 'Luxury espresso crema shot' }],
+      }),
+    });
+    assert.equal(okFluxRes.status, 200);
+    const okFluxData = (await okFluxRes.json()) as {
+      images: Array<{ id: string; imageUrl: string; model: string }>;
+      model: string;
+    };
+    assert.equal(okFluxData.model, 'pollinations/flux');
+    assert.ok(okFluxData.images[0].imageUrl.startsWith('data:image/png;base64,'));
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = origGeminiKey;
+    if (origPollinationsKey === undefined) delete process.env.POLLINATIONS_API_KEY;
+    else process.env.POLLINATIONS_API_KEY = origPollinationsKey;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('mergeAdminUsers, mergeAdminPaymentRequests, and computeAdminOverviewStats combine Cloud Firestore and server accounts cleanly', () => {
+  assert.equal(isVerifiedAdminEmail('arryanprratap@gmail.com', true), true);
+  assert.equal(isVerifiedAdminEmail('arryanprratap@gmail.com', false), false);
+  assert.equal(isVerifiedAdminEmail('other@gmail.com', true), false);
+
+  const serverUsers: AccountCreditRecord[] = [
+    {
+      uid: 'guest_abc123',
+      email: 'guest@nexora.local',
+      displayName: 'Guest Creator',
+      creditTenths: 100,
+      banUntil: null,
+      totalChatsUsed: 2,
+      totalAppsBuilt: 0,
+      createdAt: 1000,
+      updatedAt: 2000,
+    },
+    {
+      uid: 'u_shared',
+      email: 'u_shared@nexora.user',
+      displayName: 'NEXORA Creator',
+      creditTenths: 150,
+      banUntil: null,
+      totalChatsUsed: 1,
+      totalAppsBuilt: 1,
+      createdAt: 1000,
+      updatedAt: 3000,
+    },
+  ];
+
+  const cloudUsers: AccountCreditRecord[] = [
+    {
+      uid: 'u_shared',
+      email: 'alice@example.com',
+      displayName: 'Alice Verma',
+      photoURL: 'https://example.com/alice.png',
+      creditTenths: 450,
+      isUnlimited: false,
+      banUntil: null,
+      totalChatsUsed: 5,
+      totalAppsBuilt: 0,
+      createdAt: 900,
+      updatedAt: 5000,
+    },
+    {
+      uid: 'u_cloud_only',
+      email: 'bob@example.com',
+      displayName: 'Bob Sharma',
+      creditTenths: 200,
+      banUntil: -1,
+      banReason: 'Test ban',
+      totalChatsUsed: 0,
+      totalAppsBuilt: 0,
+      createdAt: 1500,
+      updatedAt: 4000,
+    },
+  ];
+
+  const merged = mergeAdminUsers(serverUsers, cloudUsers);
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0].uid, 'u_shared');
+  assert.equal(merged[0].email, 'alice@example.com');
+  assert.equal(merged[0].displayName, 'Alice Verma');
+  assert.equal(merged[0].creditTenths, 450);
+  assert.equal(merged[0].totalChatsUsed, 5);
+  assert.equal(merged[0].totalAppsBuilt, 1);
+
+  assert.equal(isGuestAccountRecord(merged[2]), true);
+  assert.equal(isGuestAccountRecord(merged[1]), false);
+
+  const serverPayments: PaymentRequestRecord[] = [
+    {
+      id: 'pay_1',
+      uid: 'u_shared',
+      email: 'alice@example.com',
+      displayName: 'Alice Verma',
+      creditsAmount: 50,
+      amountInr: 10,
+      confirmationId: 'UTR111',
+      status: 'pending',
+      createdAt: 1000,
+    },
+  ];
+  const cloudPayments: PaymentRequestRecord[] = [
+    {
+      id: 'pay_1',
+      uid: 'u_shared',
+      email: 'alice@example.com',
+      displayName: 'Alice Verma',
+      creditsAmount: 50,
+      amountInr: 10,
+      confirmationId: 'UTR111',
+      status: 'approved',
+      createdAt: 1000,
+      resolvedAt: 2000,
+    },
+    {
+      id: 'pay_2',
+      uid: 'u_cloud_only',
+      email: 'bob@example.com',
+      displayName: 'Bob Sharma',
+      creditsAmount: 10,
+      amountInr: 2,
+      confirmationId: '',
+      status: 'pending',
+      createdAt: 3000,
+    },
+  ];
+
+  const mergedPayments = mergeAdminPaymentRequests(serverPayments, cloudPayments);
+  assert.equal(mergedPayments.length, 2);
+  assert.equal(mergedPayments[0].id, 'pay_2');
+  assert.equal(mergedPayments[1].status, 'approved');
+
+  const stats = computeAdminOverviewStats(merged, mergedPayments);
+  assert.equal(stats.totalUsers, 3);
+  assert.equal(stats.pendingPayments, 1);
+  assert.equal(stats.bannedUsers, 1);
+  assert.equal(stats.totalCreditsInSystem, 75);
+});
+
+test('Admin routes preserve userSeed/paymentSeed for Cloud Firestore users and reject unverified Firebase login', async () => {
+  const origAdminPassword = process.env.ADMIN_PASSWORD;
+  process.env.ADMIN_PASSWORD = 'TestAdminPassword_123!';
+
+  const app = express();
+  app.use(express.json());
+  registerCreditAndAdminRoutes(app);
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const fbBad = await fetch(`${baseUrl}/api/admin/login-firebase`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: 'bad.token.value' }),
+    });
+    assert.ok(fbBad.status === 401 || fbBad.status === 403);
+
+    const loginRes = await fetch(`${baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: process.env.ADMIN_ID || 'Aryan', password: 'TestAdminPassword_123!' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const { token } = (await loginRes.json()) as { token: string };
+    assert.ok(token);
+
+    const cloudUid = `cloud_user_${Date.now()}`;
+    const sendRes = await fetch(`${baseUrl}/api/admin/send-credits`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        uid: cloudUid,
+        credits: 25,
+        userSeed: {
+          email: 'cloudtester@example.com',
+          displayName: 'Cloud Tester',
+          creditTenths: 150,
+        },
+      }),
+    });
+    assert.equal(sendRes.status, 200);
+    const sendData = (await sendRes.json()) as { account: AccountCreditRecord };
+    assert.equal(sendData.account.email, 'cloudtester@example.com');
+    assert.equal(sendData.account.displayName, 'Cloud Tester');
+    assert.equal(sendData.account.creditTenths, 400);
+
+    const cloudPayId = `pay_cloud_${Date.now()}`;
+    const resolveRes = await fetch(`${baseUrl}/api/admin/payments/${cloudPayId}/resolve`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        action: 'approve',
+        paymentSeed: {
+          uid: cloudUid,
+          email: 'cloudtester@example.com',
+          displayName: 'Cloud Tester',
+          creditsAmount: 10,
+          confirmationId: 'UTR999',
+        },
+      }),
+    });
+    assert.equal(resolveRes.status, 200);
+    const resolveData = (await resolveRes.json()) as {
+      request: PaymentRequestRecord;
+      account: AccountCreditRecord;
+    };
+    assert.equal(resolveData.request.status, 'approved');
+    assert.equal(resolveData.account.creditTenths, 500);
+  } finally {
+    if (origAdminPassword === undefined) delete process.env.ADMIN_PASSWORD;
+    else process.env.ADMIN_PASSWORD = origAdminPassword;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('FREE_AI_TOOLS includes Google Vids, ZSky AI, Meta AI, and YT AI with exact categories and URLs', () => {
+  const videoTools = getFreeAiToolsByCategory('video');
+  const appTools = getFreeAiToolsByCategory('app');
+
+  const vids = FREE_AI_TOOLS.find((t) => t.id === 'google_vids');
+  const zsky = FREE_AI_TOOLS.find((t) => t.id === 'zsky_ai');
+  const meta = FREE_AI_TOOLS.find((t) => t.id === 'meta_ai');
+  const yt = FREE_AI_TOOLS.find((t) => t.id === 'yt_ai');
+
+  assert.equal(vids?.url, 'https://docs.google.com/videos/u/0');
+  assert.equal(zsky?.url, 'https://zsky.ai/');
+  assert.equal(meta?.url, 'https://www.meta.ai/');
+  assert.equal(yt?.url, 'https://studio.youtube.com/');
+
+  assert.ok(videoTools.some((t) => t.id === 'meta_ai'));
+  assert.ok(videoTools.some((t) => t.id === 'yt_ai'));
+  assert.ok(videoTools.some((t) => t.id === 'google_vids'));
+  assert.ok(videoTools.some((t) => t.id === 'zsky_ai'));
+
+  assert.ok(appTools.some((t) => t.id === 'google_vids'));
+  assert.ok(appTools.some((t) => t.id === 'zsky_ai'));
+  assert.ok(appTools.some((t) => t.id === 'meta_ai'));
+});
+
+test('/api/video/veo routes to Meta AI & YT AI with zero paid Gemini billing errors and supports extension', async () => {
+  const origGeminiKey = process.env.GEMINI_API_KEY;
+  const origPollinationsKey = process.env.POLLINATIONS_API_KEY;
+  const origHfToken = process.env.HF_TOKEN;
+  const origOpenRouterKey = process.env.OPENROUTER_API_KEY;
+  const origTogetherKey = process.env.TOGETHER_API_KEY;
+
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.POLLINATIONS_API_KEY;
+  delete process.env.HF_TOKEN;
+  delete process.env.OPENROUTER_API_KEY;
+  delete process.env.TOGETHER_API_KEY;
+
+  const server = http.createServer(serverApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // 1. YT AI 9:16 Shorts generation without any paid Gemini key
+    const ytRes = await fetch(`${baseUrl}/api/video/veo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Create a viral 9:16 tech gadget showcase video',
+        durationSeconds: 30,
+        aspectRatio: '9:16',
+        resolution: '720p',
+        style: 'Cinematic 3D',
+        videoSource: 'yt_ai',
+      }),
+    });
+    assert.equal(ytRes.status, 200);
+    const ytData = (await ytRes.json()) as {
+      mode: string;
+      provider: string;
+      model: string;
+      interactionId: string;
+      aspectRatio: string;
+      storyboard: {
+        id: string;
+        totalDurationSeconds: number;
+        scenes: Array<{ id: string; title: string; imageUrl?: string }>;
+      };
+      externalLaunch?: { metaAiUrl: string; ytAiUrl: string; googleVidsUrl: string; zskyUrl: string };
+    };
+    assert.equal(ytData.mode, 'storyboard');
+    assert.equal(ytData.provider, 'yt_ai');
+    assert.equal(ytData.aspectRatio, '9:16');
+    assert.ok(ytData.model.includes('YT AI'));
+    assert.ok(ytData.storyboard.scenes.length >= 2);
+    assert.ok(
+      ytData.storyboard.scenes.every((s) => Boolean(s.imageUrl?.startsWith('data:image/svg+xml;base64,')))
+    );
+    assert.equal(ytData.externalLaunch?.googleVidsUrl, 'https://docs.google.com/videos/u/0');
+    assert.equal(ytData.externalLaunch?.zskyUrl, 'https://zsky.ai/');
+
+    // 2. Meta AI extension appends an additional scene cleanly
+    const extRes = await fetch(`${baseUrl}/api/video/veo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Orbit hero product shot with neon mist',
+        durationSeconds: 15,
+        aspectRatio: '9:16',
+        videoSource: 'meta_ai',
+        previousInteractionId: ytData.interactionId,
+        previousStoryboard: ytData.storyboard,
+      }),
+    });
+    assert.equal(extRes.status, 200);
+    const extData = (await extRes.json()) as {
+      storyboard: { scenes: Array<{ id: string; imageUrl?: string }> };
+    };
+    assert.equal(extData.storyboard.scenes.length, ytData.storyboard.scenes.length + 1);
+    assert.ok(extData.storyboard.scenes[extData.storyboard.scenes.length - 1].imageUrl);
+  } finally {
+    if (origGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = origGeminiKey;
+    if (origPollinationsKey === undefined) delete process.env.POLLINATIONS_API_KEY;
+    else process.env.POLLINATIONS_API_KEY = origPollinationsKey;
+    if (origHfToken === undefined) delete process.env.HF_TOKEN;
+    else process.env.HF_TOKEN = origHfToken;
+    if (origOpenRouterKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = origOpenRouterKey;
+    if (origTogetherKey === undefined) delete process.env.TOGETHER_API_KEY;
+    else process.env.TOGETHER_API_KEY = origTogetherKey;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+
+
 

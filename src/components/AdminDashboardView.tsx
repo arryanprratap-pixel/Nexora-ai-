@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Ban,
   Check,
+  Cloud,
   Coins,
   Lock,
   LogOut,
@@ -15,14 +17,29 @@ import {
   X,
 } from 'lucide-react';
 import {
+  adminResolvePaymentInFirestore,
+  adminUpsertUserInFirestore,
+  fetchAllPaymentRequestsFromFirestore,
+  fetchAllUsersFromFirestore,
+  signInWithGoogle,
+} from '../firebase';
+import {
   adminDeductCreditsOnServer,
   adminLoginOnServer,
+  adminLoginWithFirebaseOnServer,
   adminResolvePaymentOnServer,
   adminSendCreditsOnServer,
   adminSetUnlimitedOnServer,
   adminSetUserBanOnServer,
   fetchAdminOverview,
 } from '../utils/apiClient';
+import {
+  computeAdminOverviewStats,
+  isGuestAccountRecord,
+  isVerifiedAdminEmail,
+  mergeAdminPaymentRequests,
+  mergeAdminUsers,
+} from '../utils/adminSync';
 import {
   formatBanStatusLabel,
   formatCreditBalanceLabel,
@@ -33,9 +50,19 @@ import type {
   PaymentRequestRecord,
 } from '../types/nexora';
 
-export const AdminDashboardView: React.FC = () => {
+interface AdminDashboardViewProps {
+  firebaseUser?: User | null;
+}
+
+type UserFilterTab = 'all' | 'registered' | 'guests' | 'suspended';
+
+export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
+  firebaseUser = null,
+}) => {
   // Token kept strictly in component memory (never localStorage)
   const [adminToken, setAdminToken] = useState<string>('');
+  const [adminLabel, setAdminLabel] = useState<string>('Aryan');
+  const [lockedManually, setLockedManually] = useState(false);
   const [adminIdInput, setAdminIdInput] = useState('Aryan');
   const [passwordInput, setPasswordInput] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
@@ -50,9 +77,12 @@ export const AdminDashboardView: React.FC = () => {
     totalCreditsInSystem: 0,
   });
   const [loading, setLoading] = useState(false);
+  const [cloudSynced, setCloudSynced] = useState(false);
+  const [cloudWarning, setCloudWarning] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
+  const [userFilter, setUserFilter] = useState<UserFilterTab>('all');
 
   // Per-user quick send credits state
   const [creditInputs, setCreditInputs] = useState<Record<string, string>>({});
@@ -69,31 +99,108 @@ export const AdminDashboardView: React.FC = () => {
   });
   const [banReason, setBanReason] = useState('');
 
-  const loadOverview = useCallback(async (token: string) => {
-    if (!token) return;
-    setLoading(true);
-    setActionError(null);
-    try {
-      const res = await fetchAdminOverview(token);
-      setUsers(res.users);
-      setPayments(res.paymentRequests);
-      setStats(res.stats);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to load admin overview.';
-      setActionError(msg);
-      if (/expired|authentication/i.test(msg)) {
-        setAdminToken('');
+  const isFirebaseAdmin = isVerifiedAdminEmail(
+    firebaseUser?.email,
+    firebaseUser?.emailVerified
+  );
+
+  const loadOverview = useCallback(
+    async (token: string) => {
+      if (!token) return;
+      setLoading(true);
+      setActionError(null);
+      setCloudWarning(null);
+      try {
+        const serverPromise = fetchAdminOverview(token);
+        let cloudUsers: AccountCreditRecord[] = [];
+        let cloudPayments: PaymentRequestRecord[] = [];
+        let cloudOk = false;
+
+        if (isFirebaseAdmin && firebaseUser) {
+          const [uRes, pRes] = await Promise.allSettled([
+            fetchAllUsersFromFirestore(firebaseUser),
+            fetchAllPaymentRequestsFromFirestore(firebaseUser),
+          ]);
+          if (uRes.status === 'fulfilled') {
+            cloudUsers = uRes.value;
+            cloudOk = true;
+          } else {
+            setCloudWarning(
+              'Could not read Cloud Firestore users yet. Showing server ledger users.'
+            );
+          }
+          if (pRes.status === 'fulfilled') {
+            cloudPayments = pRes.value;
+          } else if (uRes.status === 'fulfilled') {
+            setCloudWarning(
+              'Could not read Cloud Firestore payment requests yet.'
+            );
+          }
+        }
+
+        const serverRes = await serverPromise;
+        const mergedUsers = mergeAdminUsers(serverRes.users, cloudUsers);
+        const mergedPayments = mergeAdminPaymentRequests(
+          serverRes.paymentRequests,
+          cloudPayments
+        );
+
+        setCloudSynced(cloudOk);
+        setUsers(mergedUsers);
+        setPayments(mergedPayments);
+        setStats(computeAdminOverviewStats(mergedUsers, mergedPayments));
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Failed to load admin overview.';
+        setActionError(msg);
+        if (/expired|authentication/i.test(msg)) {
+          setAdminToken('');
+        }
+      } finally {
+        setLoading(false);
       }
+    },
+    [firebaseUser, isFirebaseAdmin]
+  );
+
+  const unlockWithFirebaseUser = useCallback(async (user: User) => {
+    setLoginBusy(true);
+    setLoginError(null);
+    try {
+      const idToken = await user.getIdToken(true);
+      const res = await adminLoginWithFirebaseOnServer(idToken);
+      setLockedManually(false);
+      setAdminLabel(res.adminId || user.email || 'Admin');
+      setAdminToken(res.token);
+    } catch (err) {
+      setLoginError(
+        err instanceof Error
+          ? err.message
+          : 'Could not unlock Admin Console with Google account.'
+      );
     } finally {
-      setLoading(false);
+      setLoginBusy(false);
     }
   }, []);
+
+  // Automatically unlock Admin Console when signed in as verified Admin Google account
+  useEffect(() => {
+    if (isFirebaseAdmin && firebaseUser && !adminToken && !lockedManually) {
+      void unlockWithFirebaseUser(firebaseUser);
+    }
+  }, [
+    isFirebaseAdmin,
+    firebaseUser,
+    adminToken,
+    lockedManually,
+    unlockWithFirebaseUser,
+  ]);
 
   useEffect(() => {
     if (adminToken) {
       void loadOverview(adminToken);
     }
-  }, [adminToken, loadOverview]);
+  }, [adminToken, isFirebaseAdmin, loadOverview]);
 
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,13 +211,75 @@ export const AdminDashboardView: React.FC = () => {
         id: adminIdInput.trim(),
         password: passwordInput,
       });
+      setLockedManually(false);
+      setAdminLabel(res.adminId || adminIdInput.trim());
       setAdminToken(res.token);
       setPasswordInput('');
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Invalid Admin ID or Password.');
+      setLoginError(
+        err instanceof Error ? err.message : 'Invalid Admin ID or Password.'
+      );
     } finally {
       setLoginBusy(false);
     }
+  };
+
+  const handleGoogleAdminConnect = async () => {
+    setLoginBusy(true);
+    setLoginError(null);
+    setActionError(null);
+    try {
+      const user =
+        isFirebaseAdmin && firebaseUser ? firebaseUser : await signInWithGoogle();
+      if (!isVerifiedAdminEmail(user.email, user.emailVerified)) {
+        setLoginError(
+          `Signed in as ${user.email || 'another account'}. Cloud Admin access requires arryanprratap@gmail.com.`
+        );
+        return;
+      }
+      if (!adminToken) {
+        await unlockWithFirebaseUser(user);
+      } else {
+        await loadOverview(adminToken);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Google Admin sign-in failed.';
+      if (adminToken) {
+        setActionError(msg);
+      } else {
+        setLoginError(msg);
+      }
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const findUserSeed = (uid: string): Partial<AccountCreditRecord> | undefined => {
+    const u = users.find((item) => item.uid === uid);
+    if (!u) return undefined;
+    return {
+      email: u.email,
+      displayName: u.displayName,
+      photoURL: u.photoURL,
+      creditTenths: u.creditTenths,
+      isUnlimited: u.isUnlimited,
+      banUntil: u.banUntil,
+      banReason: u.banReason,
+      totalChatsUsed: u.totalChatsUsed,
+      totalAppsBuilt: u.totalAppsBuilt,
+    };
+  };
+
+  const syncAccountToCloud = async (account: AccountCreditRecord | null) => {
+    if (!account || !isFirebaseAdmin || !firebaseUser) return;
+    await adminUpsertUserInFirestore(firebaseUser, account).catch((err) => {
+      setCloudWarning(
+        err instanceof Error
+          ? `Server updated, but Cloud Firestore sync failed: ${err.message}`
+          : 'Server updated, but Cloud Firestore sync failed.'
+      );
+    });
   };
 
   const handleSendCredits = async (uid: string, amountOverride?: number) => {
@@ -122,12 +291,21 @@ export const AdminDashboardView: React.FC = () => {
     setActionError(null);
     setActionNotice(null);
     try {
-      const res = await adminSendCreditsOnServer(adminToken, { uid, credits: raw });
-      setActionNotice(`Sent ${raw} credits to ${res.account.displayName} (${res.account.email}).`);
+      const res = await adminSendCreditsOnServer(adminToken, {
+        uid,
+        credits: raw,
+        userSeed: findUserSeed(uid),
+      });
+      await syncAccountToCloud(res.account);
+      setActionNotice(
+        `Sent ${raw} credits to ${res.account.displayName} (${res.account.email}).`
+      );
       setCreditInputs((prev) => ({ ...prev, [uid]: '' }));
       await loadOverview(adminToken);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not send credits.');
+      setActionError(
+        err instanceof Error ? err.message : 'Could not send credits.'
+      );
     }
   };
 
@@ -140,14 +318,21 @@ export const AdminDashboardView: React.FC = () => {
     setActionError(null);
     setActionNotice(null);
     try {
-      const res = await adminDeductCreditsOnServer(adminToken, { uid, credits: raw });
+      const res = await adminDeductCreditsOnServer(adminToken, {
+        uid,
+        credits: raw,
+        userSeed: findUserSeed(uid),
+      });
+      await syncAccountToCloud(res.account);
       setActionNotice(
         `Deducted ${res.deductedCredits} credits from ${res.account.displayName} (${res.account.email}).`
       );
       setCreditInputs((prev) => ({ ...prev, [uid]: '' }));
       await loadOverview(adminToken);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not deduct credits.');
+      setActionError(
+        err instanceof Error ? err.message : 'Could not deduct credits.'
+      );
     }
   };
 
@@ -158,7 +343,19 @@ export const AdminDashboardView: React.FC = () => {
     setActionError(null);
     setActionNotice(null);
     try {
-      await adminResolvePaymentOnServer(adminToken, payment.id, { action });
+      const res = await adminResolvePaymentOnServer(adminToken, payment.id, {
+        action,
+        paymentSeed: payment,
+        userSeed: findUserSeed(payment.uid),
+      });
+      if (isFirebaseAdmin && firebaseUser) {
+        await Promise.all([
+          adminResolvePaymentInFirestore(firebaseUser, payment, action).catch(
+            () => {}
+          ),
+          syncAccountToCloud(res.account),
+        ]);
+      }
       setActionNotice(
         action === 'approve'
           ? `Approved ₹${payment.amountInr} payment & sent ${payment.creditsAmount} credits to ${payment.displayName}.`
@@ -166,7 +363,11 @@ export const AdminDashboardView: React.FC = () => {
       );
       await loadOverview(adminToken);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to process payment request.');
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to process payment request.'
+      );
     }
   };
 
@@ -176,11 +377,14 @@ export const AdminDashboardView: React.FC = () => {
     setActionError(null);
     setActionNotice(null);
     try {
+      let updatedAccount: AccountCreditRecord;
       if (banMode === 'permanent') {
-        await adminSetUserBanOnServer(adminToken, banTarget.uid, {
+        const res = await adminSetUserBanOnServer(adminToken, banTarget.uid, {
           permanent: true,
           reason: banReason.trim() || 'Suspended by Admin',
+          userSeed: findUserSeed(banTarget.uid),
         });
+        updatedAccount = res.account;
         setActionNotice(`Permanently banned ${banTarget.displayName}.`);
       } else {
         const untilMs = new Date(banDateTime).getTime();
@@ -188,19 +392,24 @@ export const AdminDashboardView: React.FC = () => {
           setActionError('Choose a valid future date and time.');
           return;
         }
-        await adminSetUserBanOnServer(adminToken, banTarget.uid, {
+        const res = await adminSetUserBanOnServer(adminToken, banTarget.uid, {
           banUntil: untilMs,
           reason: banReason.trim() || 'Suspended by Admin',
+          userSeed: findUserSeed(banTarget.uid),
         });
+        updatedAccount = res.account;
         setActionNotice(
           `Suspended ${banTarget.displayName} until ${new Date(untilMs).toLocaleString()}.`
         );
       }
+      await syncAccountToCloud(updatedAccount);
       setBanTarget(null);
       setBanReason('');
       await loadOverview(adminToken);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not apply suspension.');
+      setActionError(
+        err instanceof Error ? err.message : 'Could not apply suspension.'
+      );
     }
   };
 
@@ -208,11 +417,17 @@ export const AdminDashboardView: React.FC = () => {
     setActionError(null);
     setActionNotice(null);
     try {
-      await adminSetUserBanOnServer(adminToken, user.uid, { unban: true });
+      const res = await adminSetUserBanOnServer(adminToken, user.uid, {
+        unban: true,
+        userSeed: findUserSeed(user.uid),
+      });
+      await syncAccountToCloud(res.account);
       setActionNotice(`Lifted suspension for ${user.displayName}.`);
       await loadOverview(adminToken);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to unban user.');
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to unban user.'
+      );
     }
   };
 
@@ -221,7 +436,13 @@ export const AdminDashboardView: React.FC = () => {
     setActionNotice(null);
     const nextUnlimited = !user.isUnlimited;
     try {
-      await adminSetUnlimitedOnServer(adminToken, user.uid, nextUnlimited);
+      const res = await adminSetUnlimitedOnServer(
+        adminToken,
+        user.uid,
+        nextUnlimited,
+        findUserSeed(user.uid)
+      );
+      await syncAccountToCloud(res.account);
       setActionNotice(
         nextUnlimited
           ? `Granted Unlimited Credits to ${user.displayName} (${user.email}).`
@@ -230,21 +451,46 @@ export const AdminDashboardView: React.FC = () => {
       await loadOverview(adminToken);
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : 'Failed to update unlimited credit status.'
+        err instanceof Error
+          ? err.message
+          : 'Failed to update unlimited credit status.'
       );
     }
   };
 
+  const userCounts = useMemo(() => {
+    let registered = 0;
+    let guests = 0;
+    let suspended = 0;
+    for (const u of users) {
+      if (isGuestAccountRecord(u)) guests += 1;
+      else registered += 1;
+      if (isAccountCurrentlyBanned(u.banUntil)) suspended += 1;
+    }
+    return {
+      all: users.length,
+      registered,
+      guests,
+      suspended,
+    };
+  }, [users]);
+
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
-    if (!q) return users;
-    return users.filter(
-      (u) =>
+    return users.filter((u) => {
+      if (userFilter === 'registered' && isGuestAccountRecord(u)) return false;
+      if (userFilter === 'guests' && !isGuestAccountRecord(u)) return false;
+      if (userFilter === 'suspended' && !isAccountCurrentlyBanned(u.banUntil)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         u.displayName.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
         u.uid.toLowerCase().includes(q)
-    );
-  }, [users, userSearch]);
+      );
+    });
+  }, [users, userSearch, userFilter]);
 
   if (!adminToken) {
     return (
@@ -259,7 +505,7 @@ export const AdminDashboardView: React.FC = () => {
                 NEXORA Admin Console
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Direct Admin access (no Firebase sign-in required).
+                Sign in with Google Admin to sync all Cloud users, or use Admin ID &amp; password.
               </p>
             </div>
           </div>
@@ -270,7 +516,29 @@ export const AdminDashboardView: React.FC = () => {
             </div>
           )}
 
-          <form onSubmit={handleAdminLogin} className="mt-5 space-y-4">
+          <div className="mt-5">
+            <button
+              type="button"
+              disabled={loginBusy}
+              onClick={() => void handleGoogleAdminConnect()}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2.5 text-xs font-semibold text-cyan-800 transition-colors hover:bg-cyan-500/20 disabled:opacity-60 dark:text-cyan-300"
+            >
+              <Cloud className="h-4 w-4 shrink-0" />
+              <span>
+                {isFirebaseAdmin && firebaseUser
+                  ? `Unlock as ${firebaseUser.email}`
+                  : 'Sign in with Google Admin (Cloud Sync)'}
+              </span>
+            </button>
+          </div>
+
+          <div className="my-4 flex items-center gap-3 text-[11px] uppercase tracking-wider text-slate-400">
+            <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+            <span>or Admin credentials</span>
+            <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+          </div>
+
+          <form onSubmit={handleAdminLogin} className="space-y-4">
             <div>
               <label
                 htmlFor="admin-id-input"
@@ -329,12 +597,18 @@ export const AdminDashboardView: React.FC = () => {
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
           <div>
-            <h1 className="flex items-center gap-2 font-display text-2xl font-bold text-slate-900 dark:text-white">
+            <h1 className="flex flex-wrap items-center gap-2 font-display text-2xl font-bold text-slate-900 dark:text-white">
               <ShieldCheck className="h-6 w-6 text-indigo-500 dark:text-cyan-400" />
-              <span>Admin Dashboard · {adminIdInput}</span>
+              <span>Admin Dashboard · {adminLabel}</span>
+              {cloudSynced && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <Cloud className="h-3.5 w-3.5" />
+                  Cloud + Server Synced
+                </span>
+              )}
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Approve QR payment confirmations, send or deduct user credits, and manage account suspensions until any date.
+              Approve QR payment confirmations, send or deduct user credits, grant Unlimited access, and manage account suspensions across every user.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -349,7 +623,10 @@ export const AdminDashboardView: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setAdminToken('')}
+              onClick={() => {
+                setLockedManually(true);
+                setAdminToken('');
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-500/15 dark:text-red-400 whitespace-nowrap"
             >
               <LogOut className="h-3.5 w-3.5" />
@@ -357,6 +634,34 @@ export const AdminDashboardView: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {!isFirebaseAdmin && (
+          <div className="flex flex-col gap-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5 text-xs text-cyan-900 dark:text-cyan-200">
+              <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400" />
+              <div>
+                <p className="font-semibold">Connect Google Admin for All Cloud Users</p>
+                <p className="mt-0.5 opacity-90">
+                  Currently showing local server accounts only. Sign in with <strong>arryanprratap@gmail.com</strong> to load every Cloud Firestore user and cross-device payment request.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={loginBusy}
+              onClick={() => void handleGoogleAdminConnect()}
+              className="shrink-0 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-60 whitespace-nowrap"
+            >
+              Connect Google Admin
+            </button>
+          </div>
+        )}
+
+        {cloudWarning && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
+            {cloudWarning}
+          </div>
+        )}
 
         {/* KPI Cards */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -497,6 +802,30 @@ export const AdminDashboardView: React.FC = () => {
             </div>
           </div>
 
+          <div className="mt-3 flex flex-wrap gap-2">
+            {(
+              [
+                { id: 'all', label: `All Users (${userCounts.all})` },
+                { id: 'registered', label: `Registered (${userCounts.registered})` },
+                { id: 'guests', label: `Guests (${userCounts.guests})` },
+                { id: 'suspended', label: `Suspended (${userCounts.suspended})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setUserFilter(tab.id)}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  userFilter === tab.id
+                    ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:border-cyan-400 dark:bg-cyan-500/15 dark:text-cyan-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
           {filteredUsers.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
               No matching user accounts recorded yet.
@@ -506,39 +835,57 @@ export const AdminDashboardView: React.FC = () => {
               {filteredUsers.map((u) => {
                 const banned = isAccountCurrentlyBanned(u.banUntil);
                 const banText = banned ? formatBanStatusLabel(u.banUntil, u.banReason) : '';
+                const isGuest = isGuestAccountRecord(u);
                 return (
                   <div
                     key={u.uid}
                     className="flex flex-col gap-3 py-3.5 lg:flex-row lg:items-center lg:justify-between"
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                          {u.displayName}
-                        </span>
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
-                          {u.email}
-                        </span>
-                        {banned && (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-500">
-                            <ShieldAlert className="h-3.5 w-3.5" />
-                            Suspended
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      {u.photoURL ? (
+                        <img
+                          src={u.photoURL}
+                          alt={u.displayName}
+                          referrerPolicy="no-referrer"
+                          className="mt-0.5 h-9 w-9 shrink-0 rounded-xl object-cover border border-slate-200 dark:border-slate-700"
+                        />
+                      ) : (
+                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-xs font-bold text-indigo-600 dark:bg-cyan-500/15 dark:text-cyan-300">
+                          {(u.displayName || u.email || 'U').charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                            {u.displayName}
                           </span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            {u.email}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-400">
+                            · {isGuest ? 'Guest' : 'Registered'}
+                          </span>
+                          {banned && (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-500">
+                              <ShieldAlert className="h-3.5 w-3.5" />
+                              Suspended
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                          Balance:{' '}
+                          <strong className="text-emerald-600 dark:text-emerald-400">
+                            {formatCreditBalanceLabel(u.creditTenths, u.isUnlimited)} Credits
+                          </strong>
+                          {' · '}Chats: {u.totalChatsUsed} · Apps/Games: {u.totalAppsBuilt}
+                        </p>
+                        <p className="font-mono text-[11px] text-slate-400 truncate">
+                          UID: {u.uid} · Active {new Date(u.updatedAt || u.createdAt).toLocaleDateString()}
+                        </p>
+                        {banText && (
+                          <p className="text-xs text-red-500">{banText}</p>
                         )}
                       </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                        Balance:{' '}
-                        <strong className="text-emerald-600 dark:text-emerald-400">
-                          {formatCreditBalanceLabel(u.creditTenths, u.isUnlimited)} Credits
-                        </strong>
-                        {' · '}Chats: {u.totalChatsUsed} · Apps/Games: {u.totalAppsBuilt}
-                      </p>
-                      <p className="font-mono text-[11px] text-slate-400 truncate">
-                        UID: {u.uid}
-                      </p>
-                      {banText && (
-                        <p className="text-xs text-red-500">{banText}</p>
-                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">

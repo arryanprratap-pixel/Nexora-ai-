@@ -37,7 +37,11 @@ interface LedgerDatabase {
   localAuth?: Record<string, LocalAuthRecord>;
 }
 
-function loadFirebaseConfig(): { apiKey?: string; projectId?: string } {
+function loadFirebaseConfig(): {
+  apiKey?: string;
+  projectId?: string;
+  firestoreDatabaseId?: string;
+} {
   const candidates = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
     ...(typeof __dirname === 'string'
@@ -50,6 +54,7 @@ function loadFirebaseConfig(): { apiKey?: string; projectId?: string } {
         const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as {
           apiKey?: string;
           projectId?: string;
+          firestoreDatabaseId?: string;
         };
         return parsed || {};
       }
@@ -60,6 +65,7 @@ function loadFirebaseConfig(): { apiKey?: string; projectId?: string } {
   return {
     apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '',
     projectId: process.env.FIREBASE_PROJECT_ID || 'practical-galaxy-ppp0d',
+    firestoreDatabaseId: process.env.FIREBASE_DATABASE_ID || '(default)',
   };
 }
 
@@ -79,8 +85,8 @@ function resolveStoreDir(): string {
 }
 
 const STORE_DIR = resolveStoreDir();
-const STORE_PATH = path.join(STORE_DIR, '.nexora-store.json');
-const TEMP_STORE_PATH = path.join(STORE_DIR, '.nexora-store.json.tmp');
+const STORE_PATH = (process.env.NEXORA_STORE_PATH || '').trim() || path.join(STORE_DIR, '.nexora-store.json');
+const TEMP_STORE_PATH = `${STORE_PATH}.tmp`;
 
 const DEFAULT_ADMIN_ID = 'Aryan';
 const DEFAULT_ADMIN_SCRYPT_SALT = 'nexora_admin_salt_v1';
@@ -453,6 +459,140 @@ async function verifyFirebaseIdTokenIfProvided(
   }
 }
 
+interface FirestoreValue {
+  stringValue?: string;
+  integerValue?: string;
+  doubleValue?: number;
+  booleanValue?: boolean;
+  nullValue?: null;
+  timestampValue?: string;
+}
+
+function parseFirestoreTimestampMs(v: FirestoreValue | undefined): number {
+  if (!v) return 0;
+  if (typeof v.timestampValue === 'string') {
+    const ms = Date.parse(v.timestampValue);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof v.integerValue === 'string') {
+    const n = Number(v.integerValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+function parseFirestoreInt(v: FirestoreValue | undefined): number | undefined {
+  if (!v) return undefined;
+  if (typeof v.integerValue === 'string') {
+    const n = Number(v.integerValue);
+    return Number.isFinite(n) ? Math.round(n) : undefined;
+  }
+  if (typeof v.doubleValue === 'number' && Number.isFinite(v.doubleValue)) {
+    return Math.round(v.doubleValue);
+  }
+  return undefined;
+}
+
+async function fetchFirestoreUserDocWithIdToken(
+  uid: string,
+  idToken: string
+): Promise<Partial<AccountCreditRecord> | null> {
+  if (!uid || !idToken) return null;
+  const projectId = FIREBASE_CONFIG.projectId || 'practical-galaxy-ppp0d';
+  const dbId = FIREBASE_CONFIG.firestoreDatabaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/users/${encodeURIComponent(uid)}`;
+  try {
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) return null;
+    const docJson = (await resp.json().catch(() => null)) as {
+      fields?: Record<string, FirestoreValue>;
+    } | null;
+    const fields = docJson?.fields;
+    if (!fields) return null;
+
+    const creditTenths = parseFirestoreInt(fields.creditTenths);
+    const banUntilRaw = fields.banUntil
+      ? fields.banUntil.nullValue !== undefined
+        ? null
+        : parseFirestoreInt(fields.banUntil)
+      : undefined;
+    const banReason = fields.banReason?.stringValue;
+    const isUnlimited =
+      typeof fields.isUnlimited?.booleanValue === 'boolean'
+        ? fields.isUnlimited.booleanValue
+        : undefined;
+    const totalChatsUsed = parseFirestoreInt(fields.totalChatsUsed);
+    const totalAppsBuilt = parseFirestoreInt(fields.totalAppsBuilt);
+    const updatedAt = parseFirestoreTimestampMs(fields.updatedAt);
+
+    return {
+      uid,
+      ...(fields.email?.stringValue ? { email: fields.email.stringValue } : {}),
+      ...(fields.displayName?.stringValue ? { displayName: fields.displayName.stringValue } : {}),
+      ...(fields.photoURL?.stringValue ? { photoURL: fields.photoURL.stringValue } : {}),
+      ...(typeof creditTenths === 'number' ? { creditTenths } : {}),
+      ...(typeof isUnlimited === 'boolean' ? { isUnlimited } : {}),
+      ...(banUntilRaw !== undefined ? { banUntil: banUntilRaw } : {}),
+      ...(banReason ? { banReason } : {}),
+      ...(typeof totalChatsUsed === 'number' ? { totalChatsUsed } : {}),
+      ...(typeof totalAppsBuilt === 'number' ? { totalAppsBuilt } : {}),
+      ...(updatedAt > 0 ? { updatedAt } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+interface AdminUserSeed {
+  email?: unknown;
+  displayName?: unknown;
+  photoURL?: unknown;
+  creditTenths?: unknown;
+  isUnlimited?: unknown;
+  banUntil?: unknown;
+  banReason?: unknown;
+  totalChatsUsed?: unknown;
+  totalAppsBuilt?: unknown;
+}
+
+function getOrSeedAccountForAdmin(uid: string, rawSeed?: AdminUserSeed): AccountCreditRecord {
+  const seedEmail = typeof rawSeed?.email === 'string' ? rawSeed.email.trim().slice(0, 160) : undefined;
+  const seedName = typeof rawSeed?.displayName === 'string' ? rawSeed.displayName.trim().slice(0, 100) : undefined;
+  const seedPhoto = typeof rawSeed?.photoURL === 'string' ? rawSeed.photoURL.trim().slice(0, 512) : undefined;
+  const existedBefore = Boolean(ledger.accounts[uid]);
+  const account = getOrCreateAccount(uid, {
+    email: seedEmail,
+    displayName: seedName,
+    photoURL: seedPhoto,
+  });
+
+  if (!existedBefore && rawSeed) {
+    if (typeof rawSeed.creditTenths === 'number' && Number.isFinite(rawSeed.creditTenths)) {
+      account.creditTenths = Math.max(0, Math.round(rawSeed.creditTenths));
+    }
+    if (typeof rawSeed.isUnlimited === 'boolean') {
+      account.isUnlimited = rawSeed.isUnlimited;
+    }
+    if (rawSeed.banUntil === -1 || rawSeed.banUntil === null || typeof rawSeed.banUntil === 'number') {
+      account.banUntil = rawSeed.banUntil;
+    }
+    if (typeof rawSeed.banReason === 'string' && rawSeed.banReason.trim()) {
+      account.banReason = rawSeed.banReason.trim().slice(0, 240);
+    }
+    if (typeof rawSeed.totalChatsUsed === 'number' && Number.isFinite(rawSeed.totalChatsUsed)) {
+      account.totalChatsUsed = Math.max(0, Math.round(rawSeed.totalChatsUsed));
+    }
+    if (typeof rawSeed.totalAppsBuilt === 'number' && Number.isFinite(rawSeed.totalAppsBuilt)) {
+      account.totalAppsBuilt = Math.max(0, Math.round(rawSeed.totalAppsBuilt));
+    }
+    persistStore();
+  }
+  return account;
+}
+
 function hasTrustedUnlimitedStatus(
   uid: string,
   email: string | undefined,
@@ -715,6 +855,7 @@ export function registerCreditAndAdminRoutes(app: Express): void {
             ledger.localAuth?.[normalizeEmail(body.email)]?.uid === uid)
       );
 
+      const existedBeforeSync = Boolean(ledger.accounts[uid]);
       const account = getOrCreateAccount(
         uid,
         {
@@ -728,6 +869,51 @@ export function registerCreditAndAdminRoutes(app: Express): void {
         snapshotToken,
         { verifiedUnlimited }
       );
+
+      if (idToken && verified.verifiedByAuthority && verified.emailVerified) {
+        const fsDoc = await fetchFirestoreUserDocWithIdToken(uid, idToken);
+        if (fsDoc) {
+          let fsApplied = false;
+          const fsUpdatedAt = fsDoc.updatedAt || 0;
+          const shouldTakeFirestoreLedger = !existedBeforeSync || fsUpdatedAt > account.updatedAt;
+          if (shouldTakeFirestoreLedger) {
+            if (typeof fsDoc.creditTenths === 'number') {
+              account.creditTenths = Math.max(0, Math.round(fsDoc.creditTenths));
+              fsApplied = true;
+            }
+            if (typeof fsDoc.isUnlimited === 'boolean') {
+              account.isUnlimited = fsDoc.isUnlimited || verifiedUnlimited;
+              fsApplied = true;
+            }
+            if (fsDoc.banUntil !== undefined) {
+              account.banUntil = fsDoc.banUntil;
+              account.banReason = fsDoc.banUntil != null ? fsDoc.banReason : undefined;
+              fsApplied = true;
+            }
+          } else {
+            // Always apply active Admin bans or unlimited grants from Firestore immediately
+            if (isAccountCurrentlyBanned(fsDoc.banUntil) && !isAccountCurrentlyBanned(account.banUntil)) {
+              account.banUntil = fsDoc.banUntil ?? null;
+              account.banReason = fsDoc.banReason;
+              fsApplied = true;
+            }
+            if (fsDoc.isUnlimited && !account.isUnlimited) {
+              account.isUnlimited = true;
+              fsApplied = true;
+            }
+          }
+          if (typeof fsDoc.totalChatsUsed === 'number') {
+            account.totalChatsUsed = Math.max(account.totalChatsUsed, fsDoc.totalChatsUsed);
+          }
+          if (typeof fsDoc.totalAppsBuilt === 'number') {
+            account.totalAppsBuilt = Math.max(account.totalAppsBuilt, fsDoc.totalAppsBuilt);
+          }
+          if (fsApplied) {
+            account.updatedAt = Math.max(account.updatedAt, fsUpdatedAt || Date.now());
+            persistStore();
+          }
+        }
+      }
 
       const guestUid = sanitizeUid(body.guestUidToMerge);
       if (guestUid && guestUid !== uid && guestUid.startsWith('guest_') && ledger.accounts[guestUid]) {
@@ -1053,6 +1239,58 @@ export function registerCreditAndAdminRoutes(app: Express): void {
     });
   });
 
+  // 5b. Verified Google/Firebase Admin Login (requires verified authority token for admin email)
+  app.post('/api/admin/login-firebase', async (req, res) => {
+    const body = (req.body || {}) as { idToken?: unknown };
+    const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
+    if (!idToken) {
+      res.status(400).json({ error: 'Firebase ID token is required.' });
+      return;
+    }
+    const segments = idToken.split('.');
+    if (segments.length !== 3) {
+      res.status(401).json({ error: 'Invalid Firebase session token.' });
+      return;
+    }
+    let expectedUid = '';
+    try {
+      const payload = JSON.parse(Buffer.from(segments[1], 'base64url').toString('utf8')) as {
+        sub?: string;
+        user_id?: string;
+      };
+      expectedUid = payload.sub || payload.user_id || '';
+    } catch {
+      res.status(401).json({ error: 'Malformed Firebase session token.' });
+      return;
+    }
+    if (!expectedUid) {
+      res.status(401).json({ error: 'Missing user ID in Firebase token.' });
+      return;
+    }
+
+    const verified = await verifyFirebaseIdTokenIfProvided(idToken, expectedUid);
+    if (
+      !verified.ok ||
+      !verified.verifiedByAuthority ||
+      !verified.emailVerified ||
+      !isUnlimitedCreditEmail(verified.email)
+    ) {
+      res.status(403).json({
+        error: 'Only the verified Admin Google account (arryanprratap@gmail.com) can unlock Admin Console.',
+      });
+      return;
+    }
+
+    const adminId = verified.email || 'Admin';
+    const token = signAdminToken(adminId);
+    res.json({
+      ok: true,
+      adminId,
+      token,
+      expiresInMs: ADMIN_TOKEN_TTL_MS,
+    });
+  });
+
   // 6. Admin Overview (All users + payment requests + totals)
   app.get('/api/admin/overview', requireAdminAuth, (_req, res) => {
     const now = Date.now();
@@ -1075,7 +1313,11 @@ export function registerCreditAndAdminRoutes(app: Express): void {
 
   // 7. Admin Send Credits directly to any user
   app.post('/api/admin/send-credits', requireAdminAuth, (req, res) => {
-    const body = (req.body || {}) as { uid?: unknown; credits?: unknown };
+    const body = (req.body || {}) as {
+      uid?: unknown;
+      credits?: unknown;
+      userSeed?: AdminUserSeed;
+    };
     const uid = sanitizeUid(body.uid);
     const credits = Number(body.credits);
     if (!uid) {
@@ -1087,7 +1329,7 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       return;
     }
 
-    const account = getOrCreateAccount(uid);
+    const account = getOrSeedAccountForAdmin(uid, body.userSeed);
     const addTenths = Math.round(credits * 10);
     account.creditTenths += addTenths;
     account.updatedAt = Date.now();
@@ -1103,7 +1345,11 @@ export function registerCreditAndAdminRoutes(app: Express): void {
 
   // 7b. Admin Deduct Credits directly from any user (clamped at 0)
   app.post('/api/admin/deduct-credits', requireAdminAuth, (req, res) => {
-    const body = (req.body || {}) as { uid?: unknown; credits?: unknown };
+    const body = (req.body || {}) as {
+      uid?: unknown;
+      credits?: unknown;
+      userSeed?: AdminUserSeed;
+    };
     const uid = sanitizeUid(body.uid);
     const credits = Number(body.credits);
     if (!uid) {
@@ -1115,7 +1361,7 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       return;
     }
 
-    const account = getOrCreateAccount(uid);
+    const account = getOrSeedAccountForAdmin(uid, body.userSeed);
     const deductTenths = Math.round(credits * 10);
     if (deductTenths <= 0) {
       res.status(400).json({ error: 'Credit deduction amount must be at least 0.1 credits.' });
@@ -1141,6 +1387,8 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       action?: unknown;
       creditsOverride?: unknown;
       adminNote?: unknown;
+      paymentSeed?: Partial<PaymentRequestRecord>;
+      userSeed?: AdminUserSeed;
     };
     const action = body.action === 'approve' || body.action === 'reject' ? body.action : null;
     if (!action) {
@@ -1148,7 +1396,36 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       return;
     }
 
-    const record = ledger.paymentRequests.find((p) => p.id === reqId);
+    let record = ledger.paymentRequests.find((p) => p.id === reqId);
+    if (!record && body.paymentSeed && sanitizeUid(body.paymentSeed.uid)) {
+      const seedUid = sanitizeUid(body.paymentSeed.uid);
+      const seededCredits = clampPurchaseCredits(Number(body.paymentSeed.creditsAmount || MIN_PURCHASE_CREDITS));
+      record = {
+        id: reqId,
+        uid: seedUid,
+        email:
+          typeof body.paymentSeed.email === 'string' && body.paymentSeed.email.trim()
+            ? body.paymentSeed.email.trim().slice(0, 160)
+            : `${seedUid}@nexora.user`,
+        displayName:
+          typeof body.paymentSeed.displayName === 'string' && body.paymentSeed.displayName.trim()
+            ? body.paymentSeed.displayName.trim().slice(0, 100)
+            : 'Creator',
+        creditsAmount: seededCredits,
+        amountInr: calculateCreditsPriceInr(seededCredits),
+        confirmationId:
+          typeof body.paymentSeed.confirmationId === 'string'
+            ? body.paymentSeed.confirmationId.trim().slice(0, 120)
+            : '',
+        status: 'pending',
+        createdAt:
+          typeof body.paymentSeed.createdAt === 'number' && Number.isFinite(body.paymentSeed.createdAt)
+            ? body.paymentSeed.createdAt
+            : Date.now(),
+      };
+      ledger.paymentRequests.unshift(record);
+    }
+
     if (!record) {
       res.status(404).json({ error: 'Payment request not found.' });
       return;
@@ -1171,9 +1448,10 @@ export function registerCreditAndAdminRoutes(app: Express): void {
         Number.isFinite(overrideVal) && overrideVal > 0 && overrideVal <= 100000
           ? overrideVal
           : record.creditsAmount;
-      updatedAccount = getOrCreateAccount(record.uid, {
-        email: record.email,
-        displayName: record.displayName,
+      updatedAccount = getOrSeedAccountForAdmin(record.uid, {
+        ...(body.userSeed || {}),
+        email: body.userSeed?.email || record.email,
+        displayName: body.userSeed?.displayName || record.displayName,
       });
       updatedAccount.creditTenths += Math.round(grantCredits * 10);
       updatedAccount.updatedAt = Date.now();
@@ -1200,9 +1478,10 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       permanent?: unknown;
       banUntil?: unknown;
       reason?: unknown;
+      userSeed?: AdminUserSeed;
     };
 
-    const account = getOrCreateAccount(uid);
+    const account = getOrSeedAccountForAdmin(uid, body.userSeed);
     if (body.unban === true) {
       account.banUntil = null;
       account.banReason = undefined;
@@ -1245,8 +1524,11 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       res.status(400).json({ error: 'Valid uid is required.' });
       return;
     }
-    const body = (req.body || {}) as { isUnlimited?: unknown };
-    const account = getOrCreateAccount(uid);
+    const body = (req.body || {}) as {
+      isUnlimited?: unknown;
+      userSeed?: AdminUserSeed;
+    };
+    const account = getOrSeedAccountForAdmin(uid, body.userSeed);
     account.isUnlimited = body.isUnlimited !== false;
     account.updatedAt = Date.now();
     persistStore();
