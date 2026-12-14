@@ -133,6 +133,16 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
       return;
     }
 
+    const isExplicitFreshStart =
+      /\b(new game|another game|new app|another app|new website|start over|from scratch|instead of this)\b/i.test(
+        prompt
+      );
+    const activeCodeContext =
+      existingCode.trim() ||
+      (!isExplicitFreshStart && (liveHtml.trim() || result.trim())
+        ? (liveHtml.trim() || result.trim()).slice(0, 42000)
+        : '');
+
     setIsLoading(true);
     setError(null);
     try {
@@ -141,7 +151,7 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
         language,
         mode,
         prompt,
-        code: existingCode,
+        code: activeCodeContext,
         outputLanguage,
         modelId: modelSpec.id,
         provider: modelSpec.provider,
@@ -350,6 +360,19 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
                   >
                     <Eye className="h-3.5 w-3.5" />
                     <span>{showLivePreview ? 'Hide Preview' : 'Show Live Preview'}</span>
+                  </button>
+                )}
+                {result && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResult('');
+                      setLiveHtml('');
+                      setShowLivePreview(false);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    <span>New / Clear</span>
                   </button>
                 )}
                 {result && (

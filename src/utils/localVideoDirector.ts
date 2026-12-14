@@ -340,8 +340,8 @@ function buildPresentationSlides(
     {
       title: 'Slide 2: Core Insights & Data',
       narration: isHindi
-        ? `Sabse pehle samajhte hain mukhya trends, numbers aur woh drivers jo tezi se growth laa rahe hain.`
-        : `Looking at the core drivers and metrics, clear patterns highlight where momentum is accelerating.`,
+        ? `${shortSubject} ke mukhya trends, numbers aur woh drivers dekhein jo tezi se growth laa rahe hain.`
+        : `Looking at ${shortSubject} drivers and metrics, clear patterns highlight where momentum is accelerating.`,
       keyPoints: [
         clauses[1]?.slice(0, 44) || '3.2x faster execution velocity',
         isHindi ? 'High engagement aur steady growth' : 'Rising adoption across key segments',
@@ -351,8 +351,8 @@ function buildPresentationSlides(
     {
       title: 'Slide 3: Architecture & Workflow',
       narration: isHindi
-        ? `Hamara step-by-step workflow complex kaam ko aasan, fast aur scalable bana deta hai.`
-        : `This streamlined three-stage architecture turns complex challenges into repeatable, scalable workflows.`,
+        ? `${shortSubject} ka step-by-step workflow complex kaam ko aasan, fast aur scalable bana deta hai.`
+        : `This streamlined three-stage workflow turns ${shortSubject} challenges into repeatable execution.`,
       keyPoints: [
         clauses[2]?.slice(0, 44) || 'Stage 1: Automated discovery & setup',
         'Stage 2: Real-time intelligent execution',
@@ -362,7 +362,7 @@ function buildPresentationSlides(
     {
       title: 'Slide 4: Impact & Performance',
       narration: isHindi
-        ? `Real-world results dikhate hain ki sahi execution se productivity aur user trust dono badhte hain.`
+        ? `Real-world results dikhate hain ki ${shortSubject} me sahi execution se trust aur speed dono badhte hain.`
         : `Real-world deployment proves stronger reliability, faster turnaround, and sustained audience impact.`,
       keyPoints: [
         '98% operational reliability score',
@@ -373,7 +373,7 @@ function buildPresentationSlides(
     {
       title: 'Slide 5: Strategic Roadmap',
       narration: isHindi
-        ? `Agle charan mein hum naye features launch karke global scale par aage badhenge.`
+        ? `Agle charan mein hum ${shortSubject} ko naye features ke saath next level par le jaayenge.`
         : `Over the next quarters, Phase II expands automation, partner integrations, and global reach.`,
       keyPoints: [
         'Q1–Q2: Core launch & early scale',
@@ -384,8 +384,8 @@ function buildPresentationSlides(
     {
       title: 'Slide 6: Key Takeaways & Next Steps',
       narration: isHindi
-        ? `Toh doston, yeh tha hamara poora summary — ab milkar agle step par kaam shuru karte hain.`
-        : `To wrap up: clear focus, proven momentum, and an actionable plan ready for immediate launch.`,
+        ? `Toh doston, yeh tha ${shortSubject} ka poora summary — ab milkar agle step par kaam shuru karte hain.`
+        : `To wrap up ${shortSubject}: clear focus, proven momentum, and an actionable plan ready for launch.`,
       keyPoints: [
         'Clear problem-solution alignment',
         'Proven metrics & scalable engine',
@@ -423,15 +423,15 @@ function buildShortsBeats(
     {
       title: 'HOOK · Wait For This!',
       narration: isHindi
-        ? `Ruko zara! Kya aapne kabhi dekha hai ${shortSubject} itni tezi se badalte hue?`
+        ? `Ruko zara! Dekho ${shortSubject} kaise ekdum full speed par aata hai!`
         : `Stop scrolling! Watch what happens when ${shortSubject} kicks into full overdrive right now.`,
       keyPoints: ['01 · SCROLL-STOP HOOK', shortSubject.slice(0, 28)],
     },
     {
       title: 'TWIST · The Secret Move',
       narration: isHindi
-        ? `Asli secret yahin chhupa hai — ek pal mein poora scene palat jaata hai!`
-        : `Here is the hidden twist nobody expects — everything accelerates in a single second!`,
+        ? `Asli twist yahin chhupa hai — ${shortSubject} ek pal me poora scene palat deta hai!`
+        : `Here is the hidden twist inside ${shortSubject} — everything shifts in a single second!`,
       keyPoints: ['02 · BIG REVEAL', 'Watch the speed shift'],
     },
     {
@@ -442,11 +442,11 @@ function buildShortsBeats(
       keyPoints: ['03 · PEAK MOMENT', 'Maximum impact'],
     },
     {
-      title: 'PAYOFF · Follow For More',
+      title: 'PAYOFF · Clean Finish',
       narration: isHindi
-        ? `Yeh toh bas shuruat thi — comment mein batao agla Short kis par chahiye!`
-        : `Now that is a clean finish! Drop a like and tell us what to animate next.`,
-      keyPoints: ['04 · FINAL PAYOFF', 'Like & Subscribe'],
+        ? `Yeh toh bas shuruat thi — batao agle scene me kya upgrade dekhna hai!`
+        : `Now that is a clean finish! Tell us what wild twist to direct next.`,
+      keyPoints: ['04 · FINAL PAYOFF', 'Crisp closing beat'],
     },
   ];
 
@@ -484,59 +484,65 @@ function buildCinematicBeats(
 
   const actBlueprints = [
     {
-      title: 'Act I: Wide Horizon',
+      title: 'Shot 1 · Wide Horizon Establish',
       narration: isHindi
         ? `Kahani ki shuruat hoti hai — ${shortSubject} ek shandaar drishya mein jeevant ho uthta hai.`
         : `Sweeping wide across the horizon as ${shortSubject} steps into motion under dramatic light.`,
-      keyPoint: 'Wide establishing reveal',
+      keyPoint: 'Wide orbit · Opening establish',
     },
     {
-      title: 'Act II: Velocity & Pursuit',
+      title: 'Shot 2 · Tracking Momentum',
       narration: isHindi
-        ? `Raftar tez hoti hai jab mukhya kirdar aage badhte hain aur camera saath track karta hai.`
-        : `Momentum surges forward through the world as the camera locks into a fluid tracking pursuit.`,
-      keyPoint: 'Continuous tracking chase',
+        ? `Raftar tez hoti hai jab ${shortSubject} aage badhta hai aur camera saath track karta hai.`
+        : `Momentum surges forward through the world as the camera locks into a fluid tracking push on ${shortSubject}.`,
+      keyPoint: 'Tracking pan · Rising pace',
     },
     {
-      title: 'Act III: Dramatic Tension',
+      title: 'Shot 3 · Low-Angle Tension',
       narration: isHindi
-        ? `Mausam aur roshni badalti hai — ab har kadam par romanch aur gehrai dikhayi deti hai.`
-        : `Atmosphere deepens and shadows stretch as a low-angle push brings every detail into sharp focus.`,
-      keyPoint: 'Atmospheric lighting shift',
+        ? `Mausam aur roshni badalti hai — ab ${shortSubject} ke har kadam par romanch dikhta hai.`
+        : `Atmosphere deepens and shadows stretch as a low-angle push brings ${shortSubject} into sharp focus.`,
+      keyPoint: 'Low-angle dolly · Dramatic tension',
     },
     {
-      title: 'Act IV: Peak Climax',
+      title: 'Shot 4 · Climax Breakthrough',
       narration: isHindi
-        ? `Sabse bada mod — tez movement aur roshan energy ke beech mukhya kirdar aage nikalte hain.`
-        : `At peak velocity, light trails and dynamic motion converge in a high-energy cinematic breakthrough.`,
-      keyPoint: 'Climax breakthrough sequence',
+        ? `Sabse bada mod — tez movement aur roshan energy ke beech poora scene chamak uthta hai.`
+        : `At peak velocity, light trails and dynamic motion converge in a high-energy climax sequence.`,
+      keyPoint: 'Dolly-in · Peak climax beat',
     },
     {
-      title: 'Act V: Golden Crane Finale',
+      title: 'Shot 5 · Golden Crane Finale',
       narration: isHindi
-        ? `Oonchai se aakhiri drishya — sunahri roshni mein poori duniya chamak uthti hai.`
+        ? `Oonchai se aakhiri drishya — sunahri roshni mein ${shortSubject} ka poora safar dikhta hai.`
         : `Rising into a sweeping aerial crane shot, golden light bathes the landscape as the finale unfolds.`,
-      keyPoint: 'Aerial crane resolution',
+      keyPoint: 'Aerial flyover · Resolution',
     },
     {
-      title: 'Epilogue: Horizon Fade',
+      title: 'Shot 6 · Epilogue Sweep',
       narration: isHindi
         ? `Safar poora hota hai, aur ek yaadgar nazara screen par chhod jaata hai.`
         : `A serene horizon sweep closes the sequence with lingering reflections and glowing atmosphere.`,
-      keyPoint: 'Closing horizon sweep',
+      keyPoint: 'Zoom sweep · Closing epilogue',
     },
   ];
 
   return Array.from({ length: count }, (_, idx) => {
     const bp = actBlueprints[idx % actBlueprints.length];
-    const narration = sentences[idx] || bp.narration;
+    const uniqueSentence =
+      sentences[idx] && sentences[idx].toLowerCase() !== sentences[0]?.toLowerCase()
+        ? sentences[idx]
+        : idx === 0 && sentences.length > 1
+          ? sentences[0]
+          : undefined;
+    const narration = uniqueSentence || bp.narration;
     return {
       title: bp.title,
       narration,
       subtitle: narration.length > 82 ? `${narration.slice(0, 79).trimEnd()}...` : narration,
       keyPoint:
-        sentences[idx] && sentences[idx].length <= 48
-          ? sentences[idx]
+        uniqueSentence && uniqueSentence.length <= 48
+          ? uniqueSentence
           : `${bp.keyPoint} · ${primaryBiome.replace('_', ' ')}`,
     };
   });
@@ -565,17 +571,23 @@ export function synthesizeLocalVideoStoryboard(
   const baseWeather = isSlideshow ? 'clear' : inferWeatherFromText(rawLower, primaryBiome, baseMood);
   const actorTemplates = inferActorsFromTopic(rawLower);
 
-  const sceneCount = isSlideshow
-    ? params.durationSeconds >= 120
-      ? 6
-      : 5
-    : isShorts
-      ? 4
-      : params.durationSeconds >= 180
-        ? 6
-        : params.durationSeconds >= 90
-          ? 5
-          : 4;
+  const sceneCount = Math.max(
+    3,
+    Math.min(
+      6,
+      isSlideshow
+        ? params.durationSeconds >= 120
+          ? 6
+          : 5
+        : isShorts
+          ? 4
+          : params.durationSeconds >= 180
+            ? 6
+            : params.durationSeconds >= 90
+              ? 5
+              : 4
+    )
+  );
 
   const slideBeats = isSlideshow
     ? buildPresentationSlides(rawTopic, sceneCount, params.language)
@@ -691,7 +703,7 @@ export function synthesizeLocalVideoStoryboard(
       actors,
       props: buildPropsForAct(arc.biome, idx, lower),
       elements: [],
-      imagePrompt: `${beat.title}: ${beat.narration} Subject focus: ${rawTopic}. Setting: ${arc.biome.replace('_', ' ')} with ${arc.mood.replace('_', ' ')} lighting.`,
+      imagePrompt: `${beat.title} (${shot.replace(/-/g, ' ')}, ${isSlideshow ? 'pan-right' : idx % 2 === 0 ? 'orbiting wide' : 'dolly-in'} framing): ${beat.narration} Hero subject: ${rawTopic} in active motion, ${arc.biome.replace('_', ' ')} environment, ${arc.mood.replace('_', ' ')} lighting & ${arc.weather} atmosphere, rich cinematic color palette.`,
     };
   });
 

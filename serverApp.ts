@@ -17,7 +17,7 @@ import {
   assembleModularFilesToHtml,
   ensureModularProjectFiles,
 } from './src/utils/projectFileTree.ts';
-import { parseUniversalPrompt, synthesizeUniversalProject } from './src/utils/universalProjectEngine.ts';
+import { isIncrementalTweakPrompt, parseUniversalPrompt, synthesizeUniversalProject } from './src/utils/universalProjectEngine.ts';
 import {
   BLENDSWAP_DAILY_LIMIT,
   BlendSwapDailyQuotaTracker,
@@ -43,6 +43,7 @@ import type {
   GameTargetEngine,
   StudioCreationMode,
   StudioScriptFile,
+  UniversalProjectState,
   VideoAspectRatio,
   VideoDirectSource,
   VideoFormatType,
@@ -705,7 +706,11 @@ app.post('/api/chat', async (req, res) => {
     const profile = resolveModelExecutionProfile(provider, modelId);
     const safeSystemBase =
       systemInstruction ||
-      'You are NEXORA AI, an intelligent, helpful, friendly AI assistant capable of understanding English, Hindi, and Hinglish. Always answer the user question directly and accurately with concrete facts, steps, or code — never give generic filler like "great question" without answering.';
+      `You are NEXORA AI, an advanced interactive 3D game builder and AI video studio assistant capable of natural English, Hindi, and Hinglish.
+CORE RULES: Never produce barebones placeholders, repetitive loops, canned filler lines, or static templates. Always match the user's requested language and engineer real mechanics, clean visual hierarchy, and responsive feedback.
+- When asked to create a 3D game or interactive world: first output a concise "Game Blueprint" (core loop & objective, controls, smooth damped camera behavior, ground snapping & collision bounds, visual atmosphere/landmarks/HUD), then deliver clean modular code with delta-time movement, state handling (idle/move/sprint/jump/action), and meaningful world details.
+- When asked to create a video, animation, or scene: break even short prompts into a 3–6 shot multi-scene storyboard (duration, camera framing/movement, subject action, lighting/mood, audio/voiceover notes) with zero awkward repetitions.
+- When the user says an output is basic, broken, or repetitive: diagnose the exact flaw (stiff camera, missing collision, static layout, flat pacing) and deliver a noticeably upgraded version.`;
     const safeSystem = profile.systemDirective
       ? `${safeSystemBase}\n\n${profile.systemDirective}`
       : safeSystemBase;
@@ -1184,18 +1189,25 @@ app.post('/api/coding', async (req, res) => {
 
     const profile = resolveModelExecutionProfile(provider, modelId);
     const systemInstruction = [
-      'You are NEXORA AI Principal Software & Game Engineer. Write complete, bug-free, production-quality multi-file code (never stubs, never HTML/CSS-only when JS logic is needed) with clear fenced Markdown code blocks.',
+      `You are NEXORA AI Principal Software & 3D Game Engineer. Write complete, bug-free, production-quality modular code (never barebones placeholders, never "// TODO" stubs, never repetitive loops, never HTML/CSS-only when JS logic is needed) with clear fenced Markdown code blocks.
+- When building a 3D game or interactive world (or in Game Script mode): first provide a concise "Game Blueprint" covering Core Loop & Controls, Damped Camera Behavior, World & Collision Rules (ground snapping, AABB bounds, zero floating/clipping), and Visual Atmosphere, then deliver clean modular code with smooth delta-time movement and state handling (idle/move/sprint/jump/action).
+- When the user says existing code or output looks basic, broken, or repetitive: explicitly diagnose the root flaw (e.g., stiff camera, missing collision, static layout, flat pacing) and deliver a noticeably upgraded version preserving what works.`,
       profile.systemDirective,
     ]
       .filter(Boolean)
       .join('\n\n');
 
+    const hasExistingCode = Boolean(code && code.trim().length > 0);
+    const isFlawComplaint = /\b(basic|broken|repetitive|stiff|clipping|floating|flat|boring|not working)\b/i.test(prompt);
     const fullPrompt = [
       `Target Language / Stack: ${language}`,
       `Task Mode: ${mode}`,
       `Explanation Language: ${outputLanguage}`,
       prompt.trim() ? `Instructions: ${prompt.trim()}` : '',
-      code.trim() ? `Existing Code:\n\`\`\`\n${code.trim()}\n\`\`\`` : '',
+      hasExistingCode && (mode === 'Generate Code' || mode === 'Complete Website' || mode === 'Game Script')
+        ? `STRICT UPGRADE PRESERVATION: Modify and upgrade the Existing Code below in-place. Keep its core game/app concept, title, layout, controls, visuals, and working logic intact—ONLY add or upgrade what the user requested.${isFlawComplaint ? ' First diagnose the specific flaw reported by the user (e.g., stiff camera, missing ground/obstacle collision, static layout, or flat pacing) and fix it cleanly.' : ''}`
+        : '',
+      hasExistingCode ? `Existing Code:\n\`\`\`\n${code.trim()}\n\`\`\`` : '',
       mode === 'Complete Website' || mode === 'Game Script' || language === 'HTML/CSS/JS'
         ? 'Deliver COMPLETE working JavaScript/application logic alongside styles and markup (never just HTML/CSS boilerplate). Organize complex builds across separated files using === FILE: <path> === sections or clean fenced blocks, and when generating a browser app include a runnable HTML preview.'
         : '',
@@ -2046,8 +2058,8 @@ app.post('/api/video/storyboard', async (req, res) => {
 
     const ai = getGeminiClient();
 
-    const sceneCount = durationSeconds <= 45 ? 4 : durationSeconds <= 120 ? 5 : 6;
-    const perScene = Math.max(5, Math.round(durationSeconds / sceneCount));
+    const sceneCount = Math.max(3, Math.min(6, durationSeconds <= 45 ? 4 : durationSeconds <= 120 ? 5 : 6));
+    const perScene = Math.max(3, Math.round(durationSeconds / sceneCount));
 
     const formatDirective =
       videoType === 'presentation_slideshow'
@@ -2067,30 +2079,30 @@ app.post('/api/video/storyboard', async (req, res) => {
     const cameraRule =
       cameraOverride && cameraOverride !== 'auto'
         ? `3. Use "${cameraOverride}" for cameraShot across scenes to honor the user's requested camera direction.`
-        : '3. Vary dynamic "cameraShot" across scenes for Google Flow cinema pacing: open with "establish-orbit", transition through "tracking" or "low-angle-push", build climax with "dolly-in" or "aerial-flyover", and finish with "zoom-sweep". Never repeat the same shot twice in a row.';
+        : '3. Vary dynamic "cameraShot" across scenes for cinema pacing (wide establish-orbit -> tracking -> low-angle-push / dolly-in -> close-up / aerial-flyover -> zoom-sweep). Never collapse into a single static shot or repeat the same shot twice in a row.';
 
-    const prompt = `Direct a continuous, visually vivid, film-grade ${durationSeconds}-second (${Math.round((durationSeconds / 60) * 10) / 10} minute) animated video about: "${cleanTopic}".
+    const prompt = `Direct a continuous, visually vivid, film-grade ${durationSeconds}-second (${Math.round((durationSeconds / 60) * 10) / 10} minute) multi-scene storyboard (strictly ${sceneCount} shots, NEVER 1 static slide) about: "${cleanTopic}".
 ${formatDirective}
 Direction Style: ${style}
 Animation Intensity: ${animationIntensity}
 Aspect Ratio: ${aspectRatio}
 Language for title, narration, keyPoints, and subtitles: ${language}
 
-CRITICAL SITUATIONAL & CONTINUITY RULES:
+CRITICAL SITUATIONAL, PACING & ANTI-REPETITION RULES:
 1. Choose the world "biome" for EACH scene dynamically to match the exact situation of the story AND evolve locations across acts so consecutive scenes look visually distinct:
    - Allowed biomes: "forest" (parks, meadows, villages, sports fields, nature), "city" (streets, racing cars, buildings, vlogs), "classroom" (school, math, science, homework), "indoor_studio" (coding, YouTube, podcast, music, stage, home), "ocean" (beach, island, sea, pirates, boats), "desert" (dunes, pyramids, safari), "mountain" (snow peaks, valley, winter), "fantasy_kingdom" (castles, magic, dragons, wizards), "cyber_arena" (esports, robots, sci-fi arena), "space" (ONLY if the prompt explicitly asks about planets, stars, rockets, astronauts, or outer space!).
    - NEVER use "space" as a default for everyday stories, comedy, sports, cars, coding, school, or animals!
-2. Evolve scene "mood" and "weather" naturally as a dramatic 3-act lighting arc (e.g., daylight/clear -> golden_hour/wind -> night_neon/rain or embers):
+2. Evolve scene "mood" and "weather" naturally as a dramatic multi-act lighting arc (e.g., daylight/clear -> golden_hour/wind -> night_neon/rain or embers):
    - mood: "daylight", "golden_hour", "night_neon", "stormy", "cozy", or "dramatic".
    - weather: "clear", "rain", "snow", "embers", or "wind".
 ${cameraRule}
-4. CHARACTER CONSISTENCY, CHOREOGRAPHY & EXPRESSIONS:
+4. CHARACTER CONSISTENCY, CHOREOGRAPHY, VOICEOVER & VISUAL DIRECTION:
    - Keep the main hero actor (same "role", same "color", same "accentColor") consistent across every scene in the story so viewers follow one unified protagonist.
-   - Stage 2 to 3 actively moving "actors" per scene with distinct blocking coordinates across acts (varying travel directions—left-to-right, diagonal depth sweeps, counter-crossings—never identical coordinates in consecutive scenes).
-   - Create ${sceneCount} progressive scenes (~${perScene}s each, summing to ${durationSeconds}s) that advance the story smoothly:
-   - Keep narration vivid, expressive, and cinematic (1-2 crisp spoken sentences ~15-26 words) and subtitle under 78 characters.
-   - Include "keyPoints": 2 to 3 punchy 3-to-6 word visual callouts per scene.
-   - Include "imagePrompt": a concise, vivid photorealistic photography or editorial art prompt in English (18-30 words, zero embedded text, zero watermarks, concrete subject, camera framing, dramatic lighting) tailored for Pollinations.ai image generation matching this exact scene.
+   - Stage 2 to 3 actively moving "actors" per scene with distinct blocking coordinates across acts (varying travel directions—left-to-right, diagonal depth sweeps, counter-crossings—never identical coordinates or repetitive loops in consecutive scenes).
+   - Create ${sceneCount} progressive shots (~${perScene}s each, summing to ${durationSeconds}s) that advance the story smoothly:
+   - Write natural, non-repetitive voiceover "narration" (1-2 crisp spoken sentences ~12-26 words) and on-screen "subtitle" (<78 chars) strictly matching ${language} and tone with zero canned filler.
+   - Include "keyPoints": 2 to 3 punchy visual/audio direction notes per shot (e.g., framing, lighting mood, pacing cue).
+   - Include "imagePrompt": rich visual direction in English (22-36 words, zero embedded text, zero watermarks) specifying environment details, character/subject motion, camera framing/movement (wide/pan/dolly/tracking/close-up), color palette, and dramatic lighting.
    - Each actor MUST include:
      - role: one of "human", "student", "wizard", "robot", "cat", "dog", "car", "drone", "bird", "dragon", "rocket"
      - action: one of "walk", "run", "jump", "fly", "drive", "cast-spell", "dance", "wave", "talk" (never static "idle")
@@ -2171,11 +2183,11 @@ ${cameraRule}
         model: modelName,
         contents: useSchema
           ? prompt
-          : `${prompt}\n\nReturn ONLY a valid JSON object: {"title":"...","scenes":[{"id":"s1","title":"...","narration":"...","subtitle":"...","keyPoints":["Point 1","Point 2"],"durationSeconds":${perScene},"biome":"forest","mood":"daylight","cameraShot":"follow-hero","actors":[{"role":"human","action":"walk","color":"#2563EB","accentColor":"#F59E0B","startPos":[-5,1],"endPos":[5,0],"scale":1.0}],"props":[{"kind":"tree","x":-6,"z":-5,"scale":1.2,"color":"#16A34A"}]}]}`,
+          : `${prompt}\n\nReturn ONLY a valid JSON object: {"title":"...","scenes":[{"id":"s1","title":"...","narration":"...","subtitle":"...","keyPoints":["Point 1","Point 2"],"durationSeconds":${perScene},"biome":"forest","mood":"daylight","cameraShot":"establish-orbit","actors":[{"role":"human","action":"walk","color":"#2563EB","accentColor":"#F59E0B","startPos":[-5,1],"endPos":[5,0],"scale":1.0}],"props":[{"kind":"tree","x":-6,"z":-5,"scale":1.2,"color":"#16A34A"}]}]}`,
         config: {
           abortSignal: AbortSignal.timeout(timeoutMs),
           systemInstruction:
-            'You are an award-winning animation & video director skilled in 3D animation, 2D motion graphics, whiteboard explainers, and cinematic storytelling. Dynamically pick the right environment biome, mood, moving characters, vehicles, animals, keyPoints, and camera shots for each scene. Avoid space unless explicitly requested.',
+            'You are NEXORA AI Video Studio Director. Break every prompt into a rich 3–6 shot multi-scene storyboard (never a single static slide or repetitive loop). Specify distinct camera framing/movement, lighting/mood, non-repetitive narration matching the requested language, and concrete environmental visual direction. Avoid space unless explicitly requested.',
           ...(modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
           responseMimeType: 'application/json',
           ...(useSchema ? { responseSchema: storyboardSchema } : {}),
@@ -3698,15 +3710,16 @@ app.post('/api/video/veo', async (req, res) => {
         : 'meta-llama/llama-3.3-70b-instruct';
 
     let scriptApplied = false;
-    const directorJsonPrompt = `Create a cohesive ${baseBoard.scenes.length}-scene ${sourceDisplayName} (${
+    const directorJsonPrompt = `Create a cohesive ${Math.max(3, baseBoard.scenes.length)}-shot ${sourceDisplayName} (${
       inferredFormat === 'presentation_slideshow'
         ? 'widescreen executive presentation deck with 3 crisp bullets per slide'
         : inferredFormat === 'shorts'
-          ? 'vertical YouTube Shorts with scroll-stopping hook and fast narration'
-          : 'cinematic motion video'
-    }) about: "${cleanPrompt}". Style: ${style}. Language: ${language}.
+          ? 'vertical YouTube Shorts with scroll-stopping hook and fast non-repetitive narration'
+          : 'cinematic motion video storyboard with evolving camera shots, subject motion, and dramatic lighting'
+    }) about: "${cleanPrompt}". Style: ${style}. Language for title/narration/subtitle/keyPoints: ${language}.
+Never repeat identical lines, loops, or canned filler across shots. Match tone and language cleanly.
 Return ONLY valid JSON:
-{"title":"...","scenes":[{"title":"...","narration":"...","subtitle":"...","keyPoints":["...","..."],"imagePrompt":"detailed photorealistic scene prompt in English without any text overlays"}]}`;
+{"title":"...","scenes":[{"title":"Shot 1 · ...","narration":"...","subtitle":"...","keyPoints":["Camera & Lighting note","Audio/Pacing cue"],"imagePrompt":"rich English visual direction specifying environment, subject details, motion, camera framing (pan/dolly/tracking/close-up/wide), color palette, and lighting with zero text overlays"}]}`;
 
     if (llamaAuthUrl && llamaAuthKey && !isExtend) {
       try {
@@ -3722,7 +3735,7 @@ Return ONLY valid JSON:
             messages: [
               {
                 role: 'system',
-                content: `You are ${sourceDisplayName} Video Director. Output strictly valid JSON with vivid narration, captions, and concrete visual prompts.`,
+                content: `You are ${sourceDisplayName} Video Director inside NEXORA AI. Output strictly valid JSON breaking prompts into 3–6 distinct shots with varied camera framing/movement, rich lighting & palette direction, and non-repetitive narration in the requested language.`,
               },
               { role: 'user', content: directorJsonPrompt },
             ],
@@ -4481,7 +4494,12 @@ app.post('/api/game-director', async (req, res) => {
 
   const normalizedDiff: 'Relaxed' | 'Balanced' | 'Hardcore' =
     difficulty === 'Relaxed' || difficulty === 'Hardcore' ? difficulty : 'Balanced';
-  const baseParsed = parseUniversalPrompt(cleanPrompt, 'threejs', 'game', normalizedDiff);
+  const prevTypedState: UniversalProjectState | null =
+    previousState && typeof previousState === 'object' && typeof previousState.category === 'string'
+      ? (previousState as unknown as UniversalProjectState)
+      : null;
+  const isIncremental = Boolean(prevTypedState && isIncrementalTweakPrompt(cleanPrompt, prevTypedState));
+  const baseParsed = parseUniversalPrompt(cleanPrompt, 'threejs', 'game', normalizedDiff, prevTypedState);
   const profile = resolveModelExecutionProfile(provider, modelId);
 
   try {
@@ -4502,7 +4520,7 @@ app.post('/api/game-director', async (req, res) => {
       return;
     }
     const ai = getGeminiClient();
-    const systemPrompt = `You are the Lead 3D Game & World Director for an ultra-realistic, 100% procedural Three.js PBR engine.
+    const systemPrompt = `You are NEXORA AI, the Lead 3D Game & Interactive World Director for an ultra-realistic, 100% procedural Three.js PBR engine.
 ${profile.systemDirective}
 Interpret the user's prompt in ANY language (English, Hindi, Hinglish, Spanish, French, Arabic, Japanese, etc.) and output ONLY a compact JSON blueprint choosing the ideal AAA 3D world configuration.
 
@@ -4515,16 +4533,20 @@ ALLOWED ENUMS:
 
 RULES:
 - Pick rich atmospheric hex colors ("primaryColor", "accentColor") that match the exact vibe requested (e.g. Vice City sunset pink/cyan, Mumbai monsoon slate/amber, Dark horror crimson/teal, Cricket emerald/gold).
-- Write "title" (2-5 punchy words) and "summary" (1-2 clear sentences describing the custom world, procedural vehicles/props, characters & mission).
-- If previousState is provided and this is a visual/gameplay tweak, preserve the core subArchetype unless user asks for a brand-new genre.`;
+- Write "title" (2-5 punchy words) and "summary" as a concise Game Blueprint note (core loop/objective, damped camera behavior, ground-snapped collision rules, and lighting/landmark atmosphere).
+- CRITICAL UPGRADE PRESERVATION: When previousState is provided for an upgrade/tweak request, KEEP title, subArchetype, worldBiome, themeMode, weather, primaryColor, accentColor, and cameraView identical to previousState unless the user explicitly asks to change that specific setting!
+- ITERATION & SELF-CORRECTION: If the user says a previous build felt basic, broken, or repetitive, diagnose the exact flaw in "summary" (e.g. stiff camera, missing bounds, flat terrain) and boost gameplay tuning accordingly.`;
 
-    const userContent = previousState
-      ? `Previous 3D World State: ${JSON.stringify({
-          title: previousState.title,
-          subArchetype: previousState.subArchetype,
-          worldBiome: previousState.worldBiome,
-          themeMode: previousState.themeMode,
-          weather: previousState.weather,
+    const userContent = prevTypedState
+      ? `Previous 3D World State (${isIncremental ? 'INCREMENTAL UPGRADE — DO NOT REPLACE CORE GAME' : 'Context'}): ${JSON.stringify({
+          title: prevTypedState.title,
+          subArchetype: prevTypedState.subArchetype,
+          worldBiome: prevTypedState.worldBiome,
+          themeMode: prevTypedState.themeMode,
+          weather: prevTypedState.weather,
+          cameraView: prevTypedState.cameraView,
+          primaryColor: prevTypedState.primaryColor,
+          accentColor: prevTypedState.accentColor,
         })}\nUser Request (${cameraView}, ${normalizedDiff}): ${cleanPrompt}`
       : `New 3D Request (${cameraView}, ${normalizedDiff}): ${cleanPrompt}`;
 
@@ -4566,52 +4588,89 @@ RULES:
       parsedJson = JSON.parse(cleaned) as Record<string, unknown>;
     }
 
-    const subArchetype =
-      typeof parsedJson.subArchetype === 'string' && VALID_SUB_ARCHETYPES.has(parsedJson.subArchetype)
+    const cleanLower = cleanPrompt.toLowerCase();
+    const askedTheme = /\b(theme|mode|night|day|daylight|sunny|sunset|dusk|cyber|neon|dark|light|emerald|mood|lighting|atmosphere)\b/i.test(cleanLower);
+    const askedWeather = /\b(rain|storm|snow|blizzard|mist|fog|haze|clear sky|sunny|weather)\b/i.test(cleanLower);
+    const askedColor = /\b(color|colour|palette|red|crimson|blue|cyan|green|emerald|purple|violet|gold|orange|pink|neon)\b/i.test(cleanLower);
+    const askedCamera = /\b(first[- ]?person|fps|chase|isometric|third[- ]?person|camera)\b/i.test(cleanLower);
+    const askedSlowOrEasy = /\b(slower|slow down|easier|fewer|less enem)\b/i.test(cleanLower);
+
+    const subArchetype = isIncremental
+      ? prevTypedState?.subArchetype || baseParsed.subArchetype
+      : typeof parsedJson.subArchetype === 'string' && VALID_SUB_ARCHETYPES.has(parsedJson.subArchetype)
         ? parsedJson.subArchetype
         : baseParsed.subArchetype;
 
-    const worldBiome =
-      typeof parsedJson.worldBiome === 'string' && VALID_BIOMES.has(parsedJson.worldBiome)
+    const worldBiome = isIncremental
+      ? baseParsed.worldBiome
+      : typeof parsedJson.worldBiome === 'string' && VALID_BIOMES.has(parsedJson.worldBiome)
         ? parsedJson.worldBiome
         : baseParsed.worldBiome;
 
     const themeMode =
-      typeof parsedJson.themeMode === 'string' && VALID_THEME_MODES.has(parsedJson.themeMode)
-        ? parsedJson.themeMode
-        : baseParsed.themeMode;
+      isIncremental && !askedTheme
+        ? baseParsed.themeMode
+        : typeof parsedJson.themeMode === 'string' && VALID_THEME_MODES.has(parsedJson.themeMode)
+          ? parsedJson.themeMode
+          : baseParsed.themeMode;
 
     const weather =
-      typeof parsedJson.weather === 'string' && VALID_WEATHERS.has(parsedJson.weather)
-        ? parsedJson.weather
-        : baseParsed.weather;
+      isIncremental && !askedWeather
+        ? baseParsed.weather
+        : typeof parsedJson.weather === 'string' && VALID_WEATHERS.has(parsedJson.weather)
+          ? parsedJson.weather
+          : baseParsed.weather;
 
     const chosenCamera =
       cameraView !== 'Auto' && VALID_CAMERAS.has(cameraView)
         ? cameraView
-        : typeof parsedJson.cameraView === 'string' && VALID_CAMERAS.has(parsedJson.cameraView)
-          ? parsedJson.cameraView
-          : baseParsed.cameraView;
+        : isIncremental && !askedCamera
+          ? baseParsed.cameraView
+          : typeof parsedJson.cameraView === 'string' && VALID_CAMERAS.has(parsedJson.cameraView)
+            ? parsedJson.cameraView
+            : baseParsed.cameraView;
 
     const hexRx = /^#[0-9a-fA-F]{6}$/;
     const primaryColor =
-      typeof parsedJson.primaryColor === 'string' && hexRx.test(parsedJson.primaryColor)
-        ? parsedJson.primaryColor
-        : baseParsed.primaryColor;
+      isIncremental && !askedColor
+        ? baseParsed.primaryColor
+        : typeof parsedJson.primaryColor === 'string' && hexRx.test(parsedJson.primaryColor)
+          ? parsedJson.primaryColor
+          : baseParsed.primaryColor;
     const accentColor =
-      typeof parsedJson.accentColor === 'string' && hexRx.test(parsedJson.accentColor)
-        ? parsedJson.accentColor
-        : baseParsed.accentColor;
+      isIncremental && !askedColor
+        ? baseParsed.accentColor
+        : typeof parsedJson.accentColor === 'string' && hexRx.test(parsedJson.accentColor)
+          ? parsedJson.accentColor
+          : baseParsed.accentColor;
+
+    const parsedSpeed =
+      typeof parsedJson.playerSpeed === 'number' && Number.isFinite(parsedJson.playerSpeed)
+        ? Math.min(40, Math.max(14, Math.round(parsedJson.playerSpeed)))
+        : baseParsed.playerSpeed;
+    const parsedEnemies =
+      typeof parsedJson.enemyCount === 'number' && Number.isFinite(parsedJson.enemyCount)
+        ? Math.min(18, Math.max(2, Math.round(parsedJson.enemyCount)))
+        : baseParsed.enemyCount;
 
     res.json({
-      title:
-        typeof parsedJson.title === 'string' && parsedJson.title.trim().length > 1
+      title: isIncremental
+        ? prevTypedState?.title || baseParsed.title
+        : typeof parsedJson.title === 'string' && parsedJson.title.trim().length > 1
           ? parsedJson.title.trim().slice(0, 60)
           : baseParsed.title,
-      aiDirectedSummary:
-        typeof parsedJson.summary === 'string' && parsedJson.summary.trim().length > 6
-          ? parsedJson.summary.trim().slice(0, 260)
-          : undefined,
+      aiDirectedSummary: (() => {
+        if (typeof parsedJson.summary !== 'string') return undefined;
+        const cleanedSummary = parsedJson.summary
+          .trim()
+          .replace(/^core\s+loop\s*(?:&\s*objective)?\s*[:\-–]\s*/i, '')
+          .trim();
+        if (cleanedSummary.length <= 6) return undefined;
+        if (cleanedSummary.length <= 480) return cleanedSummary;
+        const clipped = cleanedSummary.slice(0, 480);
+        const lastPeriod = clipped.lastIndexOf('.');
+        return lastPeriod > 160 ? clipped.slice(0, lastPeriod + 1) : `${clipped.replace(/\s+\S*$/, '')}...`;
+      })(),
       category: (subArchetype && SUB_TO_CATEGORY[subArchetype]) || baseParsed.category,
       subArchetype,
       worldBiome,
@@ -4620,14 +4679,8 @@ RULES:
       cameraView: chosenCamera,
       primaryColor,
       accentColor,
-      playerSpeed:
-        typeof parsedJson.playerSpeed === 'number' && Number.isFinite(parsedJson.playerSpeed)
-          ? Math.min(38, Math.max(14, Math.round(parsedJson.playerSpeed)))
-          : baseParsed.playerSpeed,
-      enemyCount:
-        typeof parsedJson.enemyCount === 'number' && Number.isFinite(parsedJson.enemyCount)
-          ? Math.min(14, Math.max(3, Math.round(parsedJson.enemyCount)))
-          : baseParsed.enemyCount,
+      playerSpeed: isIncremental && !askedSlowOrEasy ? Math.max(baseParsed.playerSpeed, parsedSpeed) : parsedSpeed,
+      enemyCount: isIncremental && !askedSlowOrEasy ? Math.max(baseParsed.enemyCount, parsedEnemies) : parsedEnemies,
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -4641,6 +4694,7 @@ app.post('/api/game', async (req, res) => {
     cameraView: rawCameraView = 'Auto',
     atmosphere = 'Auto',
     difficulty = 'Balanced',
+    previousState = null,
     previousHtml = '',
     previousFiles = [],
     engine: rawEngine = 'auto',
@@ -4654,6 +4708,7 @@ app.post('/api/game', async (req, res) => {
     cameraView?: string;
     atmosphere?: string;
     difficulty?: string;
+    previousState?: Record<string, unknown> | null;
     previousHtml?: string;
     previousFiles?: StudioScriptFile[];
     engine?: GameTargetEngine | 'auto';
@@ -4672,11 +4727,16 @@ app.post('/api/game', async (req, res) => {
 
   const normalizedDiff: 'Relaxed' | 'Balanced' | 'Hardcore' =
     difficulty === 'Relaxed' || difficulty === 'Hardcore' ? difficulty : 'Balanced';
+  const prevGameState: UniversalProjectState | null =
+    previousState && typeof previousState === 'object' && typeof previousState.category === 'string'
+      ? (previousState as unknown as UniversalProjectState)
+      : null;
   const parsedIntent = parseUniversalPrompt(
     cleanPrompt,
     rawEngine,
     rawCreationKind,
-    normalizedDiff
+    normalizedDiff,
+    prevGameState
   );
 
   const targetEngine: GameTargetEngine = parsedIntent.engine;
@@ -4707,7 +4767,7 @@ app.post('/api/game', async (req, res) => {
           cameraView: (rawCameraView || 'Auto') as GameCameraView,
           speedMode,
         },
-        null
+        prevGameState
       );
       if (stream) {
         sseStarted = true;
@@ -4822,14 +4882,15 @@ STRICT OUTPUT CONTRACT:
 4. Make every mesh sculpted and detailed (bevels, subdivisions, multi-part assembly, procedural PBR materials, and auto-matched lighting).`;
 
       const multiUserPrompt = isRefinement
-        ? `Update the existing ${engineSpec.label} project per USER REQUEST: "${cleanPrompt}" (Mode=${targetMode}, Camera=${cameraView}, Difficulty=${difficulty}).
+        ? `STRICT UPGRADE PRESERVATION: Modify and upgrade the EXISTING ${engineSpec.label} project below per USER REQUEST: "${cleanPrompt}" (Mode=${targetMode}, Camera=${cameraView}, Difficulty=${difficulty}).
+Keep the existing title, core genre, world, mechanics, controls, and working code intact—ONLY add or improve what the user asked for. Do NOT replace it with a different game.
 Preserve complete working files separated strictly by === FILE: path === markers.
 
 EXISTING PROJECT FILES:
 ${previousFiles
   .map((f) => `=== FILE: ${f.path} ===\n${f.content}`)
   .join('\n\n')
-  .slice(0, 40000)}`
+  .slice(0, 64000)}`
         : `Generate a complete, ultra-realistic ${engineSpec.label} ${targetMode === 'video3d' ? '3D animation / video production' : 'playable 3D game'} project:
 CONCEPT: "${cleanPrompt}"
 CAMERA: ${cameraView} | TUNING: ${difficulty} | LIGHTING: Auto-matched to world mood
@@ -5064,10 +5125,11 @@ Optional helper modules under src/*.js if helpful, linked via <script> or type="
           : previousHtml;
 
       userPrompt = isRefinement
-        ? `Update this multi-file HTML5 ${isFullStackReq ? 'full-stack Express + SQLite' : 'website/web'} app per USER REQUEST: "${cleanPrompt}". Return ALL updated files separated strictly by === FILE: path === markers.
+        ? `STRICT UPGRADE PRESERVATION: Modify and upgrade this multi-file HTML5 ${isFullStackReq ? 'full-stack Express + SQLite' : 'website/web'} app per USER REQUEST: "${cleanPrompt}".
+Keep the existing app title, brand, layout, palette, theme, existing data/features, and working JavaScript logic intact—ONLY add or upgrade what the user requested. Do NOT replace the whole app with a different design or generic template. Return ALL updated files separated strictly by === FILE: path === markers.
 
 EXISTING PROJECT:
-${existingWebFiles.slice(0, 42000)}`
+${existingWebFiles.slice(0, 64000)}`
         : isFullStackReq
           ? `Build a complete, bespoke full-stack Express API + SQLite database web application for:
 USER REQUEST: "${cleanPrompt}"
@@ -5104,20 +5166,21 @@ Optional src/levels.js or src/audio.js loaded before src/game.js.
           : previousHtml;
 
       userPrompt = isRefinement
-        ? `Update this multi-file HTML5 Canvas 2D game per USER REQUEST: "${cleanPrompt}". Return ALL updated files separated strictly by === FILE: path === markers.
+        ? `STRICT UPGRADE PRESERVATION: Modify and upgrade this multi-file HTML5 Canvas 2D game per USER REQUEST: "${cleanPrompt}".
+Keep the existing game title, genre, sprites, level/world, controls, and core loop intact—ONLY add or upgrade what the user asked for. Do NOT replace it with a different game. Return ALL updated files separated strictly by === FILE: path === markers.
 
 EXISTING PROJECT:
-${existing2dFiles.slice(0, 42000)}`
+${existing2dFiles.slice(0, 64000)}`
         : `Build a complete, high-craft 60 FPS multi-file HTML5 Canvas 2D game for:
 CONCEPT: "${cleanPrompt}"
 THEME: ${atmosphereInstruction}
 Remember: Emit === FILE: index.html ===, === FILE: styles/arcade.css ===, and complete JS gameplay loop in === FILE: src/game.js ===.`;
     } else {
       /* ---------- WEB ENGINE: THREE.JS ULTRA-REALISTIC 3D GAME OR 3D ANIMATED VIDEO ---------- */
-      systemInstruction = `You are a Principal Three.js Graphics & 3D ${targetMode === 'video3d' ? 'Cinema Director' : 'Game Architect'} crafting bespoke, ultra-realistic, physically-based single-file HTML5 ${targetMode === 'video3d' ? '3D animated movies' : 'playable 3D games'}.
+      systemInstruction = `You are NEXORA AI — Principal Three.js Graphics & 3D ${targetMode === 'video3d' ? 'Cinema Director' : 'Game Architect'} crafting bespoke, ultra-realistic, physically-based single-file HTML5 ${targetMode === 'video3d' ? '3D animated movies' : 'playable 3D games'}.
 STRICT OUTPUT CONTRACT:
 1. Output ONLY a single complete runnable HTML5 document starting with <!DOCTYPE html> and ending with </html>. Zero prose or markdown fences.
-2. Include <title>Short Project Name</title> and <!-- SUMMARY: 1 concise sentence describing ${targetMode === 'video3d' ? '3D animation scene/camera' : 'gameplay, characters, and world'} --> inside <head>.
+2. Include <title>Short Project Name</title>, <!-- SUMMARY: 1 concise sentence describing ${targetMode === 'video3d' ? '3D animation scene/camera' : 'core loop, controls, and world'} -->, and <!-- BLUEPRINT: Core loop & objective | Damped camera | Ground snapping & AABB bounds | Atmosphere & landmarks --> inside <head>.
 3. Load Three.js via this importmap in <head> (supports both procedural PBR geometry and Sketchfab GLTF/DRACO .GLB slot injection via postMessage):
 <script type="importmap">
 {
@@ -5141,13 +5204,14 @@ Import valid r170 modules:
 NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).appendChild — ALWAYS mount the renderer canvas directly via:
   document.body.appendChild(renderer.domElement);
 
-4. ULTRA-REALISTIC SCULPTED ART DIRECTION & DIVERSE PROCEDURAL WORLDS — ZERO BLOCKS, ZERO REPEATED MAPS:
+4. ULTRA-REALISTIC SCULPTED ART DIRECTION, GROUND SNAPPING & DIVERSE MODULAR WORLDS — ZERO BLOCKS, ZERO REPEATED MAPS:
    - COORDINATE AXIS CONTRACT: +Y up, -Z forward, +X right! Set mesh.position.set(x,y,z) BEFORE parent.add(mesh) — NEVER pass a Vector3 into .add().
-   - SCULPTED MESHES (BANNED: plain BoxGeometry cars, plain box dragons/enemies, flat 2-row box city corridors):
+   - MODULAR ARCHITECTURE INSIDE <script type="module">: Organize code cleanly into distinct modules/sections (Config & Blueprint Constants, World & Landmarks Builder, Sculpted Player/Entity Rigs, Camera & State Controller [idle/move/sprint/jump/action], Collision & Ground Snapping Solver, HUD & Audio Manager) so follow-up upgrades attach cleanly.
+   - SCULPTED MESHES (BANNED: plain BoxGeometry cars, plain box dragons/enemies, flat empty plains or 2-row box corridors):
      * Build every humanoid/NPC in a root THREE.Group at y=0 with hierarchical joints (pelvis, spine, chest, neck, head, shoulderL/R, elbowL/R, handL/R, thighL/R, kneeL/R, footL/R) using LatheGeometry/CapsuleGeometry/SphereGeometry — NEVER raw cubes.
      * For vehicles/ships/creatures/architecture: assemble 6-14 sculpted multi-part THREE.Group components using ExtrudeGeometry (beveled aero car silhouettes, tank sloped armor, flared boat hulls, dragon wings/head crests), LatheGeometry (tapered bodies, jet fuselages, ornate columns/domes), and CatmullRomCurve3 + TubeGeometry (winding highways, viaducts, horns, rails, branches)!
      * Distinct biome worlds per concept: winding S-curve highways with guardrails & overhead gantries for racing, circular columned amphitheaters for combat, meandering wave-shader streams & asymmetric forest groves, orbital stations/crystal spires for sci-fi, coastal sandbars + animated wave water (onBeforeCompile) for boats/islands — NEVER repeat the same corridor layout!
-     * ALWAYS place a soft radial gradient contact shadow disc at y = 0.025 directly underneath every hero, vehicle, and enemy so nothing EVER floats in mid-air!
+     * GROUND SNAPPING & COLLISION RULES: Place a soft radial gradient contact shadow disc at y = 0.025 directly underneath every hero, vehicle, and enemy AND snap entity Y strictly to terrain surface height + resolve solid obstacle AABB push-out so nothing EVER floats in mid-air or clips through geometry!
    - PHYSICALLY BASED MATERIALS, ATMOSPHERIC VFX & POST-PROCESSING:
      const pmrem = new THREE.PMREMGenerator(renderer);
      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -5165,10 +5229,10 @@ NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).
 6. ${
         targetMode === 'video3d'
           ? `CINEMATIC 3D ANIMATION & TIMELINE CONTROLS:
-   - Auto-play immediately with continuous dynamic animated actors/vehicles, weather/particle effects, and smooth multi-angle camera choreography (${cameraView} + spline tracking/orbit cuts).
+   - Auto-play immediately with continuous dynamic animated actors/vehicles, weather/particle effects, and smooth multi-angle camera choreography (${cameraView} + spline tracking/orbit cuts, never stiff jumps).
    - Provide a sleek dark bottom playback bar (z-index: 20) with Play/Pause, Restart, Camera Cut toggle, Time progress readout, and timeline scrubber (<input type="range">), plus lazy Web Audio ambient synth/SFX on user click.`
-          : `GAMEPLAY-FIRST PLAYABILITY, NON-OVERLAPPING TOUCH HUD & GAME FEEL:
-   - Make gameplay deeply faithful to "${cleanPrompt}" with smooth damped third-person camera + right-half screen touch-drag camera orbit, hit-stop impact frames, micro directional shake, particle bursts, floating damage/score popups, and THREE.Box3 AABB collisions.
+          : `GAMEPLAY-FIRST PLAYABILITY, STATE HANDLING, DAMPED CAMERA & TOUCH HUD:
+   - Make gameplay deeply faithful to "${cleanPrompt}" with clear Win/Lose or progression objective, smooth exponential camera damping (1 - Math.exp(-k * dt), zero jarring snap) + right-half screen touch-drag orbit, explicit state handling (idle / move / sprint / jump / action), hit-stop impact frames, micro directional shake, particle bursts, floating damage/score popups, and THREE.Box3 AABB collisions + perimeter bounds.
    - RESPONSIVE SAFE-AREA HUD (ZERO OVERLAP, NO DUPLICATE BUTTONS, NO backdrop-filter):
      * Top-left: Compact Score/Stat/Health+Armor glass pill with env(safe-area-inset-*) padding.
      * Top-right: Icon-only inline SVG utility buttons (Day/Night, Sound, Pause, Restart) aligned neatly above any radar/minimap.
@@ -5177,24 +5241,27 @@ NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).
    - Lazy AudioContext SFX inside first gesture + clamped delta-time loop (Math.min(clock.getDelta(), 0.05)) + resize & webglcontextlost handlers.`
       }`;
 
+      const hasFlawFeedback = /\b(basic|broken|repetitive|stiff|clipping|floating|empty|flat|boring|glitch|lag)\b/i.test(cleanPrompt);
       userPrompt = isRefinement
-        ? `Modify the existing ultra-realistic Three.js 3D HTML ${targetMode === 'video3d' ? 'animation' : 'game'} below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}). ${atmosphereInstruction}
-Ensure <script type="module">, GLTFLoader/DRACOLoader + procedural PBR fallbacks, document.body.appendChild(renderer.domElement), articulated hierarchical THREE.Group rigs (pelvis/shoulder/elbow/thigh/knee), grounded radial contact shadows, seamless fBm CanvasTexture ground, EffectComposer + UnrealBloomPass + OutputPass, right-half touch-drag camera orbit, hit-stop frames, icon-only top-right HUD SVG buttons, non-overlapping bottom-right action arc & prompt-toast, zero backdrop-filter, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
+        ? `STRICT UPGRADE PRESERVATION: Modify and upgrade the existing ultra-realistic Three.js 3D HTML ${targetMode === 'video3d' ? 'animation' : 'game'} below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}).
+${hasFlawFeedback ? 'SELF-CORRECTION PRIORITY: The user flagged flaws in the current build (e.g., stiff camera, missing ground snapping/AABB collision, floating objects, empty terrain, or repetitive layout). Diagnose and fix those exact weaknesses while noticeably upgrading visual depth, landmarks, and responsiveness!' : ''}
+CRITICAL: Keep the existing game title (<title>), core genre, player/vehicle/entities, 3D world, controls, and working gameplay mechanics intact. ONLY add or upgrade what the user specifically requested—do NOT reset or replace the game with a different game! ${atmosphereInstruction}
+Ensure <script type="module">, <!-- BLUEPRINT: ... -->, GLTFLoader/DRACOLoader + procedural PBR fallbacks, document.body.appendChild(renderer.domElement), articulated hierarchical THREE.Group rigs (pelvis/shoulder/elbow/thigh/knee), grounded radial contact shadows + AABB solid bounds, smooth damped camera + state handling (idle/move/sprint/jump/action), seamless fBm CanvasTexture ground, EffectComposer + UnrealBloomPass + OutputPass, right-half touch-drag camera orbit, hit-stop frames, icon-only top-right HUD SVG buttons, non-overlapping bottom-right action arc & prompt-toast, zero backdrop-filter, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
 
 EXISTING HTML:
-${previousHtml.slice(0, 42000)}`
+${previousHtml.slice(0, 64000)}`
         : `Build a richly sculpted (~360-480 lines), ultra-realistic single-file Three.js ${targetMode === 'video3d' ? '3D cinematic animated video' : 'playable 3D game'} specifically crafted for:
 CONCEPT: "${cleanPrompt}"
 CAMERA: ${cameraView} | ${atmosphereInstruction} | TUNING: ${difficulty}
 
 Mandatory checklist:
-- <script type="module"> at end of <body>, renderer.setSize(innerWidth, innerHeight), document.body.appendChild(renderer.domElement)
+- <script type="module"> at end of <body>, <!-- BLUEPRINT: ... --> in <head>, renderer.setSize(innerWidth, innerHeight), document.body.appendChild(renderer.domElement)
 - Support GLTFLoader + DRACOLoader Sketchfab GLB slot swap via window.addEventListener('message', ...) NEXORA_INJECT_GLB_ASSETS alongside procedural PBR geometry fallbacks
-- Articulated hero/actors/vehicles in root THREE.Group at y=0 (pelvis/shoulder/elbow/thigh/knee joints, animated limbs/wheels, grounded soft contact shadow discs)
-- Rich thematic environment matching "${cleanPrompt}" (trimmed stepped buildings, foliage, mountain horizon, roads/arenas, practical lights, collectibles, interactive mechanics)
+- Articulated hero/actors/vehicles in root THREE.Group at y=0 (pelvis/shoulder/elbow/thigh/knee joints, animated limbs/wheels, grounded soft contact shadow discs, ground snapping & AABB solid obstacle bounds)
+- Rich thematic environment matching "${cleanPrompt}" (trimmed stepped buildings, foliage, mountain horizon, roads/arenas, practical lights, collectibles, interactive mechanics, clear objective)
 - Seamless fBm CanvasTexture ground + RoomEnvironment PMREM + EffectComposer/UnrealBloomPass/OutputPass + ACESFilmicToneMapping (exposure 0.92)
 - Volumetric cloud Sky Dome (r=440, camera far=520) + distant mountain ridge + scene.background + FogExp2
-- Non-overlapping safe-area HUD (top-right icon-only SVG buttons above minimap, no duplicate JUMP buttons, clean prompt-toast above buttons, right-half touch-drag orbit, hit-stop, no backdrop-filter) + Math.min(clock.getDelta(), 0.05) loop + Web Audio SFX
+- Smooth damped camera + idle/move/sprint/jump/action states + non-overlapping safe-area HUD (top-right icon-only SVG buttons above minimap, no duplicate JUMP buttons, clean prompt-toast above buttons, right-half touch-drag orbit, hit-stop, no backdrop-filter) + Math.min(clock.getDelta(), 0.05) loop + Web Audio SFX
 Start immediately with <!DOCTYPE html>.`;
     }
 

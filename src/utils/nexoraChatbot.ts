@@ -992,6 +992,103 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
     return applyStyleTone(mathAns, responseStyle);
   }
 
+  // Iteration & Self-Correction when user flags basic / broken / repetitive output
+  if (
+    /\b(basic|broken|repetitive|stiff|clipping|floating|flat pacing|boring|not working|too simple)\b/i.test(q) &&
+    messages.length >= 2
+  ) {
+    const hinglishMode = language === 'Hinglish' || language === 'Hindi' || /\b(bhai|yaar|kaise|kya|batao)\b/i.test(q);
+    const flaws: string[] = [];
+    if (/stiff|camera|snap/i.test(q)) flaws.push('**Stiff Camera:** Replace instant position assignment with exponential frame-rate damping (`camera.position.lerp(..., 1 - Math.exp(-8 * dt))`) and damped look-at targets.');
+    if (/clip|float|ground|collision|hitbox/i.test(q)) flaws.push('**Ground & Collision Bounds:** Snap entity Y to terrain height + contact shadow disc (`y = terrainY + 0.02`) and resolve solid obstacles via `THREE.Box3` / AABB push-out.');
+    if (/repetitive|flat|loop|static|basic|boring/i.test(q)) flaws.push('**Flat Pacing & Empty World:** Vary shot framing/actions across 4+ acts and populate roads, landmarks, practical lights, particles, and clear HUD feedback.');
+    if (flaws.length === 0) {
+      flaws.push(
+        '**Camera & Movement Feel:** Switch to smoothed exponential camera damping, clamped delta-time (`Math.min(dt, 0.05)`), and distinct `idle / move / sprint / jump / action` states.',
+        '**World Depth & Collisions:** Add solid AABB obstacle push-out, ground snapping with contact shadows, landmarks, and visual HUD feedback.'
+      );
+    }
+    return applyStyleTone(
+      hinglishMode
+        ? `**Diagnosis & Upgrade Plan:**\n${flaws.map((f) => `- ${f}`).join('\n')}\n\nNext step: **AI 3D Game Studio** ya **Animated Video Studio** me seedha batao kaunsa upgrade chahiye (jaise *"add damped chase cam, rain, and highway landmarks"*), aur main existing project ko bina reset kiye upgrade kar dunga.`
+        : `**Diagnosis & Concrete Upgrade Fix:**\n${flaws.map((f) => `- ${f}`).join('\n')}\n\nShare your target prompt or ask me to apply these upgrades directly in **AI 3D Game Studio** or **Video Studio**—I will upgrade the existing mechanics rather than repeating the old layout.`,
+      responseStyle
+    );
+  }
+
+  // MODE 1: 3D Game & Interactive World Builder in Chat
+  const asksGameBuild =
+    !/\b(what is|who made|history of|explain|tell me about)\b/i.test(q) &&
+    /\b(build|create|make|generate|design|write)\b.*\b(game|3d world|open[- ]?world|racing|driving|shooter|rpg|adventure|parkour|platformer|simulator)\b/i.test(q);
+  if (asksGameBuild) {
+    const cleanSubject = rawQuery.replace(/^(?:please\s+)?(?:build|create|make|generate|design|write)\s+(?:a|an|the)?\s*/i, '').trim() || '3D Adventure World';
+    return applyStyleTone(
+      `### Game Blueprint — ${cleanSubject}
+- **Core Loop & Objective:** Explore landmarks, complete checkpoint/combat objectives, earn combo score, and trigger Win/Retry progression.
+- **Controls:** \`WASD\` / Arrow Keys to move, \`Shift\` to sprint/boost, \`Space\` to jump/action, Mouse/Touch-drag to orbit, plus mobile virtual joystick & action buttons.
+- **Camera Behavior:** Damped third-person follow (\`1 - Math.exp(-7 * dt)\`) looking ahead of velocity with smooth collision pull-in—zero jarring snaps.
+- **World & Collision Rules:** Ground-snapped player/NPCs with contact shadows, \`THREE.Box3\` AABB solid obstacle resolution, and world perimeter bounds so nothing floats or clips.
+- **Visual Atmosphere:** Hemisphere sky/ground fill + shadow-casting directional sun, exponential fog horizon, road/landmark props, particle trails, and clean corner HUD.
+
+\`\`\`javascript
+// Modular Delta-Time Player + Damped Camera Core (Three.js)
+const state = { mode: 'idle', vel: new THREE.Vector3(), grounded: true, stamina: 100 };
+
+function updatePlayer(dt, input, obstacles, camera, target) {
+  const safeDt = Math.min(dt, 0.05);
+  const speed = input.sprint && state.stamina > 5 ? 14 : 8.5;
+  state.mode = input.moveLen > 0.1 ? (input.sprint ? 'sprint' : 'move') : state.grounded ? 'idle' : 'jump';
+
+  target.position.x += input.dirX * speed * safeDt;
+  target.position.z += input.dirZ * speed * safeDt;
+  // Ground snap & AABB push-out
+  target.position.y = Math.max(0, getTerrainHeight(target.position.x, target.position.z));
+  resolveAABBCollisions(target, obstacles);
+
+  // Smooth damped follow camera (no snap)
+  const desiredCam = target.position.clone().add(new THREE.Vector3(0, 5.2, 11.5));
+  camera.position.lerp(desiredCam, 1 - Math.exp(-7 * safeDt));
+  camera.lookAt(target.position.x, target.position.y + 1.4, target.position.z);
+}
+\`\`\`
+
+Open **AI 3D Game Studio** to play and iterate on the full playable 3D build live!`,
+      responseStyle
+    );
+  }
+
+  // MODE 2: AI Video Studio Storyboard in Chat (3-6 shots, never 1 static slide)
+  const asksVideoStoryboard =
+    !/\b(what is|who made|history of|explain)\b/i.test(q) &&
+    /\b(create|make|generate|direct|write|plan)\b.*\b(video|animation|animated scene|storyboard|reel|short|trailer|cutscene|scene)\b/i.test(q);
+  if (asksVideoStoryboard) {
+    const cleanTopic = rawQuery.replace(/^(?:please\s+)?(?:create|make|generate|direct|write|plan)\s+(?:a|an|the)?\s*/i, '').trim() || 'Cinematic Scene';
+    const isHindi = language === 'Hindi' || language === 'Hinglish' || /\b(hindi|hinglish|mein|ka|ki)\b/i.test(q);
+    return applyStyleTone(
+      `### Multi-Scene Video Storyboard — ${cleanTopic}
+
+1. **Shot 1 (0–4s) · Wide Establishing Orbit**
+   - **Action & Environment:** Sweeping arrival reveal introducing the hero subject of *${cleanTopic}* inside a richly lit landmark setting.
+   - **Lighting & Palette:** Golden-sky directional rim light, cool atmospheric haze, crisp foreground silhouettes.
+   - **Audio / Voiceover:** ${isHindi ? `"Safar ki shuruat hoti hai — ${cleanTopic} ek naye drishya me jeevant ho uthta hai."` : `"Opening wide across the world as ${cleanTopic} steps into motion."`}
+2. **Shot 2 (4–8s) · Smooth Tracking Push**
+   - **Action & Environment:** Subject accelerates forward past roadside/environmental landmarks as camera tracks alongside at eye level.
+   - **Lighting & Palette:** Dynamic contrast, subtle lens bloom on practical lights, brisk motion flow.
+   - **Audio / Voiceover:** ${isHindi ? `"Raftar tez hoti hai aur har mod par nayi detail samne aati hai."` : `"Momentum builds frame by frame as the tracking camera locks onto the action."`}
+3. **Shot 3 (8–12s) · Low-Angle Dolly Close-Up**
+   - **Action & Environment:** Tight heroic angle highlighting expression, texture, particles, and decisive turning beat.
+   - **Lighting & Palette:** Deep shadows with warm key light and subtle embers/rain reflections.
+   - **Audio / Voiceover:** ${isHindi ? `"Asli focus ab details aur turning point par aata hai."` : `"Closing in for the decisive turning beat where every detail shines."`}
+4. **Shot 4 (12–16s) · Sweeping Aerial Finale**
+   - **Action & Environment:** Smooth crane rise revealing the full scale of the world as the sequence resolves cleanly.
+   - **Lighting & Palette:** Balanced twilight gradient, subtle ambient swells, crisp title-safe framing.
+   - **Audio / Voiceover:** ${isHindi ? `"Oonchai se aakhiri nazara — ek yaadgar finale ke saath."` : `"Rising overhead into a clean aerial reveal to close the story."`}
+
+Open **Video Studio** to render all 4–6 shots with voiceover and export!`,
+      responseStyle
+    );
+  }
+
   // Rich multi-domain knowledge base (scored match)
   const topicAns = findBestKnowledgeTopic(q, language);
   if (topicAns) {

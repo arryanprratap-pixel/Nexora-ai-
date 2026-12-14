@@ -454,6 +454,7 @@ export async function generateThreeJsGame(
     speedMode?: GameSpeedMode;
     engine?: GameTargetEngine | 'auto';
     creationKind?: StudioCreationMode | 'auto';
+    previousState?: UniversalProjectState | null;
     previousHtml?: string;
     previousFiles?: StudioScriptFile[];
     modelId?: string;
@@ -473,6 +474,7 @@ export async function streamThreeJsGame(
     speedMode?: GameSpeedMode;
     engine?: GameTargetEngine | 'auto';
     creationKind?: StudioCreationMode | 'auto';
+    previousState?: UniversalProjectState | null;
     previousHtml?: string;
     previousFiles?: StudioScriptFile[];
     modelId?: string;

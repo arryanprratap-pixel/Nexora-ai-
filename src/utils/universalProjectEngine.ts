@@ -621,12 +621,14 @@ export function isIncrementalTweakPrompt(
   const lower = normalizeMultilingualPrompt(raw);
   if (!lower) return true;
 
-  // Explicit fresh build commands always start a brand-new project
+  // Explicit fresh build commands always start a brand-new project (do NOT reset on "create a new level / boss / map / car / weapon")
   if (
-    /\b(new game|another game|different game|start over|reset game|from scratch|naya game|dusra game|new app|another app|different app|new website|instead of this)\b/i.test(
+    /\b(new game|another game|different game|start over|reset game|from scratch|naya game|dusra game|new app|another app|different app|new website|instead of this|switch to (?:a )?new)\b/i.test(
       lower
     ) ||
-    /\b(make a new|build a new|create a new)\b/i.test(lower)
+    /\b(make a new|build a new|create a new)\s+(?:3d\s+|2d\s+)?(?:game|app|webapp|website|site|project|world)\b/i.test(
+      lower
+    )
   ) {
     return false;
   }
@@ -637,16 +639,25 @@ export function isIncrementalTweakPrompt(
 
   // Explicit upgrade / edit / add intent anywhere in the prompt (English, Hindi, Hinglish)
   const explicitUpgradeIntent =
-    /\b(upgrade|update|improve|enhance|modify|tweak|patch|fix|polish|badhao|sudhar|udgrade|upgarde|better graphics|more realistic|realistic|graphics|add|include|enable|switch|change|make it|increase|reduce|more|less|apply|set|turn on|toggle|isme|iss game|this game|current game|yeh game|ye game|dal do|laga do|jodo)\b/i.test(
+    /\b(upgrade|update|improve|enhance|modify|tweak|patch|fix|polish|refine|rework|redesign|revamp|overhaul|extend|expand|optimize|buff|nerf|level\s*\d+|next level|new level|new map|new stage|new boss|new car|new weapon|new mode|new feature|new enemy|new enemies|boss fight|better graphics|more realistic|ultra realistic graphics|realistic graphics|hd graphics|graphics|add|include|enable|switch|change|make it|make the|give me|give it|put|spawn|attach|equip|unlock|increase|reduce|more|less|harder|easier|faster|slower|bigger|smaller|apply|set|turn on|turn off|toggle|keep the|same game|existing game|current game|this game|this app|current app|in this|to this|badhao|sudhar|udgrade|upgarde|isme|iss game|iss app|yeh game|ye game|yeh app|ye app|dal do|laga do|jodo)\b/i.test(
       lower
     );
 
   if (explicitUpgradeIntent) {
-    // Only reset if user explicitly switched from a 3D game into a completely unrelated utility web app (e.g., "calculator")
-    if (matchedApp && !prevWasApp && !/\b(hud|scoreboard|timer|shop|garage|dashboard)\b/.test(lower)) {
+    // Only reset if user explicitly asked to switch from a game into a standalone web app/website
+    const explicitSwitchToWebApp =
+      /\b(new app|web ?app|website|switch to (?:an? )?(?:app|website)|turn.*into (?:an? )?(?:app|website)|instead of (?:the )?game)\b/i.test(
+        lower
+      );
+    if (matchedApp && !prevWasApp && explicitSwitchToWebApp) {
       return false;
     }
-    if (matchedGame && prevWasApp) {
+    // Only reset if user explicitly asked to switch from a web app into a standalone game
+    const explicitSwitchToGame =
+      /\b(new game|3d game|2d game|switch to (?:a )?game|turn.*into (?:a )?game|instead of (?:the )?app)\b/i.test(
+        lower
+      );
+    if (matchedGame && prevWasApp && explicitSwitchToGame) {
       return false;
     }
     return true;
@@ -673,7 +684,7 @@ export function isIncrementalTweakPrompt(
   // Short modifier-only prompts ("rain", "faster", "hardcore", "sunset lighting", "combo multiplier")
   const words = raw.toLowerCase().split(/\s+/);
   const modifierOnlyRx =
-    /\b(rain|snow|mist|fog|night|sunset|daylight|dark mode|light mode|faster|turbo|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore|camera|first-person|third-person|isometric)\b/;
+    /\b(rain|snow|mist|fog|night|sunset|daylight|dark mode|light mode|faster|turbo|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore|camera|first-person|third-person|isometric|harder|easier|level|boss|multiplayer)\b/;
   if (words.length <= 8 && modifierOnlyRx.test(lower) && !matchedApp && !matchedGame) {
     return true;
   }
@@ -770,7 +781,9 @@ export function parseUniversalPrompt(
     fallbackTitle = deriveNiceTitle(text, 'Horizon 3D World');
   }
 
+  const prevWasAppState = Boolean(incremental && prevState && (isWebAppCategory(prevState.category) || prevState.engine === 'webapp'));
   const asksFullStack =
+    (!incremental || prevWasAppState || Boolean(prevState?.isFullStack)) &&
     !matchedGame &&
     (subArchetype === 'fullstack_app' ||
       /\b(full[- ]?stack|fullstack|express(?:\s*api)?|sqlite|database|backend|rest\s*api|crud|api\s*server)\b/i.test(
@@ -781,7 +794,10 @@ export function parseUniversalPrompt(
     subArchetype = 'fullstack_app';
   }
 
-  const isApp = isWebAppCategory(category) || subArchetype === 'tic_tac_toe' || asksFullStack;
+  const isApp =
+    incremental && prevState
+      ? prevWasAppState
+      : isWebAppCategory(category) || subArchetype === 'tic_tac_toe' || asksFullStack;
   const asks2D =
     !isApp &&
     (/\b(2d|top-?down|side[- ]?scroller|pixel)\b/.test(lower) ||
@@ -793,33 +809,54 @@ export function parseUniversalPrompt(
   const asksVideo3D = !isApp && /\b(3d video|cutscene|animated movie|animated video|cinematic film)\b/.test(lower);
 
   let resolvedKind: StudioCreationMode;
-  if (isApp) {
-    resolvedKind = 'webapp';
-  } else if ((mode === 'video3d' || asksVideo3D) && !explicitNewGameIntent && !/\b(playable|2d|web ?app)\b/.test(lower)) {
-    resolvedKind = 'video3d';
-  } else if ((mode === 'game2d' || engine === 'canvas2d' || asks2D) && !/\b3d\b/.test(lower)) {
-    resolvedKind = 'game2d';
-  } else {
-    resolvedKind = 'game';
-  }
-
-  if (resolvedKind !== 'game2d' && subArchetype !== 'tic_tac_toe') {
-    if (subArchetype === 'shooter_2d') {
-      subArchetype = /\b(space|alien|galaxy|star)\b/.test(lower) ? 'space_shooter' : 'fps_shooter';
-    } else if (subArchetype === 'platformer_2d') {
-      subArchetype = 'parkour';
-    }
-  }
-
   let resolvedEngine: GameTargetEngine;
-  if (isApp) {
-    resolvedEngine = 'webapp';
-  } else if (resolvedKind === 'game2d') {
-    resolvedEngine = 'canvas2d';
-  } else if (engine === 'blender' || asksBlender) {
-    resolvedEngine = 'blender';
+
+  if (incremental && prevState) {
+    const wantsConvertTo2D = /\b(convert|switch|make it)\s+(?:to\s+)?2d\b/i.test(lower);
+    const wantsConvertTo3D = /\b(convert|switch|make it)\s+(?:to\s+)?3d\b/i.test(lower);
+    const wantsBlenderUpgrade = /\b(export|switch|convert)\s+(?:to\s+)?blender\b/i.test(lower);
+
+    if (wantsBlenderUpgrade && !isApp) {
+      resolvedKind = prevState.kind;
+      resolvedEngine = 'blender';
+    } else if (wantsConvertTo2D && !isApp) {
+      resolvedKind = 'game2d';
+      resolvedEngine = 'canvas2d';
+    } else if (wantsConvertTo3D && !isApp) {
+      resolvedKind = 'game';
+      resolvedEngine = 'threejs';
+    } else {
+      resolvedKind = prevState.kind;
+      resolvedEngine = prevState.engine;
+    }
   } else {
-    resolvedEngine = 'threejs';
+    if (isApp) {
+      resolvedKind = 'webapp';
+    } else if ((mode === 'video3d' || asksVideo3D) && !explicitNewGameIntent && !/\b(playable|2d|web ?app)\b/.test(lower)) {
+      resolvedKind = 'video3d';
+    } else if ((mode === 'game2d' || engine === 'canvas2d' || asks2D) && !/\b3d\b/.test(lower)) {
+      resolvedKind = 'game2d';
+    } else {
+      resolvedKind = 'game';
+    }
+
+    if (resolvedKind !== 'game2d' && subArchetype !== 'tic_tac_toe') {
+      if (subArchetype === 'shooter_2d') {
+        subArchetype = /\b(space|alien|galaxy|star)\b/.test(lower) ? 'space_shooter' : 'fps_shooter';
+      } else if (subArchetype === 'platformer_2d') {
+        subArchetype = 'parkour';
+      }
+    }
+
+    if (isApp) {
+      resolvedEngine = 'webapp';
+    } else if (resolvedKind === 'game2d') {
+      resolvedEngine = 'canvas2d';
+    } else if (engine === 'blender' || asksBlender) {
+      resolvedEngine = 'blender';
+    } else {
+      resolvedEngine = 'threejs';
+    }
   }
 
   const isFreshTopic = !incremental;
@@ -856,26 +893,43 @@ export function parseUniversalPrompt(
   else if (/\b(mist|fog|volumetric|haze|atmospheric)\b/.test(lower)) weather = 'mist';
   else if (/\b(clear sky|no rain|sunny)\b/.test(lower)) weather = 'clear';
 
+  const genericUpgradeCue =
+    incremental &&
+    /\b(upgrade|improve|enhance|polish|refine|better graphics|more realistic|ultra realistic|next level|level\s*\d+|boss)\b/i.test(
+      lower
+    );
+
   const baseSpeed =
     difficulty === 'Hardcore' ? 28 : difficulty === 'Relaxed' ? 18 : 23;
-  const speedBoost = /\b(faster|speed|turbo|hyper|extreme|nitro)\b/.test(lower) ? 5 : 0;
+  const speedDelta = /\b(faster|speed|turbo|hyper|extreme|nitro)\b/.test(lower)
+    ? 5
+    : /\b(slower|slow down)\b/.test(lower)
+      ? -3
+      : genericUpgradeCue
+        ? 2
+        : 0;
   const playerSpeed =
     incremental && prevState
-      ? Math.min(40, Math.max(14, prevState.playerSpeed + speedBoost))
-      : baseSpeed + speedBoost;
+      ? Math.min(40, Math.max(14, prevState.playerSpeed + speedDelta))
+      : baseSpeed + Math.max(0, speedDelta);
 
   const baseEnemies =
     difficulty === 'Hardcore' ? 9 : difficulty === 'Relaxed' ? 4 : 6;
-  const extraEnemies = /\b(more enem|more rival|traffic|swarm|horde|wave|boss)\b/.test(lower)
+  const extraEnemies = /\b(more enem|more rival|traffic|swarm|horde|wave|boss|level\s*\d+|next level)\b/.test(lower)
     ? 3
-    : 0;
+    : /\b(fewer|easier|less enem)\b/.test(lower)
+      ? -2
+      : genericUpgradeCue && (category === 'shooter' || category === 'survival' || category === 'fighting' || subArchetype === 'open_world_gta')
+        ? 2
+        : 0;
   const enemyCount =
     incremental && prevState
-      ? Math.min(18, prevState.enemyCount + extraEnemies)
-      : baseEnemies + extraEnemies;
+      ? Math.min(18, Math.max(2, prevState.enemyCount + extraEnemies))
+      : Math.max(2, baseEnemies + extraEnemies);
 
   const hasBoostTrail =
     (incremental && Boolean(prevState?.hasBoostTrail)) ||
+    Boolean(genericUpgradeCue && !isApp) ||
     /\b(boost|trail|nitro|spark|flame|glow|particle)\b/.test(lower) ||
     category === 'racing' ||
     subArchetype === 'space_shooter' ||
@@ -883,10 +937,12 @@ export function parseUniversalPrompt(
 
   const hasCameraShake =
     (incremental && Boolean(prevState?.hasCameraShake)) ||
+    Boolean(genericUpgradeCue && !isApp) ||
     /\b(shake|impact|recoil|explosion|cinematic)\b/.test(lower);
 
   const hasComboMultiplier =
     (incremental && Boolean(prevState?.hasComboMultiplier)) ||
+    Boolean(genericUpgradeCue && !isApp) ||
     /\b(combo|multiplier|streak|rival|score)\b/.test(lower);
 
   const cameraView: Exclude<GameCameraView, 'Auto'> =
@@ -913,6 +969,16 @@ export function parseUniversalPrompt(
   if (resolvedKind === 'video3d') featuresSet.add('cinematic orbit cut');
 
   const promptKeywords = extractPromptKeywords(text);
+  const mergedKeywords =
+    incremental && prevState
+      ? Array.from(new Set([...(prevState.promptKeywords || []), ...promptKeywords])).slice(0, 12)
+      : promptKeywords;
+  const combinedRawPrompt =
+    incremental && prevState?.rawPrompt
+      ? prevState.rawPrompt.toLowerCase().includes(text.toLowerCase()) || !text
+        ? prevState.rawPrompt
+        : `${prevState.rawPrompt} | ${text}`.slice(0, 600)
+      : text || prevState?.rawPrompt || title;
 
   return {
     category,
@@ -921,9 +987,14 @@ export function parseUniversalPrompt(
     kind: resolvedKind,
     engine: resolvedEngine,
     title,
-    rawPrompt: text || prevState?.rawPrompt || title,
-    promptKeywords: promptKeywords.length > 0 ? promptKeywords : prevState?.promptKeywords || [],
-    themeMode: subArchetype === 'horror_survival' && !/\b(daylight|sunny|bright)\b/.test(lower) ? 'neon_night' : themeMode,
+    rawPrompt: combinedRawPrompt,
+    promptKeywords: mergedKeywords.length > 0 ? mergedKeywords : prevState?.promptKeywords || [],
+    themeMode:
+      subArchetype === 'horror_survival' &&
+      !incremental &&
+      !/\b(daylight|sunny|bright)\b/.test(lower)
+        ? 'neon_night'
+        : themeMode,
     cameraView,
     difficulty,
     weather,
@@ -1282,24 +1353,63 @@ export function synthesizeUniversalProject(
   );
 
   const incrementalUpgrade = isIncrementalTweakPrompt(params.prompt, previousState);
+  const promptLowerNorm = normalizeMultilingualPrompt(params.prompt || '');
   if (directorOverride) {
-    if (!incrementalUpgrade) {
+    if (!incrementalUpgrade || !previousState) {
       if (directorOverride.title) projectState.title = directorOverride.title;
       if (directorOverride.category) projectState.category = directorOverride.category;
       if (directorOverride.subArchetype) projectState.subArchetype = directorOverride.subArchetype;
       if (directorOverride.worldBiome) projectState.worldBiome = directorOverride.worldBiome;
+      if (directorOverride.themeMode) projectState.themeMode = directorOverride.themeMode;
+      if (directorOverride.weather) projectState.weather = directorOverride.weather;
+      if (directorOverride.primaryColor) projectState.primaryColor = directorOverride.primaryColor;
+      if (directorOverride.accentColor) projectState.accentColor = directorOverride.accentColor;
+      if (typeof directorOverride.playerSpeed === 'number') {
+        projectState.playerSpeed = Math.min(40, Math.max(12, directorOverride.playerSpeed));
+      }
+      if (typeof directorOverride.enemyCount === 'number') {
+        projectState.enemyCount = Math.min(18, Math.max(2, directorOverride.enemyCount));
+      }
+      if (directorOverride.cameraView) projectState.cameraView = directorOverride.cameraView;
+    } else {
+      const askedThemeChange = /\b(theme|mode|night|day|daylight|sunny|sunset|dusk|cyber|neon|dark|light|emerald|mood|lighting|atmosphere)\b/.test(promptLowerNorm);
+      const askedWeatherChange = /\b(rain|storm|snow|blizzard|mist|fog|haze|clear sky|sunny|weather)\b/.test(promptLowerNorm);
+      const askedColorChange = /\b(color|colour|palette|red|crimson|blue|cyan|green|emerald|purple|violet|gold|orange|pink|neon)\b/.test(promptLowerNorm);
+      const askedCameraChange = /\b(first[- ]?person|fps|chase|isometric|third[- ]?person|camera)\b/.test(promptLowerNorm);
+      const askedSlowOrEasy = /\b(slower|slow down|easier|fewer|less enem)\b/.test(promptLowerNorm);
+
+      if (askedThemeChange && directorOverride.themeMode && projectState.themeMode === previousState.themeMode) {
+        projectState.themeMode = directorOverride.themeMode;
+      }
+      if (
+        askedWeatherChange &&
+        directorOverride.weather &&
+        (projectState.weather === previousState.weather || directorOverride.weather !== 'clear')
+      ) {
+        projectState.weather = directorOverride.weather;
+      }
+      if (askedColorChange && directorOverride.primaryColor && projectState.primaryColor === previousState.primaryColor) {
+        projectState.primaryColor = directorOverride.primaryColor;
+      }
+      if (askedColorChange && directorOverride.accentColor && projectState.accentColor === previousState.accentColor) {
+        projectState.accentColor = directorOverride.accentColor;
+      }
+      if (askedCameraChange && directorOverride.cameraView && projectState.cameraView === previousState.cameraView) {
+        projectState.cameraView = directorOverride.cameraView;
+      }
+      if (typeof directorOverride.playerSpeed === 'number') {
+        const clampedSpeed = Math.min(40, Math.max(12, directorOverride.playerSpeed));
+        projectState.playerSpeed = askedSlowOrEasy
+          ? clampedSpeed
+          : Math.max(projectState.playerSpeed, clampedSpeed);
+      }
+      if (typeof directorOverride.enemyCount === 'number') {
+        const clampedCount = Math.min(18, Math.max(2, directorOverride.enemyCount));
+        projectState.enemyCount = askedSlowOrEasy
+          ? clampedCount
+          : Math.max(projectState.enemyCount, clampedCount);
+      }
     }
-    if (directorOverride.themeMode) projectState.themeMode = directorOverride.themeMode;
-    if (directorOverride.weather) projectState.weather = directorOverride.weather;
-    if (directorOverride.primaryColor) projectState.primaryColor = directorOverride.primaryColor;
-    if (directorOverride.accentColor) projectState.accentColor = directorOverride.accentColor;
-    if (typeof directorOverride.playerSpeed === 'number') {
-      projectState.playerSpeed = Math.min(40, Math.max(12, directorOverride.playerSpeed));
-    }
-    if (typeof directorOverride.enemyCount === 'number') {
-      projectState.enemyCount = Math.min(16, Math.max(2, directorOverride.enemyCount));
-    }
-    if (directorOverride.cameraView) projectState.cameraView = directorOverride.cameraView;
     if (directorOverride.customAssetQueries) {
       projectState.customAssetQueries = directorOverride.customAssetQueries;
     }

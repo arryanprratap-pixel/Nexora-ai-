@@ -3577,6 +3577,184 @@ test('POST /api/admin/sync-users mirrors Cloud Firestore users into the server l
   }
 });
 
+test('Upgrade requests preserve core game, title, engine, rawPrompt tokens, and theme without replacing the whole game', () => {
+  const initial = synthesizeUniversalProject({
+    prompt: 'Lamborghini neon night highway police chase',
+    engine: 'threejs',
+    creationKind: 'game',
+    difficulty: 'Balanced',
+  });
+  assert.equal(initial.projectState.subArchetype, 'supercar');
+  assert.equal(initial.projectState.themeMode, 'neon_night');
+  assert.equal(initial.engine, 'threejs');
 
+  const upgradePrompts = [
+    'upgrade',
+    'upgrade graphics',
+    'create a new level with rain',
+    'add boss helicopter and database leaderboard',
+    'add music player radio',
+    'add 2d minimap radar',
+  ];
 
+  let currentState = initial.projectState;
+  for (const upPrompt of upgradePrompts) {
+    assert.equal(
+      isIncrementalTweakPrompt(upPrompt, currentState),
+      true,
+      `Expected incremental upgrade for "${upPrompt}"`
+    );
+    const next = synthesizeUniversalProject(
+      {
+        prompt: upPrompt,
+        engine: 'auto',
+        creationKind: 'auto',
+        difficulty: 'Balanced',
+      },
+      currentState,
+      // Simulate stale/default director response trying to reset theme/colors/archetype
+      {
+        title: 'Horizon 3D World',
+        subArchetype: 'sandbox_world',
+        worldBiome: 'city',
+        themeMode: 'daylight',
+        weather: 'clear',
+        primaryColor: '#2563eb',
+        accentColor: '#06b6d4',
+        playerSpeed: 20,
+        enemyCount: 4,
+        cameraView: 'Third-Person',
+      }
+    );
+    assert.equal(next.title, initial.title, `Title drifted on "${upPrompt}"`);
+    assert.equal(next.engine, 'threejs', `Engine drifted on "${upPrompt}"`);
+    assert.equal(next.creationKind, 'game', `Mode drifted on "${upPrompt}"`);
+    assert.equal(next.projectState.subArchetype, 'supercar', `SubArchetype drifted on "${upPrompt}"`);
+    assert.equal(next.projectState.themeMode, 'neon_night', `Theme drifted on "${upPrompt}"`);
+    assert.ok(
+      (next.projectState.rawPrompt || '').toLowerCase().includes('lamborghini'),
+      `Initial rawPrompt token lost on "${upPrompt}"`
+    );
+    currentState = next.projectState;
+  }
+
+  assert.equal(currentState.weather, 'rain');
+  assert.ok(currentState.upgrades.length >= 6);
+  assert.ok(currentState.hasBoostTrail);
+  assert.ok(currentState.hasCameraShake);
+  assert.ok(currentState.hasComboMultiplier);
+
+  // Explicit brand-new game requests MUST still switch cleanly
+  assert.equal(isIncrementalTweakPrompt('make a new game Minecraft', currentState), false);
+  assert.equal(isIncrementalTweakPrompt('new game Dragon knight survival', currentState), false);
+});
+
+test('POST /api/game-director preserves previousState identity and visuals on upgrade prompts', async () => {
+  const server = http.createServer(serverApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const prevState = {
+    category: 'sandbox',
+    subArchetype: 'open_world_gta',
+    worldBiome: 'coastal',
+    kind: 'game',
+    engine: 'threejs',
+    title: 'Neon Vice City',
+    rawPrompt: 'GTA Vice City coastal chase',
+    promptKeywords: ['gta', 'vice', 'coastal'],
+    themeMode: 'neon_night',
+    cameraView: 'Third-Person',
+    difficulty: 'Balanced',
+    weather: 'clear',
+    primaryColor: '#dc2626',
+    accentColor: '#f59e0b',
+    playerSpeed: 26,
+    enemyCount: 7,
+    hasBoostTrail: true,
+    hasCameraShake: true,
+    hasComboMultiplier: true,
+    upgrades: [],
+    features: ['boost trail FX'],
+    promptHistory: ['GTA Vice City coastal chase'],
+  };
+
+  try {
+    const resp = await fetch(`${baseUrl}/api/game-director`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'upgrade graphics and add boss helicopter',
+        cameraView: 'Auto',
+        difficulty: 'Balanced',
+        previousState: prevState,
+      }),
+    });
+    assert.equal(resp.status, 200);
+    const data = (await resp.json()) as Record<string, unknown>;
+    assert.equal(data.title, 'Neon Vice City');
+    assert.equal(data.subArchetype, 'open_world_gta');
+    assert.equal(data.worldBiome, 'coastal');
+    assert.equal(data.themeMode, 'neon_night');
+    assert.equal(data.primaryColor, '#dc2626');
+    assert.equal(data.accentColor, '#f59e0b');
+    assert.equal(data.cameraView, 'Third-Person');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('NEXORA AI system prompt and local engine enforce Game Blueprint, 3-6 shot storyboards, and flaw self-correction', () => {
+  const sys = buildSystemPrompt('English', 'Balanced');
+  assert.match(sys, /Game Blueprint/i);
+  assert.match(sys, /3–6 shots/i);
+  assert.match(sys, /idle\/move\/sprint\/jump\/action/i);
+  assert.match(sys, /ITERATION & SELF-CORRECTION/i);
+
+  const gameChat = generateNexoraChatReply({
+    messages: [{ id: 'u1', role: 'user', content: 'Build an open world 3D racing game', createdAt: Date.now() }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.match(gameChat, /Game Blueprint/i);
+  assert.match(gameChat, /Camera Behavior/i);
+  assert.match(gameChat, /World & Collision Rules/i);
+  assert.match(gameChat, /Math\.exp/);
+
+  const videoChat = generateNexoraChatReply({
+    messages: [{ id: 'u2', role: 'user', content: 'Create a video about a neon samurai in rain', createdAt: Date.now() }],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.match(videoChat, /Shot 1/);
+  assert.match(videoChat, /Shot 4/);
+
+  const selfCorrect = generateNexoraChatReply({
+    messages: [
+      { id: 'u1', role: 'user', content: 'Make a 3D game', createdAt: Date.now() },
+      { id: 'a1', role: 'assistant', content: 'Initial build', createdAt: Date.now() },
+      { id: 'u2', role: 'user', content: 'The camera is stiff and output feels basic and repetitive', createdAt: Date.now() },
+    ],
+    language: 'English',
+    responseStyle: 'Balanced',
+  });
+  assert.match(selfCorrect, /Stiff Camera/i);
+  assert.match(selfCorrect, /Flat Pacing/i);
+
+  // Even short 8s prompts never collapse into 1 static slide
+  const shortClip = synthesizeLocalVideoStoryboard({
+    topic: 'dancer ki taiyaari',
+    durationSeconds: 8,
+    videoType: '3d_animation',
+    style: 'Cinematic 3D',
+    aspectRatio: '9:16',
+    language: 'Hinglish',
+  });
+  assert.ok(shortClip.scenes.length >= 3 && shortClip.scenes.length <= 6);
+  const narrations = new Set(shortClip.scenes.map((s) => s.narration));
+  assert.equal(narrations.size, shortClip.scenes.length);
+  assert.ok(shortClip.scenes.every((s) => Boolean(s.imagePrompt && s.imagePrompt.includes('framing'))));
+});
 

@@ -741,6 +741,7 @@ export interface GeneratedGameProject {
   importedAssets?: Partial<Record<StudioAssetSlotKey, ImportedSketchfabAsset>>;
   turns: GameIterationTurn[];
   quality: GameQualitySummary;
+  hasCustomCode?: boolean;
   createdAt: number;
   updatedAt: number;
 }

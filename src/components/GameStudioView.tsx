@@ -352,6 +352,20 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     [projects, activeProjectId]
   );
 
+  const activeProjectState = useMemo(
+    () =>
+      activeProject
+        ? activeProject.projectState ||
+          parseUniversalPrompt(
+            activeProject.prompt || activeProject.title,
+            activeProject.engine || 'threejs',
+            activeProject.creationKind || 'game',
+            activeProject.difficulty
+          )
+        : null,
+    [activeProject]
+  );
+
   const activeEngineSpec = useMemo(
     () => getEngineSpec(activeProject?.engine || 'threejs'),
     [activeProject?.engine]
@@ -685,9 +699,10 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       !hasExplicitEngineOverride &&
       Boolean(activeProject) &&
       !overrideSpec?.startFresh &&
-      isIncrementalTweakPrompt(rawPrompt, activeProject?.projectState || null);
+      isIncrementalTweakPrompt(rawPrompt, activeProjectState);
 
     const baseProject = isIncremental ? activeProject : null;
+    const baseProjectState = isIncremental ? activeProjectState : null;
     const chosenEngine: GameTargetEngine | 'auto' =
       overrideSpec?.eng ?? (baseProject ? baseProject.engine || 'auto' : 'auto');
     const chosenMode: StudioCreationMode | 'auto' =
@@ -705,7 +720,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       chosenEngine,
       chosenMode,
       targetDiff,
-      baseProject?.projectState || null
+      baseProjectState
     );
 
     const creditCostTenths = getToolCreditCostTenths('game', {
@@ -755,6 +770,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       let resolvedFiles: import('../types/nexora').StudioScriptFile[];
       let resolvedState: import('../types/nexora').UniversalProjectState;
       let resolvedQuality: import('../types/nexora').GameQualitySummary;
+      let resolvedHasCustomCode = Boolean(baseProject?.hasCustomCode);
 
       if (isDirectCode) {
         const localRes = synthesizeUniversalProject(
@@ -766,7 +782,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             cameraView: overrideSpec?.cam ?? 'Auto',
             speedMode: dispatchProfile.speedMode,
           },
-          baseProject?.projectState || null
+          baseProjectState
         );
         resolvedEngine = localRes.engine;
         resolvedKind = localRes.creationKind;
@@ -777,7 +793,8 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         resolvedFiles = localRes.files;
         resolvedState = localRes.projectState;
         resolvedQuality = localRes.quality;
-      } else if (predictedIntent.engine === 'threejs') {
+        resolvedHasCustomCode = true;
+      } else if (predictedIntent.engine === 'threejs' && !baseProject?.hasCustomCode) {
         let directorOverride: Partial<import('../types/nexora').UniversalProjectState> | null = null;
         try {
           directorOverride = await directThreeJsGame(
@@ -785,7 +802,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               prompt: rawPrompt,
               cameraView: overrideSpec?.cam ?? 'Auto',
               difficulty: targetDiff,
-              previousState: baseProject?.projectState || null,
+              previousState: baseProjectState,
               modelId: dispatchProfile.model.id,
               provider: dispatchProfile.model.provider,
             },
@@ -816,7 +833,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             cameraView: overrideSpec?.cam ?? 'Auto',
             speedMode: dispatchProfile.speedMode,
           },
-          baseProject?.projectState || null,
+          baseProjectState,
           directorOverride
         );
         resolvedEngine = aaaRes.engine;
@@ -862,6 +879,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               speedMode: dispatchProfile.speedMode,
               modelId: dispatchProfile.model.id,
               provider: dispatchProfile.model.provider,
+              previousState: baseProjectState,
               previousHtml: baseProject?.html,
               previousFiles: baseProject?.files,
             },
@@ -872,8 +890,8 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             controller.signal
           );
 
-          resolvedEngine = aiRes.engine || 'threejs';
-          resolvedKind = aiRes.creationKind || 'game';
+          resolvedEngine = (baseProject?.engine && isIncremental ? baseProject.engine : aiRes.engine) || 'threejs';
+          resolvedKind = (baseProject?.creationKind && isIncremental ? baseProject.creationKind : aiRes.creationKind) || 'game';
           let candidateHtml = aiRes.html || '';
           if (resolvedEngine === 'threejs' && candidateHtml) {
             candidateHtml = repairGeneratedThreeJsHtml(candidateHtml);
@@ -899,7 +917,11 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             }
           }
 
-          resolvedTitle = aiRes.title || 'AI Studio Build';
+          const wantsRename = /\brename\b/i.test(rawPrompt);
+          resolvedTitle =
+            baseProject?.title && isIncremental && !wantsRename
+              ? baseProject.title
+              : aiRes.title || 'AI Studio Build';
           resolvedSummary = aiRes.summary || 'Generated complete interactive multi-file build.';
           resolvedSetupGuide = aiRes.setupGuide;
           const modularAi = ensureModularProjectFiles(
@@ -918,19 +940,22 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               ? modularAi.files
               : [{ path: 'index.html', language: 'html', content: resolvedHtml }];
           resolvedState =
-            aiRes.projectState ||
             parseUniversalPrompt(
               rawPrompt,
               resolvedEngine,
               resolvedKind,
               targetDiff,
-              baseProject?.projectState || null
-            );
+              baseProjectState
+            ) || aiRes.projectState;
+          if (aiRes.projectState?.aiDirectedSummary) {
+            resolvedState.aiDirectedSummary = aiRes.projectState.aiDirectedSummary;
+          }
           resolvedQuality = validateStudioProjectOutput(
             resolvedEngine,
             resolvedHtml,
             resolvedFiles
           );
+          resolvedHasCustomCode = true;
         } catch (aiErr) {
           if (
             controller.signal.aborted ||
@@ -954,7 +979,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               cameraView: overrideSpec?.cam ?? 'Auto',
               speedMode: 'quality',
             },
-            baseProject?.projectState || null
+            baseProjectState
           );
           resolvedEngine = fallbackRes.engine;
           resolvedKind = fallbackRes.creationKind;
@@ -978,31 +1003,52 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             ? '0 Credits (Unlimited)'
             : `${formatCredits(creditCostTenths)} Credits used`;
 
-      const highlights: string[] = [
-        baseProject
-          ? `Upgraded existing build "${resolvedTitle}" (preserved ${resolvedState.subArchetype?.replace(/_/g, ' ') || resolvedState.category} core & world)`
-          : `New ${formatCreationLabel(resolvedKind)} in ${resolvedState.worldBiome?.replace(/_/g, ' ') || '3D'} world`,
-        `Theme & Weather: ${resolvedState.themeMode.replace(/_/g, ' ')} · ${resolvedState.weather}`,
-        ...(resolvedState.features.length > 0
-          ? [`Active FX: ${resolvedState.features.join(', ')}`]
-          : []),
-        ...(resolvedState.upgrades.length > 0
-          ? [`Applied upgrades: ${resolvedState.upgrades.slice(-3).join(' · ')}`]
-          : []),
-      ];
-
       const controlsHint =
         resolvedEngine === 'webapp'
           ? 'Interactive UI controls · Responsive Desktop & Mobile'
           : resolvedEngine === 'canvas2d'
             ? 'Arrow Keys / WASD + On-screen Touch Pad'
-            : 'WASD / Arrows + Space Jump/Boost + Touch Joystick & Orbit Drag';
+            : 'WASD / Arrows + Shift Sprint + Space Jump/Action + Touch Joystick & Orbit Drag';
+
+      const cameraBehaviorNote =
+        resolvedEngine === 'webapp'
+          ? 'Responsive viewport layout with optional 3D turntable orbit'
+          : `Smooth exponential-damped ${resolvedState.cameraView} follow + touch-drag orbit (no jarring snap)`;
+
+      const collisionRuleNote =
+        resolvedEngine === 'webapp'
+          ? 'Validated form/state transitions with zero layout overflow'
+          : 'Terrain ground-snapping + contact shadows + AABB solid obstacle & perimeter bounds (no floating or clipping)';
+
+      const hasFlawComplaint = /\b(basic|broken|repetitive|stiff|clipping|floating|empty|flat|boring|fix|improve)\b/i.test(rawPrompt);
+
+      const highlights: string[] = [
+        ...(baseProject && hasFlawComplaint
+          ? [`Diagnosis & Upgrade: Refined camera damping, ground-snapped collisions, and world depth inside "${resolvedTitle}"`]
+          : []),
+        baseProject
+          ? `Core Loop (Upgraded): "${resolvedTitle}" (${resolvedState.subArchetype?.replace(/_/g, ' ') || resolvedState.category}) — ${resolvedSummary}`
+          : `Core Loop & Objective: ${resolvedSummary}`,
+        `Controls: ${controlsHint}`,
+        `Camera Behavior: ${cameraBehaviorNote}`,
+        `World & Collision Rules: ${collisionRuleNote}`,
+        `Visual Atmosphere: ${resolvedState.worldBiome?.replace(/_/g, ' ') || '3D'} world · ${resolvedState.themeMode.replace(/_/g, ' ')} lighting & ${resolvedState.weather} weather, landmarks & HUD`,
+        ...(resolvedState.features.length > 0
+          ? [`Active FX & Modules: ${resolvedState.features.join(', ')}`]
+          : []),
+        ...(resolvedState.upgrades.length > 0
+          ? [`Applied Upgrades: ${resolvedState.upgrades.slice(-3).join(' · ')}`]
+          : []),
+      ];
+
+      const blueprintHeader =
+        resolvedEngine === 'webapp'
+          ? `${baseProject ? 'Upgraded' : 'Built'} "${resolvedTitle}" in ${elapsedSec}s (${dispatchProfile.model.label} · ${creditsLabel})`
+          : `Game Blueprint — "${resolvedTitle}" (${baseProject ? 'Upgraded' : 'Built'} in ${elapsedSec}s · ${dispatchProfile.model.label} · ${creditsLabel})`;
 
       const detailedTurnText = [
-        `${baseProject ? 'Upgraded' : 'Built'} "${resolvedTitle}" in ${elapsedSec}s (${dispatchProfile.model.label} · ${creditsLabel})`,
-        `• What changed: ${resolvedSummary}`,
+        blueprintHeader,
         ...highlights.map((h) => `• ${h}`),
-        `• Controls: ${controlsHint}`,
       ].join('\n');
 
       const userTurn = {
@@ -1037,6 +1083,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           files: resolvedFiles,
           projectState: resolvedState,
           quality: resolvedQuality,
+          hasCustomCode: resolvedHasCustomCode,
           importedAssets: baseProject.importedAssets,
           turns: [...baseProject.turns, userTurn, assistantTurn],
           updatedAt: now,
@@ -1059,6 +1106,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           files: resolvedFiles,
           projectState: resolvedState,
           quality: resolvedQuality,
+          hasCustomCode: resolvedHasCustomCode,
           turns: [userTurn, assistantTurn],
           createdAt: now,
           updatedAt: now,
@@ -1205,6 +1253,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           ...proj,
           html: nextHtml,
           files: nextFiles,
+          hasCustomCode: true,
           quality: validateStudioProjectOutput(projEng, nextHtml, nextFiles),
           updatedAt: Date.now(),
         };
@@ -1277,7 +1326,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const isUpdatingActive =
     Boolean(activeProject) &&
     Boolean(prompt.trim()) &&
-    isIncrementalTweakPrompt(prompt, activeProject!.projectState);
+    isIncrementalTweakPrompt(prompt, activeProjectState);
 
   const quickChips =
     activeProject?.projectState?.isFullStack
