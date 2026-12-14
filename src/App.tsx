@@ -148,7 +148,7 @@ export default function App() {
     let currentFbUser: User | null = null;
     const unsubAcct = subscribeAccountUpdates((acct) => {
       setAccountRecord(acct);
-      if (currentFbUser?.emailVerified) {
+      if (currentFbUser && !currentFbUser.isAnonymous) {
         void syncOwnerUsageToFirestore(currentFbUser, acct).catch(() => {});
       }
     });
@@ -178,7 +178,7 @@ export default function App() {
             avatarUrl: user.photoURL || prev.profile.avatarUrl,
           },
         }));
-        if (user.emailVerified) {
+        if (!user.isAnonymous) {
           await syncUserProfileDoc(user).catch(() => {});
         }
         const idToken = await user.getIdToken().catch(() => undefined);

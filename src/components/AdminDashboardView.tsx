@@ -21,6 +21,7 @@ import {
   adminUpsertUserInFirestore,
   fetchAllPaymentRequestsFromFirestore,
   fetchAllUsersFromFirestore,
+  signInWithEmail,
   signInWithGoogle,
 } from '../firebase';
 import {
@@ -31,6 +32,7 @@ import {
   adminSendCreditsOnServer,
   adminSetUnlimitedOnServer,
   adminSetUserBanOnServer,
+  adminSyncCloudUsersOnServer,
   fetchAdminOverview,
 } from '../utils/apiClient';
 import {
@@ -79,6 +81,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [cloudSynced, setCloudSynced] = useState(false);
   const [cloudWarning, setCloudWarning] = useState<string | null>(null);
+  const [sourceCounts, setSourceCounts] = useState<{ server: number; cloud: number }>({
+    server: 0,
+    cloud: 0,
+  });
+  const [showCloudEmailForm, setShowCloudEmailForm] = useState(false);
+  const [cloudAdminEmail, setCloudAdminEmail] = useState('arryanprratap@gmail.com');
+  const [cloudAdminPassword, setCloudAdminPassword] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
@@ -124,16 +133,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           if (uRes.status === 'fulfilled') {
             cloudUsers = uRes.value;
             cloudOk = true;
+            if (cloudUsers.length > 0) {
+              void adminSyncCloudUsersOnServer(token, cloudUsers).catch(() => {});
+            }
           } else {
+            const errDetail = uRes.reason instanceof Error ? uRes.reason.message : String(uRes.reason || '');
             setCloudWarning(
-              'Could not read Cloud Firestore users yet. Showing server ledger users.'
+              `Could not read Cloud Firestore users (${errDetail.slice(0, 160)}). Showing server ledger users.`
             );
           }
           if (pRes.status === 'fulfilled') {
             cloudPayments = pRes.value;
           } else if (uRes.status === 'fulfilled') {
+            const pErr = pRes.reason instanceof Error ? pRes.reason.message : String(pRes.reason || '');
             setCloudWarning(
-              'Could not read Cloud Firestore payment requests yet.'
+              `Could not read Cloud Firestore payment requests (${pErr.slice(0, 160)}).`
             );
           }
         }
@@ -146,6 +160,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         );
 
         setCloudSynced(cloudOk);
+        setSourceCounts({ server: serverRes.users.length, cloud: cloudUsers.length });
         setUsers(mergedUsers);
         setPayments(mergedPayments);
         setStats(computeAdminOverviewStats(mergedUsers, mergedPayments));
@@ -245,11 +260,44 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Google Admin sign-in failed.';
+      if (/unauthorized-domain|popup/i.test(msg)) {
+        setShowCloudEmailForm(true);
+      }
       if (adminToken) {
         setActionError(msg);
       } else {
         setLoginError(msg);
       }
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleCloudEmailAdminConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cloudAdminEmail.trim() || !cloudAdminPassword) return;
+    setLoginBusy(true);
+    setLoginError(null);
+    setActionError(null);
+    try {
+      const user = await signInWithEmail(cloudAdminEmail.trim(), cloudAdminPassword);
+      if (!isVerifiedAdminEmail(user.email, user.emailVerified)) {
+        const msg = `Signed in as ${user.email || 'another account'}. Verified Cloud Admin access requires arryanprratap@gmail.com.`;
+        if (adminToken) setActionError(msg);
+        else setLoginError(msg);
+        return;
+      }
+      setCloudAdminPassword('');
+      setShowCloudEmailForm(false);
+      if (!adminToken) {
+        await unlockWithFirebaseUser(user);
+      } else {
+        await loadOverview(adminToken);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Cloud Admin sign-in failed.';
+      if (adminToken) setActionError(msg);
+      else setLoginError(msg);
     } finally {
       setLoginBusy(false);
     }
@@ -516,7 +564,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           )}
 
-          <div className="mt-5">
+          <div className="mt-5 space-y-2.5">
             <button
               type="button"
               disabled={loginBusy}
@@ -530,6 +578,45 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   : 'Sign in with Google Admin (Cloud Sync)'}
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setShowCloudEmailForm((v) => !v)}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <span>Use Cloud Admin Email &amp; Password ({cloudAdminEmail})</span>
+            </button>
+
+            {showCloudEmailForm && (
+              <form
+                onSubmit={handleCloudEmailAdminConnect}
+                className="space-y-2 rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-3"
+              >
+                <input
+                  type="email"
+                  value={cloudAdminEmail}
+                  onChange={(e) => setCloudAdminEmail(e.target.value)}
+                  placeholder="arryanprratap@gmail.com"
+                  required
+                  className="w-full rounded-lg border border-cyan-500/30 bg-white px-3 py-2 text-xs text-slate-900 focus:border-cyan-500 focus:outline-none dark:bg-slate-900 dark:text-white"
+                />
+                <input
+                  type="password"
+                  value={cloudAdminPassword}
+                  onChange={(e) => setCloudAdminPassword(e.target.value)}
+                  placeholder="Firebase Admin password"
+                  required
+                  className="w-full rounded-lg border border-cyan-500/30 bg-white px-3 py-2 text-xs text-slate-900 focus:border-cyan-500 focus:outline-none dark:bg-slate-900 dark:text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={loginBusy}
+                  className="w-full rounded-lg bg-cyan-600 px-3 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-60"
+                >
+                  {loginBusy ? 'Signing in...' : 'Unlock & Sync Cloud Users'}
+                </button>
+              </form>
+            )}
           </div>
 
           <div className="my-4 flex items-center gap-3 text-[11px] uppercase tracking-wider text-slate-400">
@@ -636,24 +723,66 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
 
         {!isFirebaseAdmin && (
-          <div className="flex flex-col gap-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2.5 text-xs text-cyan-900 dark:text-cyan-200">
-              <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400" />
-              <div>
-                <p className="font-semibold">Connect Google Admin for All Cloud Users</p>
-                <p className="mt-0.5 opacity-90">
-                  Currently showing local server accounts only. Sign in with <strong>arryanprratap@gmail.com</strong> to load every Cloud Firestore user and cross-device payment request.
-                </p>
+          <div className="space-y-3 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3.5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5 text-xs text-cyan-900 dark:text-cyan-200">
+                <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400" />
+                <div>
+                  <p className="font-semibold">Connect Cloud Admin for Every Cross-Device User</p>
+                  <p className="mt-0.5 opacity-90">
+                    Showing {sourceCounts.server} server ledger users. Connect <strong>arryanprratap@gmail.com</strong> to pull every Cloud Firestore user &amp; payment request.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={loginBusy}
+                  onClick={() => void handleGoogleAdminConnect()}
+                  className="rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-60 whitespace-nowrap"
+                >
+                  Connect Google Admin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCloudEmailForm((v) => !v)}
+                  className="rounded-xl border border-cyan-500/40 bg-white/70 px-3 py-2 text-xs font-semibold text-cyan-900 hover:bg-white dark:bg-slate-900/70 dark:text-cyan-200 dark:hover:bg-slate-900 whitespace-nowrap"
+                >
+                  Email Sign-In
+                </button>
               </div>
             </div>
-            <button
-              type="button"
-              disabled={loginBusy}
-              onClick={() => void handleGoogleAdminConnect()}
-              className="shrink-0 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-60 whitespace-nowrap"
-            >
-              Connect Google Admin
-            </button>
+
+            {showCloudEmailForm && (
+              <form
+                onSubmit={handleCloudEmailAdminConnect}
+                className="flex flex-col gap-2 border-t border-cyan-500/20 pt-3 sm:flex-row sm:items-center"
+              >
+                <input
+                  type="email"
+                  value={cloudAdminEmail}
+                  onChange={(e) => setCloudAdminEmail(e.target.value)}
+                  placeholder="arryanprratap@gmail.com"
+                  required
+                  className="flex-1 rounded-xl border border-cyan-500/30 bg-white px-3 py-2 text-xs text-slate-900 focus:border-cyan-500 focus:outline-none dark:bg-slate-900 dark:text-white"
+                />
+                <input
+                  type="password"
+                  value={cloudAdminPassword}
+                  onChange={(e) => setCloudAdminPassword(e.target.value)}
+                  placeholder="Firebase Admin password"
+                  required
+                  className="flex-1 rounded-xl border border-cyan-500/30 bg-white px-3 py-2 text-xs text-slate-900 focus:border-cyan-500 focus:outline-none dark:bg-slate-900 dark:text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={loginBusy}
+                  className="rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-60 whitespace-nowrap"
+                >
+                  {loginBusy ? 'Connecting...' : 'Sync Cloud Users'}
+                </button>
+              </form>
+            )}
           </div>
         )}
 
@@ -664,11 +793,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         )}
 
         {/* KPI Cards */}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#101726]">
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Users</p>
             <p className="mt-1 font-display text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
               {stats.totalUsers}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+              Server: {sourceCounts.server} · Cloud: {sourceCounts.cloud}
             </p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#101726]">
@@ -859,7 +991,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           <span className="text-sm font-semibold text-slate-900 dark:text-white">
                             {u.displayName}
                           </span>
-                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                          <span className="min-w-0 break-all text-xs text-slate-500 dark:text-slate-400">
                             {u.email}
                           </span>
                           <span className="text-[11px] font-medium text-slate-400">

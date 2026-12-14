@@ -1,12 +1,23 @@
+import type {
+  DirectAiEngineId,
+  StudioCreationMode,
+  VideoAspectRatio,
+  VideoFormatType,
+} from '../types/nexora';
+
 export type FreeAiToolCategory = 'video' | 'app';
 
 export interface FreeAiToolEntry {
-  id: 'meta_ai' | 'yt_ai' | 'google_vids' | 'zsky_ai' | 'google_flow';
+  id: DirectAiEngineId;
   name: string;
   shortLabel: string;
-  url: string;
   categories: FreeAiToolCategory[];
   tagline: string;
+  studioModelId: string;
+  defaultVideoFormat: Exclude<VideoFormatType, 'auto'>;
+  defaultAspectRatio: VideoAspectRatio;
+  defaultAppMode: StudioCreationMode;
+  starterPrompt: string;
 }
 
 export const FREE_AI_TOOLS: FreeAiToolEntry[] = [
@@ -14,73 +25,56 @@ export const FREE_AI_TOOLS: FreeAiToolEntry[] = [
     id: 'meta_ai',
     name: 'Meta AI',
     shortLabel: 'Meta AI',
-    url: 'https://www.meta.ai/',
     categories: ['video', 'app'],
-    tagline: 'Free AI video, reels & visual studio',
+    tagline: 'Built-in Llama 3.3 cinema & interactive builder',
+    studioModelId: 'meta-ai',
+    defaultVideoFormat: 'cinematic_story',
+    defaultAspectRatio: '16:9',
+    defaultAppMode: 'game',
+    starterPrompt:
+      'Build an ultra-realistic 3D neon street racing game with rain reflections, turbo boost, and dynamic chase camera',
   },
   {
     id: 'yt_ai',
     name: 'YT AI Studio',
     shortLabel: 'YT AI',
-    url: 'https://studio.youtube.com/',
     categories: ['video'],
-    tagline: 'YouTube Dream Screen, Shorts & creator AI',
+    tagline: 'Built-in vertical 9:16 Shorts & viral reel director',
+    studioModelId: 'meta-ai',
+    defaultVideoFormat: 'shorts',
+    defaultAspectRatio: '9:16',
+    defaultAppMode: 'game',
+    starterPrompt:
+      'Create a high-energy 9:16 dance stage reel with volumetric spotlights, laser beams, and synced beat captions',
   },
   {
     id: 'google_vids',
     name: 'Google Vids',
     shortLabel: 'Google Vids',
-    url: 'https://docs.google.com/videos/u/0',
     categories: ['video', 'app'],
-    tagline: 'Free Google AI video & presentation creator',
+    tagline: 'Built-in widescreen AI presentation deck & interactive web studio',
+    studioModelId: 'google-vids',
+    defaultVideoFormat: 'presentation_slideshow',
+    defaultAspectRatio: '16:9',
+    defaultAppMode: 'webapp',
+    starterPrompt:
+      'Create an interactive executive presentation deck web app with animated KPI slides, charts, and speaker notes',
   },
   {
     id: 'zsky_ai',
     name: 'ZSky AI',
     shortLabel: 'ZSky AI',
-    url: 'https://zsky.ai/',
     categories: ['video', 'app'],
-    tagline: 'Free AI video & app generator',
-  },
-  {
-    id: 'google_flow',
-    name: 'Google Flow',
-    shortLabel: 'Google Flow',
-    url: 'https://labs.google/fx/tools/flow',
-    categories: ['video'],
-    tagline: 'Google Labs AI filmmaking canvas',
+    tagline: 'Built-in ZSky motion scenes & full-stack app generator',
+    studioModelId: 'zsky-ai',
+    defaultVideoFormat: '2d_motion',
+    defaultAspectRatio: '16:9',
+    defaultAppMode: 'webapp',
+    starterPrompt:
+      'Build a sleek modern SaaS dashboard web app with interactive charts, dark mode, and live filtering',
   },
 ];
 
 export function getFreeAiToolsByCategory(category: FreeAiToolCategory): FreeAiToolEntry[] {
   return FREE_AI_TOOLS.filter((tool) => tool.categories.includes(category));
-}
-
-export async function copyPromptForExternalTool(rawPrompt: string): Promise<boolean> {
-  const clean = (rawPrompt || '').trim();
-  if (!clean || typeof navigator === 'undefined') return false;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(clean);
-      return true;
-    }
-  } catch {
-    // Fall back to execCommand copy below
-  }
-  try {
-    if (typeof document !== 'undefined') {
-      const ta = document.createElement('textarea');
-      ta.value = clean;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      ta.remove();
-      return ok;
-    }
-  } catch {
-    // Ignore clipboard restrictions
-  }
-  return false;
 }

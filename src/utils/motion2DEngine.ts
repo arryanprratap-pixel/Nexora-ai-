@@ -183,11 +183,14 @@ export class Motion2DEngine implements VideoEngineController {
       if (existing) continue;
 
       const img = new Image();
-      img.crossOrigin = 'anonymous';
+      if (!/^data:/i.test(url)) {
+        img.crossOrigin = 'anonymous';
+      }
       const entry: CachedSceneImage = { url, img, loaded: false, failed: false };
       this.imageCache.set(url, entry);
       img.onload = () => {
         entry.loaded = true;
+        entry.failed = false;
         if (!this.disposed && !this.isPlaying && this.storyboard) {
           this.renderAt(this.storyboard, this.currentTime);
         }
@@ -349,21 +352,37 @@ export class Motion2DEngine implements VideoEngineController {
       return true;
     }
 
-    // Minimal ambient editorial gradient if no Imagen frame is loaded yet (no blocky shapes!)
+    // Reuse any already-loaded sibling scene photo so playback never stalls on an empty frame
+    const fallbackScene = storyboard.scenes.find((s) => Boolean(this.getLoadedSceneImage(s)));
+    const fallbackImg = this.getLoadedSceneImage(fallbackScene);
+    if (fallbackImg) {
+      this.drawCoverImageWithKenBurns(ctx, fallbackImg, w, h, scene, sceneIndex, sceneProgress, 0.92);
+      return true;
+    }
+
+    // Clean cinema beam + architectural grid fallback when offline / loading
     const accent = scene.background?.accentColor || '#38BDF8';
-    const orb = ctx.createRadialGradient(
-      w * (0.35 + sceneProgress * 0.3),
-      h * 0.42,
-      12,
-      w * 0.5,
-      h * 0.45,
-      Math.max(w, h) * 0.65
-    );
-    orb.addColorStop(0, `${accent}33`);
-    orb.addColorStop(0.5, 'rgba(99, 102, 241, 0.12)');
-    orb.addColorStop(1, 'rgba(5, 8, 18, 0)');
-    ctx.fillStyle = orb;
-    ctx.fillRect(0, 0, w, h);
+    ctx.save();
+    ctx.strokeStyle = `${accent}26`;
+    ctx.lineWidth = 1.25;
+    for (let i = 1; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, (h * i) / 4);
+      ctx.lineTo(w, (h * i) / 4);
+      ctx.stroke();
+    }
+    const beam = ctx.createLinearGradient(w * 0.25, 0, w * 0.75, h * 0.85);
+    beam.addColorStop(0, `${accent}30`);
+    beam.addColorStop(1, 'rgba(5, 8, 18, 0)');
+    ctx.fillStyle = beam;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.22, 0);
+    ctx.lineTo(w * 0.78, 0);
+    ctx.lineTo(w * 0.92, h * 0.88);
+    ctx.lineTo(w * 0.08, h * 0.88);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
     return false;
   }
 
@@ -412,7 +431,8 @@ export class Motion2DEngine implements VideoEngineController {
         sceneIndex,
         totalScenes,
         sceneProgress,
-        storyboard
+        storyboard,
+        hasImage
       );
     } else {
       this.drawMotionCinemaOverlay(
@@ -752,9 +772,10 @@ export class Motion2DEngine implements VideoEngineController {
     sceneIndex: number,
     totalScenes: number,
     sceneProgress: number,
-    storyboard: VideoStoryboard
+    storyboard: VideoStoryboard,
+    hasImage = true
   ) {
-    // Clean top & bottom scrims over photorealistic 9:16 Imagen image
+    // Clean top & bottom scrims over photorealistic 9:16 scene image
     const topScrim = ctx.createLinearGradient(0, 0, 0, h * 0.24);
     topScrim.addColorStop(0, 'rgba(4, 6, 14, 0.72)');
     topScrim.addColorStop(1, 'rgba(4, 6, 14, 0)');
@@ -813,6 +834,15 @@ export class Motion2DEngine implements VideoEngineController {
     ctx.textAlign = 'center';
     ctx.fillText(hookText.toUpperCase(), w / 2, hookY + 19.5, hookMaxTextW);
     ctx.restore();
+
+    if (!hasImage) {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = `800 ${Math.max(18, Math.round(w * 0.068))}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillText(scene.title.slice(0, 28), w / 2, h * 0.48, w - padX * 2);
+      ctx.restore();
+    }
 
     // 3. Lower-Third Kinetic Word-Highlighted Captions (viral short-form style)
     const rawCaption = (scene.subtitle || scene.narration || scene.title).trim();

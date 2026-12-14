@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clapperboard,
   Download,
-  ExternalLink,
   Film,
   ImagePlus,
   Loader2,
@@ -49,16 +48,15 @@ import {
   type VideoEngineController,
 } from '../utils/motion2DEngine';
 import { ProceduralAudioEngine } from '../utils/proceduralAudioEngine';
-import {
-  copyPromptForExternalTool,
-  getFreeAiToolsByCategory,
-} from '../utils/freeAiTools';
+import { getFreeAiToolsByCategory } from '../utils/freeAiTools';
 import type {
   AppLanguage,
+  DirectAiEngineId,
   TtsProvider,
   VideoAnimationIntensity,
   VideoAspectRatio,
   VideoCameraOverride,
+  VideoDirectSource,
   VideoEngineMode,
   VideoFilmGrade,
   VideoFormatType,
@@ -84,6 +82,7 @@ const VIDEO_STARTER_CHIPS: Array<{
   prompt: string;
   style: VideoVisualStyle;
   engineMode: VideoEngineMode;
+  directSource?: VideoDirectSource;
   videoType?: VideoFormatType;
   aspectRatio?: VideoAspectRatio;
   durationSeconds?: number;
@@ -93,32 +92,39 @@ const VIDEO_STARTER_CHIPS: Array<{
     prompt: 'A matte black supercar drifting through rain-soaked Tokyo neon streets at midnight, volumetric mist, anamorphic lens flare, photorealistic cinema',
     style: 'Realistic 3D',
     engineMode: 'veo_ai',
+    directSource: 'meta_ai',
+    videoType: 'cinematic_story',
     aspectRatio: '16:9',
   },
   {
     label: 'Viral 30s Short (YT AI)',
-    prompt: 'Create a fast-paced 9:16 YouTube Shorts video about a luxury futuristic espresso machine brewing golden crema in dramatic studio lighting',
+    prompt: 'Create a fast-paced 9:16 YouTube Shorts dance stage showcase "Dancer ki taiyaari" with dramatic purple spotlights and kinetic beat captions',
     style: 'Cinematic 3D',
     engineMode: 'veo_ai',
+    directSource: 'yt_ai',
     videoType: 'shorts',
     aspectRatio: '9:16',
     durationSeconds: 30,
   },
   {
-    label: 'Startup Deck Slideshow',
+    label: 'Presentation Deck (Google Vids)',
     prompt: 'Create a startup presentation slideshow covering AI climate analytics, satellite monitoring, customer growth KPIs, and 2026 global roadmap',
     style: 'Educational 3D',
-    engineMode: 'nexora_cinema',
+    engineMode: 'veo_ai',
+    directSource: 'google_vids',
     videoType: 'presentation_slideshow',
     aspectRatio: '16:9',
-    durationSeconds: 60,
+    durationSeconds: 30,
   },
   {
-    label: 'Deep Ocean Film (Meta AI)',
-    prompt: 'Sunlight piercing deep Pacific ocean waters beside a glowing coral reef and majestic manta ray swimming smoothly, 4k nature film',
+    label: 'Motion Reel (ZSky AI)',
+    prompt: 'ZSky futuristic neon skyline drone flythrough with glowing cyber towers and ocean mist reflections, crisp ultra-detailed film look',
     style: 'Realistic 3D',
     engineMode: 'veo_ai',
+    directSource: 'zsky_ai',
+    videoType: '2d_motion',
     aspectRatio: '16:9',
+    durationSeconds: 30,
   },
 ];
 
@@ -238,8 +244,8 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [videoType, setVideoType] = useState<VideoFormatType>('shorts');
   const [durationSeconds, setDurationSeconds] = useState(30);
   const [veoDurationSeconds, setVeoDurationSeconds] = useState(15);
-  const [metaYtSource, setMetaYtSource] = useState<'auto' | 'meta_ai' | 'yt_ai'>('auto');
-  const [copiedToolNotice, setCopiedToolNotice] = useState<string>('');
+  const [metaYtSource, setMetaYtSource] = useState<VideoDirectSource>('auto');
+  const [directEngineNotice, setDirectEngineNotice] = useState<string>('');
   const [style, setStyle] = useState<VideoVisualStyle>('Realistic 3D');
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [resolution, setResolution] = useState<VideoResolution>('720p');
@@ -295,13 +301,54 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     durationSeconds: activeExtendDuration,
   });
 
-  const handleLaunchExternalTool = (toolName: string) => {
-    void copyPromptForExternalTool(topic).then((copied) => {
-      setCopiedToolNotice(
-        copied ? `Prompt copied · opening ${toolName}` : `Opening ${toolName}`
-      );
-      window.setTimeout(() => setCopiedToolNotice(''), 2400);
-    });
+  const getDirectSourceLabel = (src: VideoDirectSource): string => {
+    switch (src) {
+      case 'meta_ai':
+        return 'Meta AI';
+      case 'yt_ai':
+        return 'YT AI';
+      case 'google_vids':
+        return 'Google Vids';
+      case 'zsky_ai':
+        return 'ZSky AI';
+      default:
+        return 'Meta AI · YT AI · Google Vids · ZSky';
+    }
+  };
+
+  const selectDirectAiSource = (
+    src: VideoDirectSource,
+    options?: { fillPromptIfEmpty?: boolean }
+  ) => {
+    setEngineMode('veo_ai');
+    setIsPlaying(false);
+    setMetaYtSource(src);
+
+    if (src === 'yt_ai') {
+      setAspectRatio('9:16');
+      setVideoType('shorts');
+      setCinemaBars(false);
+    } else if (src === 'google_vids') {
+      setAspectRatio('16:9');
+      setVideoType('presentation_slideshow');
+      setCinemaBars(false);
+    } else if (src === 'zsky_ai') {
+      setAspectRatio('16:9');
+      setVideoType('2d_motion');
+      setCinemaBars(false);
+    } else if (src === 'meta_ai') {
+      setVideoType('cinematic_story');
+    }
+
+    if (options?.fillPromptIfEmpty && !topic.trim() && src !== 'auto') {
+      const matched = freeVideoTools.find((t) => t.id === (src as DirectAiEngineId));
+      if (matched?.starterPrompt) {
+        setTopic(matched.starterPrompt);
+      }
+    }
+
+    setDirectEngineNotice(`${getDirectSourceLabel(src)} active inside NEXORA`);
+    window.setTimeout(() => setDirectEngineNotice(''), 2200);
   };
 
   useEffect(() => {
@@ -660,13 +707,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       }
 
       if (targetEngine === 'veo_ai') {
-        setGenStage(
-          metaYtSource === 'yt_ai'
-            ? 'YT AI · Generating Shorts/Video & narration...'
-            : metaYtSource === 'meta_ai'
-              ? 'Meta AI · Directing cinematic scenes & visuals...'
-              : 'Meta AI · YT AI · Generating multi-scene video...'
-        );
+        setGenStage(`${getDirectSourceLabel(metaYtSource)} · Generating scenes & artwork...`);
         setGenPercent(36);
 
         const veoRes = await generateVeoVideo(
@@ -1285,7 +1326,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               AI Video Studio
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Free Meta AI &amp; YT AI video generator, Google Vids, ZSky AI &amp; AI Shorts/Slideshows ·{' '}
+              Direct Meta AI, YT AI, Google Vids &amp; ZSky AI video studio ·{' '}
               <span className="font-semibold text-amber-600 dark:text-amber-400">
                 {isAccountUnlimited
                   ? 'Unlimited (0 Cr)'
@@ -1294,25 +1335,31 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             </p>
           </div>
           <div className="flex flex-col items-end gap-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {freeVideoTools.map((tool) => (
-                <a
-                  key={tool.id}
-                  href={tool.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={tool.tagline}
-                  onClick={() => handleLaunchExternalTool(tool.shortLabel)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-indigo-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-                >
-                  <span>{tool.shortLabel}</span>
-                  <ExternalLink className="h-3 w-3 text-indigo-400" />
-                </a>
-              ))}
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Built-in direct AI video engines">
+              {freeVideoTools.map((tool) => {
+                const isSelected = engineMode === 'veo_ai' && metaYtSource === tool.id;
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    title={tool.tagline}
+                    onClick={() => selectDirectAiSource(tool.id, { fillPromptIfEmpty: true })}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                      isSelected
+                        ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:border-cyan-400 dark:text-cyan-300'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Sparkles className={`h-3 w-3 ${isSelected ? 'text-cyan-400' : 'text-indigo-400'}`} />
+                    <span>{tool.shortLabel}</span>
+                  </button>
+                );
+              })}
             </div>
-            {copiedToolNotice && (
+            {directEngineNotice && (
               <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                {copiedToolNotice}
+                {directEngineNotice}
               </span>
             )}
           </div>
@@ -1348,7 +1395,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   }`}
                 >
                   <Wand2 className="h-3 w-3 shrink-0" />
-                  <span className="truncate">Meta AI · YT AI</span>
+                  <span className="truncate">Direct AI (4)</span>
                 </button>
                 <button
                   type="button"
@@ -1391,8 +1438,8 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                 {engineMode === 'luma_ai'
                   ? 'Generates native MP4 video streams via Luma Dream Machine Ray-2.'
                   : engineMode === 'veo_ai'
-                    ? 'Free Meta AI visual director & YT AI Shorts/Video pipeline with instant scene playback.'
-                    : 'Gemini Flash Image (plus Pollinations Flux / SVG fallback) paired with script, voiceover & Ken Burns motion.'}
+                    ? 'Meta AI, YT AI, Google Vids & ZSky AI directly connected inside NEXORA with zero external links.'
+                    : 'Gemini Flash Image (plus Pollinations Flux / Vector Studio) paired with script, voiceover & Ken Burns motion.'}
               </p>
             </div>
 
@@ -1420,6 +1467,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                       setTopic(starter.prompt);
                       setStyle(starter.style);
                       setEngineMode(starter.engineMode);
+                      setMetaYtSource(starter.directSource || 'auto');
                       if (starter.videoType) {
                         setVideoType(starter.videoType);
                         if (starter.videoType !== 'auto') {
@@ -1454,28 +1502,25 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                    Meta AI / YT AI Channel
+                    Direct AI Engine (Built-In)
                   </label>
                   <div
                     role="group"
-                    aria-label="Meta AI or YT AI source"
-                    className="mt-1 grid grid-cols-3 gap-1.5"
+                    aria-label="Direct AI video engine"
+                    className="mt-1 grid grid-cols-2 sm:grid-cols-3 gap-1.5"
                   >
                     {[
-                      { id: 'auto' as const, label: 'Auto (Meta+YT)' },
+                      { id: 'auto' as const, label: 'Auto (All 4)' },
                       { id: 'meta_ai' as const, label: 'Meta AI' },
                       { id: 'yt_ai' as const, label: 'YT AI' },
+                      { id: 'google_vids' as const, label: 'Google Vids' },
+                      { id: 'zsky_ai' as const, label: 'ZSky AI' },
                     ].map((src) => (
                       <button
                         key={src.id}
                         type="button"
                         aria-pressed={metaYtSource === src.id}
-                        onClick={() => {
-                          setMetaYtSource(src.id);
-                          if (src.id === 'yt_ai' && aspectRatio !== '9:16') {
-                            setAspectRatio('9:16');
-                          }
-                        }}
+                        onClick={() => selectDirectAiSource(src.id)}
                         className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
                           metaYtSource === src.id
                             ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
@@ -1903,7 +1948,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     {engineMode === 'nexora_cinema'
                       ? `Generate AI ${videoType === 'presentation_slideshow' ? 'Deck' : 'Short'}`
                       : engineMode === 'veo_ai'
-                        ? `Generate Meta AI · YT AI Video`
+                        ? `Generate ${metaYtSource === 'auto' ? 'Direct AI' : getDirectSourceLabel(metaYtSource)} Video`
                         : `Generate MP4 Video`}{' '}
                     ·{' '}
                     {isAccountUnlimited
@@ -1955,36 +2000,40 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                         <span>
                           {engineMode === 'luma_ai'
                             ? 'Luma Dream Machine Ray-2'
-                            : 'Meta AI · YT AI Video Studio'}
+                            : 'Meta AI · YT AI · Google Vids · ZSky AI'}
                         </span>
                       </div>
                       <h2 className="font-display text-lg font-semibold text-white">
                         {engineMode === 'luma_ai'
                           ? 'Luma Ray-2 Video Stage'
-                          : 'Meta AI · YT AI Video Stage'}
+                          : `${getDirectSourceLabel(metaYtSource)} Video Stage`}
                       </h2>
                       <p className="mt-1.5 max-w-md text-xs text-slate-400">
                         {engineMode === 'luma_ai'
-                          ? 'Enter a prompt on the left to stream native MP4 video from Luma Ray-2, or switch to Meta AI · YT AI.'
-                          : 'Generate multi-scene videos with Meta AI & YT AI right here, or launch free external studios with one tap:'}
+                          ? 'Enter a prompt on the left to stream native MP4 video from Luma Ray-2, or switch to Direct AI.'
+                          : 'All 4 video AI engines run directly inside NEXORA with zero external links — pick an engine below:'}
                       </p>
                       {engineMode === 'veo_ai' && (
                         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                          {freeVideoTools
-                            .filter((t) => t.id !== 'google_flow')
-                            .map((tool) => (
-                              <a
+                          {freeVideoTools.map((tool) => {
+                            const selected = metaYtSource === tool.id;
+                            return (
+                              <button
                                 key={tool.id}
-                                href={tool.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={() => handleLaunchExternalTool(tool.shortLabel)}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-400/50 hover:text-white whitespace-nowrap"
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={() => selectDirectAiSource(tool.id, { fillPromptIfEmpty: true })}
+                                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                                  selected
+                                    ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                                    : 'border-slate-700 bg-slate-900/90 text-slate-200 hover:border-cyan-400/50 hover:text-white'
+                                }`}
                               >
+                                <Sparkles className="h-3 w-3 text-cyan-400" />
                                 <span>{tool.shortLabel}</span>
-                                <ExternalLink className="h-3 w-3 text-cyan-400" />
-                              </a>
-                            ))}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>

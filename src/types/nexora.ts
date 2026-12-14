@@ -211,6 +211,10 @@ export type VideoFps = 24 | 30 | 60;
 
 export type VideoAnimationIntensity = 'subtle' | 'dynamic' | 'cinematic';
 
+export type DirectAiEngineId = 'meta_ai' | 'yt_ai' | 'google_vids' | 'zsky_ai';
+
+export type VideoDirectSource = 'auto' | DirectAiEngineId;
+
 export type VideoEngineMode = 'nexora_cinema' | 'veo_ai' | 'luma_ai';
 
 export type VideoFilmGrade =

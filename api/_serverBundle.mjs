@@ -173,6 +173,36 @@ var AI_MODEL_CATALOG = [
     recommendedFor: ["chat"]
   },
   {
+    id: "meta-ai",
+    label: "Meta AI (Llama 3.3)",
+    provider: "openrouter",
+    providerName: "Meta AI Direct",
+    tagline: "Built-in Meta Llama 3.3 games & visuals",
+    specialty: "Fast 3D worlds, stories & interactive web builders",
+    supportsVision: false,
+    recommendedFor: ["game", "chat", "coding"]
+  },
+  {
+    id: "google-vids",
+    label: "Google Vids AI",
+    provider: "gemini",
+    providerName: "Google Vids Direct",
+    tagline: "Built-in interactive decks & explainer apps",
+    specialty: "Widescreen presentation decks, visual explainers & web studios",
+    supportsVision: true,
+    recommendedFor: ["game", "coding", "chat"]
+  },
+  {
+    id: "zsky-ai",
+    label: "ZSky AI",
+    provider: "openrouter",
+    providerName: "ZSky AI Direct",
+    tagline: "Built-in ZSky motion & app builder",
+    specialty: "Responsive web apps, dashboards, games & motion visuals",
+    supportsVision: false,
+    recommendedFor: ["game", "coding", "chat"]
+  },
+  {
     id: "mistralai/mistral-large-2411",
     label: "Mistral Large",
     provider: "openrouter",
@@ -204,7 +234,10 @@ var MODEL_ALIASES = {
   kimi: "kimi-k2",
   "moonshotai/kimi-k2": "kimi-k2",
   fable: "fable-5",
-  "fable-5-reasoning": "fable-5"
+  "fable-5-reasoning": "fable-5",
+  meta_ai: "meta-ai",
+  google_vids: "google-vids",
+  zsky_ai: "zsky-ai"
 };
 function getModelSpec(modelId) {
   const key = (modelId || "").trim().toLowerCase();
@@ -14086,27 +14119,81 @@ var ADMIN_TOKEN_SECRET = (process.env.ADMIN_TOKEN_SECRET || "").trim() || crypto
 var ADMIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1e3;
 var RECEIPT_TTL_MS = 5 * 60 * 1e3;
 var refundedReceiptIds = /* @__PURE__ */ new Set();
+var lastLoadedMtimeMs = 0;
+function backfillLocalAuthAccounts(db) {
+  let changed = false;
+  if (!db.localAuth) return false;
+  for (const authRec of Object.values(db.localAuth)) {
+    if (!authRec || !authRec.uid) continue;
+    if (!db.accounts[authRec.uid]) {
+      const now = Date.now();
+      db.accounts[authRec.uid] = {
+        uid: authRec.uid,
+        email: authRec.email,
+        displayName: authRec.displayName || authRec.email.split("@")[0] || "Creator",
+        creditTenths: STARTER_CREDIT_TENTHS,
+        ...isUnlimitedCreditEmail(authRec.email) ? { isUnlimited: true } : {},
+        banUntil: null,
+        totalChatsUsed: 0,
+        totalAppsBuilt: 0,
+        createdAt: authRec.createdAt || now,
+        updatedAt: authRec.createdAt || now
+      };
+      changed = true;
+    }
+  }
+  return changed;
+}
 function loadStore() {
   try {
     if (!fs.existsSync(STORE_PATH)) {
       return { accounts: {}, paymentRequests: [], localAuth: {} };
     }
+    const stat = fs.statSync(STORE_PATH);
+    lastLoadedMtimeMs = stat.mtimeMs || 0;
     const raw = fs.readFileSync(STORE_PATH, "utf8");
     const parsed = JSON.parse(raw);
-    return {
+    const db = {
       accounts: parsed.accounts && typeof parsed.accounts === "object" ? parsed.accounts : {},
       paymentRequests: Array.isArray(parsed.paymentRequests) ? parsed.paymentRequests : [],
       localAuth: parsed.localAuth && typeof parsed.localAuth === "object" ? parsed.localAuth : {}
     };
+    backfillLocalAuthAccounts(db);
+    return db;
   } catch {
     return { accounts: {}, paymentRequests: [], localAuth: {} };
   }
 }
 var ledger = loadStore();
+function syncStoreFromDiskIfUpdated() {
+  try {
+    if (!fs.existsSync(STORE_PATH)) return;
+    const mtime = fs.statSync(STORE_PATH).mtimeMs || 0;
+    if (mtime <= lastLoadedMtimeMs) return;
+    const disk = loadStore();
+    for (const [uid, diskAcct] of Object.entries(disk.accounts)) {
+      const mem = ledger.accounts[uid];
+      if (!mem || (diskAcct.updatedAt || 0) > (mem.updatedAt || 0)) {
+        ledger.accounts[uid] = diskAcct;
+      }
+    }
+    if (disk.localAuth) {
+      ledger.localAuth = { ...ledger.localAuth || {}, ...disk.localAuth };
+    }
+    const seenPay = new Set(ledger.paymentRequests.map((p) => p.id));
+    for (const pr of disk.paymentRequests) {
+      if (!seenPay.has(pr.id)) {
+        ledger.paymentRequests.push(pr);
+      }
+    }
+  } catch {
+  }
+}
 function persistStore() {
   try {
     fs.writeFileSync(TEMP_STORE_PATH, JSON.stringify(ledger, null, 2), "utf8");
     fs.renameSync(TEMP_STORE_PATH, STORE_PATH);
+    lastLoadedMtimeMs = fs.statSync(STORE_PATH).mtimeMs || Date.now();
   } catch {
   }
 }
@@ -14627,7 +14714,7 @@ function registerCreditAndAdminRoutes(app2) {
         snapshotToken,
         { verifiedUnlimited }
       );
-      if (idToken && verified.verifiedByAuthority && verified.emailVerified) {
+      if (idToken && verified.verifiedByAuthority) {
         const fsDoc = await fetchFirestoreUserDocWithIdToken(uid, idToken);
         if (fsDoc) {
           let fsApplied = false;
@@ -14939,6 +15026,10 @@ function registerCreditAndAdminRoutes(app2) {
     });
   });
   app2.get("/api/admin/overview", requireAdminAuth, (_req, res) => {
+    syncStoreFromDiskIfUpdated();
+    if (backfillLocalAuthAccounts(ledger)) {
+      persistStore();
+    }
     const now = Date.now();
     const users = Object.values(ledger.accounts).sort((a, b) => b.updatedAt - a.updatedAt);
     const pendingPayments = ledger.paymentRequests.filter((p) => p.status === "pending");
@@ -14954,6 +15045,76 @@ function registerCreditAndAdminRoutes(app2) {
         totalCreditsInSystem: Number((totalCreditsTenths / 10).toFixed(1))
       }
     });
+  });
+  app2.post("/api/admin/sync-users", requireAdminAuth, (req, res) => {
+    syncStoreFromDiskIfUpdated();
+    const body = req.body || {};
+    const incomingUsers = Array.isArray(body.users) ? body.users : [];
+    let mergedCount = 0;
+    for (const raw of incomingUsers.slice(0, 2e3)) {
+      if (!raw || typeof raw !== "object") continue;
+      const item = raw;
+      const uid = sanitizeUid(item.uid);
+      if (!uid) continue;
+      const existing = ledger.accounts[uid];
+      const nextEmail = typeof item.email === "string" && item.email.trim() ? item.email.trim().slice(0, 160) : existing?.email || `${uid}@nexora.user`;
+      const nextName = typeof item.displayName === "string" && item.displayName.trim() ? item.displayName.trim().slice(0, 100) : existing?.displayName || "NEXORA Creator";
+      if (!existing) {
+        ledger.accounts[uid] = {
+          uid,
+          email: nextEmail,
+          displayName: nextName,
+          ...typeof item.photoURL === "string" && item.photoURL.trim() ? { photoURL: item.photoURL.trim().slice(0, 512) } : {},
+          creditTenths: typeof item.creditTenths === "number" && Number.isFinite(item.creditTenths) ? Math.max(0, Math.round(item.creditTenths)) : STARTER_CREDIT_TENTHS,
+          ...item.isUnlimited || isUnlimitedCreditEmail(nextEmail) ? { isUnlimited: true } : {},
+          banUntil: item.banUntil ?? null,
+          ...typeof item.banReason === "string" && item.banReason ? { banReason: item.banReason.slice(0, 200) } : {},
+          totalChatsUsed: Math.max(0, Math.round(item.totalChatsUsed || 0)),
+          totalAppsBuilt: Math.max(0, Math.round(item.totalAppsBuilt || 0)),
+          createdAt: typeof item.createdAt === "number" ? item.createdAt : Date.now(),
+          updatedAt: typeof item.updatedAt === "number" ? item.updatedAt : Date.now()
+        };
+        mergedCount += 1;
+      } else {
+        let updated = false;
+        if (!existing.email.includes("@") || existing.email.endsWith("@nexora.user")) {
+          existing.email = nextEmail;
+          updated = true;
+        }
+        if (existing.displayName === "NEXORA Creator" && nextName !== "NEXORA Creator") {
+          existing.displayName = nextName;
+          updated = true;
+        }
+        if (typeof item.photoURL === "string" && item.photoURL.trim() && !existing.photoURL) {
+          existing.photoURL = item.photoURL.trim().slice(0, 512);
+          updated = true;
+        }
+        const incomingUpdated = typeof item.updatedAt === "number" ? item.updatedAt : 0;
+        if (incomingUpdated > existing.updatedAt) {
+          if (typeof item.creditTenths === "number" && Number.isFinite(item.creditTenths)) {
+            existing.creditTenths = Math.max(0, Math.round(item.creditTenths));
+          }
+          if (typeof item.isUnlimited === "boolean") {
+            existing.isUnlimited = item.isUnlimited || isUnlimitedCreditEmail(existing.email);
+          }
+          existing.banUntil = item.banUntil ?? null;
+          existing.banReason = item.banUntil != null ? item.banReason : void 0;
+          existing.updatedAt = incomingUpdated;
+          updated = true;
+        }
+        if (typeof item.totalChatsUsed === "number") {
+          existing.totalChatsUsed = Math.max(existing.totalChatsUsed, Math.round(item.totalChatsUsed));
+        }
+        if (typeof item.totalAppsBuilt === "number") {
+          existing.totalAppsBuilt = Math.max(existing.totalAppsBuilt, Math.round(item.totalAppsBuilt));
+        }
+        if (updated) mergedCount += 1;
+      }
+    }
+    if (mergedCount > 0) {
+      persistStore();
+    }
+    res.json({ ok: true, mergedCount, totalUsers: Object.keys(ledger.accounts).length });
   });
   app2.post("/api/admin/send-credits", requireAdminAuth, (req, res) => {
     const body = req.body || {};
@@ -16758,7 +16919,10 @@ function resolveModelExecutionProfile(rawProvider, rawModelId) {
     "claude-sonnet-4-20250514": "Model Profile \u2014 Claude Sonnet 4 (AI Coding): Prioritize disciplined software craftsmanship, clean separation of concerns, strict type/syntax safety, and zero stub implementations.",
     "claude-3-5-haiku-latest": "Model Profile \u2014 Claude 3.5 Haiku (Fast AI Coding): Deliver rapid, clean code edits and clear developer explanations.",
     "kimi-k2": "Model Profile \u2014 Kimi (Long-Context Synthesis): Maintain holistic cross-file consistency across long specifications, schemas, and multi-module codebases.",
-    "fable-5": "Model Profile \u2014 Fable 5 (AI Reasoning): Perform rigorous, step-by-step causal technical decomposition, verify edge cases before outputting, and deliver logically airtight solutions."
+    "fable-5": "Model Profile \u2014 Fable 5 (AI Reasoning): Perform rigorous, step-by-step causal technical decomposition, verify edge cases before outputting, and deliver logically airtight solutions.",
+    "meta-ai": "Model Profile \u2014 Meta AI (Llama 3.3): Build ultra-realistic, fluid 3D worlds, dynamic games, and sleek interactive experiences with vivid atmosphere.",
+    "google-vids": "Model Profile \u2014 Google Vids AI: Build widescreen interactive presentation decks, animated KPI slideshows, and executive visual storytelling web apps.",
+    "zsky-ai": "Model Profile \u2014 ZSky AI: Build modern high-craft motion web apps, 3D showcases, and full-featured interactive SaaS studios with crisp responsiveness."
   };
   const openRouterMap = {
     "gpt-4o": "openai/gpt-4o",
@@ -16768,7 +16932,9 @@ function resolveModelExecutionProfile(rawProvider, rawModelId) {
     "claude-3-5-haiku-latest": "anthropic/claude-3.5-haiku",
     "kimi-k2": "moonshotai/kimi-k2",
     "deepseek-chat": "deepseek/deepseek-chat",
-    "deepseek-reasoner": "deepseek/deepseek-r1"
+    "deepseek-reasoner": "deepseek/deepseek-r1",
+    "meta-ai": "meta-llama/llama-3.3-70b-instruct",
+    "zsky-ai": "qwen/qwen-2.5-72b-instruct"
   };
   return {
     modelId: id,
@@ -16777,7 +16943,7 @@ function resolveModelExecutionProfile(rawProvider, rawModelId) {
     thinkingLevel: isFast ? ThinkingLevel.LOW : isDeep ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM,
     geminiCandidates: isFast ? ["gemini-3.1-flash-lite", TEXT_MODEL] : [TEXT_MODEL, "gemini-3.1-flash-lite"],
     systemDirective: directiveMap[id] || "",
-    openRouterModel: effectiveProvider === "openrouter" ? id : openRouterMap[id]
+    openRouterModel: effectiveProvider === "openrouter" ? openRouterMap[id] || id : openRouterMap[id]
   };
 }
 function getNativeEndpointConfig(profile) {
@@ -18800,84 +18966,238 @@ ${sourceText}`;
 });
 function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
   const { width: w, height: h } = dims;
-  const text = `${sc.title || ""} ${sc.prompt || ""} ${style}`.toLowerCase();
+  const text = `${sc.title || ""} ${sc.prompt || ""} ${sc.narration || ""} ${style}`.toLowerCase();
   const palettes = [
-    { top: "#040814", mid: "#0F1B38", bot: "#1E1B4B", accent: "#38BDF8", warm: "#F59E0B" },
-    { top: "#070412", mid: "#1F1147", bot: "#311042", accent: "#EC4899", warm: "#22D3EE" },
-    { top: "#031214", mid: "#092D36", bot: "#0B1726", accent: "#2DD4BF", warm: "#FBBF24" },
-    { top: "#110806", mid: "#2C140C", bot: "#0F172A", accent: "#FB923C", warm: "#FACC15" }
+    { top: "#050816", mid: "#12183A", bot: "#1E1138", accent: "#38BDF8", warm: "#F59E0B", rim: "#EC4899" },
+    { top: "#090418", mid: "#231048", bot: "#350F3D", accent: "#F472B6", warm: "#22D3EE", rim: "#A855F7" },
+    { top: "#031217", mid: "#092B3A", bot: "#0A1628", accent: "#2DD4BF", warm: "#FBBF24", rim: "#38BDF8" },
+    { top: "#12080A", mid: "#2D1418", bot: "#0E172A", accent: "#FB923C", warm: "#FACC15", rim: "#F43F5E" }
   ];
   let pal = palettes[idx % palettes.length];
   let motif = "studio";
-  if (/ocean|sea|water|coral|reef|manta|wave|marine|island/.test(text)) {
+  if (/\b(dance|dancer|dancing|taiyaari|taiyari|choreo|hiphop|breakdance|bollywood|bhangra|disco|party|concert|stage|music|dj|club|groove|performance|beat|rhythm)\b/.test(
+    text
+  )) {
+    motif = "dance";
+    pal = idx % 2 === 0 ? { top: "#070316", mid: "#1E0B3B", bot: "#090D1F", accent: "#22D3EE", warm: "#F43F5E", rim: "#A855F7" } : { top: "#080414", mid: "#2B0B32", bot: "#0C1226", accent: "#FACC15", warm: "#EC4899", rim: "#38BDF8" };
+  } else if (/\b(supercar|car|lamborghini|ferrari|racing|drift|driftings|highway|motorcycle|bike|turbo|asphalt|f1)\b/.test(
+    text
+  )) {
+    motif = "car";
+    pal = { top: "#040610", mid: "#141738", bot: "#1B0C2B", accent: "#22D3EE", warm: "#F43F5E", rim: "#F59E0B" };
+  } else if (/\b(ocean|sea|water|coral|reef|manta|wave|marine|island|underwater|whale)\b/.test(text)) {
     motif = "ocean";
-    pal = { top: "#021224", mid: "#063254", bot: "#041B30", accent: "#22D3EE", warm: "#38BDF8" };
-  } else if (/space|cosmos|galaxy|planet|nebula|orbit|rocket|star|lunar/.test(text)) {
+    pal = { top: "#021224", mid: "#063458", bot: "#03192C", accent: "#22D3EE", warm: "#38BDF8", rim: "#2DD4BF" };
+  } else if (/\b(space|cosmos|galaxy|planet|nebula|orbit|rocket|star|lunar|astronaut|mars)\b/.test(text)) {
     motif = "space";
-    pal = { top: "#03040E", mid: "#130D32", bot: "#1E103D", accent: "#A855F7", warm: "#38BDF8" };
-  } else if (/mountain|alpine|peak|forest|sunset|sunrise|valley|snow|nature|desert/.test(text)) {
+    pal = { top: "#03040E", mid: "#130D32", bot: "#1D0F3B", accent: "#A855F7", warm: "#38BDF8", rim: "#F472B6" };
+  } else if (/\b(mountain|alpine|peak|forest|sunset|sunrise|valley|snow|nature|desert|himalaya)\b/.test(text)) {
     motif = "mountain";
-    pal = { top: "#0A0D1C", mid: "#26234B", bot: "#121828", accent: "#F59E0B", warm: "#FB7185" };
-  } else if (/city|street|tokyo|neon|cyber|supercar|car|drift|skyline|night/.test(text)) {
+    pal = { top: "#0A0D1E", mid: "#27234B", bot: "#10172A", accent: "#F59E0B", warm: "#FB7185", rim: "#38BDF8" };
+  } else if (/\b(espresso|coffee|latte|cafe|food|chef|kitchen|pizza|burger|cooking|cake|tea|chai)\b/.test(text)) {
+    motif = "food";
+    pal = { top: "#110804", mid: "#2E160B", bot: "#0C0908", accent: "#F59E0B", warm: "#FDE68A", rim: "#EA580C" };
+  } else if (/\b(cricket|football|soccer|basketball|stadium|sport|sports|gym|workout|fitness|athlete|match)\b/.test(text)) {
+    motif = "sports";
+    pal = { top: "#040B14", mid: "#0C2538", bot: "#06151C", accent: "#34D399", warm: "#FACC15", rim: "#38BDF8" };
+  } else if (/\b(ai|tech|robot|cyber|gadget|smartphone|chip|hud|drone|futuristic|hologram|matrix|code)\b/.test(text)) {
+    motif = "tech";
+    pal = { top: "#030816", mid: "#0B1E3D", bot: "#100E2B", accent: "#06B6D4", warm: "#818CF8", rim: "#22D3EE" };
+  } else if (/\b(city|street|tokyo|neon|skyline|night|downtown|metropolis)\b/.test(text)) {
     motif = "city";
-    pal = { top: "#050612", mid: "#121536", bot: "#1E1033", accent: "#06B6D4", warm: "#F43F5E" };
-  } else if (/slide|deck|startup|analytics|kpi|roadmap|business|growth|chart|finance/.test(text)) {
+    pal = { top: "#050612", mid: "#121536", bot: "#1E1033", accent: "#06B6D4", warm: "#F43F5E", rim: "#A855F7" };
+  } else if (/\b(slide|deck|startup|analytics|kpi|roadmap|business|growth|chart|finance|presentation|google vids)\b/.test(text)) {
     motif = "deck";
-    pal = { top: "#050914", mid: "#0E1933", bot: "#091124", accent: "#38BDF8", warm: "#818CF8" };
+    pal = { top: "#050914", mid: "#0E1B38", bot: "#081022", accent: "#38BDF8", warm: "#818CF8", rim: "#2DD4BF" };
   }
   const gid = `s${idx}_${Math.abs((sc.id || "x").split("").reduce((a, c) => a + c.charCodeAt(0), 0)) % 999}`;
-  const cx = Math.round(w * (0.48 + (idx % 3 - 1) * 0.14));
-  const cy = Math.round(h * 0.42);
-  const rOrb = Math.round(Math.min(w, h) * 0.34);
+  const cx = Math.round(w * (0.5 + (idx % 3 - 1) * 0.08));
+  const cy = Math.round(h * 0.44);
+  const rOrb = Math.round(Math.min(w, h) * 0.28);
   let motifLayer = "";
-  if (motif === "mountain") {
+  if (motif === "dance") {
+    const floorY = Math.round(h * 0.72);
+    const dx = Math.round(w * (0.5 + (idx % 3 - 1) * 0.05));
+    const dy = Math.round(h * 0.48);
+    const scale = Math.min(w, h) / 640;
+    const eqCount = 14;
+    const eqStep = w / eqCount;
+    const eqBars = Array.from({ length: eqCount }, (_, k) => {
+      const barH = Math.round((0.06 + (k * 37 + idx * 19) % 10 * 0.018) * h);
+      const bx = Math.round(k * eqStep + eqStep * 0.16);
+      const bw = Math.max(8, Math.round(eqStep * 0.68));
+      const fill = k % 2 === 0 ? pal.accent : pal.warm;
+      return `<rect x="${bx}" y="${floorY - barH}" width="${bw}" height="${barH}" rx="3" fill="${fill}" opacity="0.28"/>`;
+    }).join("");
+    const floorGrid = Array.from({ length: 7 }, (_, g) => {
+      const gxTop = Math.round(w * (0.14 + g * 0.12));
+      const gxBot = Math.round(w * (-0.15 + g * 0.22));
+      return `<line x1="${gxTop}" y1="${floorY}" x2="${gxBot}" y2="${h}" stroke="${pal.accent}" stroke-width="1.5" opacity="0.34"/>`;
+    }).join("");
+    const floorHoriz = [0.77, 0.83, 0.91].map((r) => {
+      const ry = Math.round(h * r);
+      return `<line x1="0" y1="${ry}" x2="${w}" y2="${ry}" stroke="${pal.rim}" stroke-width="1.2" opacity="0.26"/>`;
+    }).join("");
+    const act = idx % 4;
     motifLayer = `
-      <circle cx="${cx}" cy="${Math.round(h * 0.36)}" r="${Math.round(rOrb * 0.45)}" fill="${pal.warm}" opacity="0.28" filter="url(#blur_${gid})"/>
-      <circle cx="${cx}" cy="${Math.round(h * 0.36)}" r="${Math.round(rOrb * 0.24)}" fill="#FDE68A" opacity="0.72"/>
-      <path d="M0,${Math.round(h * 0.72)} Q${Math.round(w * 0.22)},${Math.round(h * 0.46)} ${Math.round(w * 0.44)},${Math.round(h * 0.64)} T${w},${Math.round(h * 0.56)} L${w},${h} L0,${h} Z" fill="#0B1328" opacity="0.88"/>
-      <path d="M0,${Math.round(h * 0.82)} Q${Math.round(w * 0.34)},${Math.round(h * 0.62)} ${Math.round(w * 0.62)},${Math.round(h * 0.76)} T${w},${Math.round(h * 0.68)} L${w},${h} L0,${h} Z" fill="#050914" opacity="0.96"/>
+      <rect x="0" y="0" width="${w}" height="${Math.round(h * 0.045)}" fill="#040712" opacity="0.9"/>
+      <line x1="0" y1="${Math.round(h * 0.045)}" x2="${w}" y2="${Math.round(h * 0.045)}" stroke="${pal.accent}" stroke-width="2" opacity="0.72"/>
+      <polygon points="${Math.round(w * 0.16)},${Math.round(h * 0.045)} ${Math.round(w * 0.24)},${Math.round(h * 0.045)} ${Math.round(w * 0.72)},${floorY} ${Math.round(w * 0.26)},${floorY}" fill="${pal.accent}" opacity="0.18"/>
+      <polygon points="${Math.round(w * 0.76)},${Math.round(h * 0.045)} ${Math.round(w * 0.84)},${Math.round(h * 0.045)} ${Math.round(w * 0.74)},${floorY} ${Math.round(w * 0.28)},${floorY}" fill="${pal.warm}" opacity="0.17"/>
+      <polygon points="${Math.round(w * 0.46)},${Math.round(h * 0.045)} ${Math.round(w * 0.54)},${Math.round(h * 0.045)} ${Math.round(w * 0.65)},${floorY} ${Math.round(w * 0.35)},${floorY}" fill="${pal.rim}" opacity="0.2"/>
+      <circle cx="${Math.round(w * 0.2)}" cy="${Math.round(h * 0.05)}" r="${Math.round(12 * scale)}" fill="#E0F2FE"/>
+      <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.05)}" r="${Math.round(13 * scale)}" fill="#FDE68A"/>
+      <circle cx="${Math.round(w * 0.8)}" cy="${Math.round(h * 0.05)}" r="${Math.round(12 * scale)}" fill="#FBCFE8"/>
+      <circle cx="${dx}" cy="${dy}" r="${Math.round(148 * scale)}" fill="none" stroke="${pal.rim}" stroke-width="2.5" stroke-dasharray="${act === 2 ? "16 10" : "28 12"}" opacity="0.46"/>
+      ${eqBars}
+      <rect x="0" y="${floorY}" width="${w}" height="${h - floorY}" fill="#050713" opacity="0.92"/>
+      <line x1="0" y1="${floorY}" x2="${w}" y2="${floorY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.85"/>
+      ${floorGrid}
+      ${floorHoriz}
+      <ellipse cx="${dx}" cy="${Math.round(floorY + h * 0.03)}" rx="${Math.round(128 * scale)}" ry="${Math.round(22 * scale)}" fill="${pal.accent}" opacity="0.38"/>
+      <ellipse cx="${dx}" cy="${Math.round(floorY + h * 0.03)}" rx="${Math.round(72 * scale)}" ry="${Math.round(11 * scale)}" fill="${pal.warm}" opacity="0.5"/>
+      <polygon points="${Math.round(w * 0.08)},${floorY} ${Math.round(w * 0.28)},${Math.round(h * 0.14)} ${Math.round(w * 0.36)},${Math.round(h * 0.14)} ${Math.round(w * 0.56)},${floorY}" fill="${pal.accent}" opacity="0.1"/>
+      <polygon points="${Math.round(w * 0.44)},${floorY} ${Math.round(w * 0.64)},${Math.round(h * 0.14)} ${Math.round(w * 0.72)},${Math.round(h * 0.14)} ${Math.round(w * 0.92)},${floorY}" fill="${pal.warm}" opacity="0.1"/>
+      <circle cx="${Math.round(w * 0.16)}" cy="${Math.round(h * 0.28)}" r="4" fill="#FFFFFF" opacity="0.85"/>
+      <circle cx="${Math.round(w * 0.84)}" cy="${Math.round(h * 0.34)}" r="3.5" fill="${pal.warm}" opacity="0.9"/>
+      <circle cx="${Math.round(w * 0.28)}" cy="${Math.round(h * 0.62)}" r="3" fill="${pal.accent}" opacity="0.9"/>
+      <circle cx="${Math.round(w * 0.74)}" cy="${Math.round(h * 0.58)}" r="4" fill="#FDE68A" opacity="0.85"/>
+    `;
+  } else if (motif === "car") {
+    const roadY = Math.round(h * 0.64);
+    const towers = [0.06, 0.15, 0.25, 0.68, 0.78, 0.88].map((rx, k) => {
+      const tx = Math.round(w * rx);
+      const tw = Math.round(w * 0.085);
+      const th = Math.round(h * (0.22 + k % 3 * 0.09));
+      const ty = roadY - th;
+      return `<rect x="${tx}" y="${ty}" width="${tw}" height="${th}" fill="#090D1F" stroke="${k % 2 === 0 ? pal.accent : pal.warm}" stroke-width="1.5" opacity="0.92"/>
+              <line x1="${tx + 6}" y1="${ty + 18}" x2="${tx + tw - 6}" y2="${ty + 18}" stroke="${pal.accent}" stroke-width="2" opacity="0.55"/>
+              <line x1="${tx + 6}" y1="${ty + 36}" x2="${tx + tw - 6}" y2="${ty + 36}" stroke="${pal.warm}" stroke-width="2" opacity="0.45"/>`;
+    }).join("");
+    motifLayer = `
+      ${towers}
+      <rect x="0" y="${roadY}" width="${w}" height="${h - roadY}" fill="#04060E"/>
+      <line x1="0" y1="${roadY}" x2="${w}" y2="${roadY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.75"/>
+      <line x1="${Math.round(w * 0.5)}" y1="${roadY}" x2="${Math.round(w * 0.1)}" y2="${h}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.5"/>
+      <line x1="${Math.round(w * 0.5)}" y1="${roadY}" x2="${Math.round(w * 0.9)}" y2="${h}" stroke="${pal.warm}" stroke-width="2.5" opacity="0.5"/>
+      <polygon points="${Math.round(w * 0.5)},${roadY} ${Math.round(w * 0.34)},${h} ${Math.round(w * 0.66)},${h}" fill="${pal.accent}" opacity="0.14"/>
+      <ellipse cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.78)}" rx="${Math.round(w * 0.24)}" ry="${Math.round(h * 0.04)}" fill="${pal.warm}" opacity="0.24"/>
+    `;
+  } else if (motif === "sports") {
+    const fieldY = Math.round(h * 0.66);
+    const scale = Math.min(w, h) / 680;
+    motifLayer = `
+      <rect x="${Math.round(w * 0.12)}" y="${Math.round(h * 0.12)}" width="${Math.round(14 * scale)}" height="${fieldY - Math.round(h * 0.12)}" fill="#0B1324"/>
+      <rect x="${Math.round(w * 0.86)}" y="${Math.round(h * 0.12)}" width="${Math.round(14 * scale)}" height="${fieldY - Math.round(h * 0.12)}" fill="#0B1324"/>
+      <polygon points="${Math.round(w * 0.13)},${Math.round(h * 0.14)} ${Math.round(w * 0.68)},${fieldY} ${Math.round(w * 0.2)},${fieldY}" fill="#E0F2FE" opacity="0.14"/>
+      <polygon points="${Math.round(w * 0.87)},${Math.round(h * 0.14)} ${Math.round(w * 0.8)},${fieldY} ${Math.round(w * 0.32)},${fieldY}" fill="#FEF08A" opacity="0.14"/>
+      <path d="M0,${fieldY} Q${Math.round(w * 0.5)},${Math.round(h * 0.52)} ${w},${fieldY} L${w},${h} L0,${h} Z" fill="#041F19"/>
+      <line x1="0" y1="${fieldY}" x2="${w}" y2="${fieldY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.75"/>
+      <ellipse cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.8)}" rx="${Math.round(w * 0.28)}" ry="${Math.round(h * 0.08)}" fill="none" stroke="${pal.accent}" stroke-width="2.5" opacity="0.48"/>
+      <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.45)}" r="${Math.round(42 * scale)}" fill="#0B1324" stroke="${pal.warm}" stroke-width="3.5"/>
+      <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.45)}" r="${Math.round(18 * scale)}" fill="${pal.accent}" opacity="0.35"/>
+    `;
+  } else if (motif === "food") {
+    const scale = Math.min(w, h) / 680;
+    const tableY = Math.round(h * 0.72);
+    const cupX = Math.round(w * 0.5);
+    const cupY = Math.round(h * 0.6);
+    motifLayer = `
+      <circle cx="${cupX}" cy="${Math.round(h * 0.44)}" r="${Math.round(170 * scale)}" fill="${pal.accent}" opacity="0.18"/>
+      <path d="M${cupX - Math.round(28 * scale)},${cupY - Math.round(70 * scale)} Q${cupX - Math.round(52 * scale)},${cupY - Math.round(145 * scale)} ${cupX - Math.round(14 * scale)},${cupY - Math.round(215 * scale)}" fill="none" stroke="#FDE68A" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+      <path d="M${cupX + Math.round(18 * scale)},${cupY - Math.round(75 * scale)} Q${cupX + Math.round(48 * scale)},${cupY - Math.round(150 * scale)} ${cupX + Math.round(12 * scale)},${cupY - Math.round(225 * scale)}" fill="none" stroke="${pal.accent}" stroke-width="3.5" stroke-linecap="round" opacity="0.5"/>
+      <rect x="0" y="${tableY}" width="${w}" height="${h - tableY}" fill="#140B06"/>
+      <line x1="0" y1="${tableY}" x2="${w}" y2="${tableY}" stroke="${pal.accent}" stroke-width="2" opacity="0.6"/>
+      <g transform="translate(${cupX}, ${cupY}) scale(${scale.toFixed(2)})">
+        <ellipse cx="0" cy="95" rx="135" ry="22" fill="#291408" stroke="${pal.accent}" stroke-width="2.5"/>
+        <path d="M-85,-42 L85,-42 L62,78 C54,96 -54,96 -62,78 Z" fill="#1C100B" stroke="${pal.warm}" stroke-width="3"/>
+        <path d="M80,-20 C125,-20 125,42 72,42" fill="none" stroke="${pal.warm}" stroke-width="10" stroke-linecap="round"/>
+        <ellipse cx="0" cy="-42" rx="85" ry="20" fill="${pal.accent}"/>
+        <ellipse cx="0" cy="-42" rx="64" ry="13" fill="#FDE68A" opacity="0.82"/>
+      </g>
+    `;
+  } else if (motif === "tech") {
+    const scale = Math.min(w, h) / 680;
+    motifLayer = `
+      <g opacity="0.22" stroke="${pal.accent}" stroke-width="1.2">
+        <line x1="${Math.round(w * 0.2)}" y1="0" x2="${Math.round(w * 0.2)}" y2="${h}"/>
+        <line x1="${Math.round(w * 0.8)}" y1="0" x2="${Math.round(w * 0.8)}" y2="${h}"/>
+        <line x1="0" y1="${Math.round(h * 0.25)}" x2="${w}" y2="${Math.round(h * 0.25)}"/>
+        <line x1="0" y1="${Math.round(h * 0.72)}" x2="${w}" y2="${Math.round(h * 0.72)}"/>
+      </g>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(145 * scale)}" fill="none" stroke="${pal.accent}" stroke-width="3" stroke-dasharray="18 10" opacity="0.72"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(105 * scale)}" fill="none" stroke="${pal.warm}" stroke-width="2" opacity="0.65"/>
+      <polygon points="${cx},${cy - Math.round(78 * scale)} ${cx + Math.round(72 * scale)},${cy} ${cx},${cy + Math.round(78 * scale)} ${cx - Math.round(72 * scale)},${cy}" fill="#0C1732" stroke="${pal.accent}" stroke-width="3.5"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(24 * scale)}" fill="${pal.accent}" opacity="0.8"/>
+    `;
+  } else if (motif === "mountain") {
+    motifLayer = `
+      <circle cx="${cx}" cy="${Math.round(h * 0.34)}" r="${Math.round(rOrb * 0.56)}" fill="${pal.warm}" opacity="0.28"/>
+      <circle cx="${cx}" cy="${Math.round(h * 0.34)}" r="${Math.round(rOrb * 0.28)}" fill="#FDE68A" opacity="0.86"/>
+      <polygon points="0,${Math.round(h * 0.74)} ${Math.round(w * 0.24)},${Math.round(h * 0.4)} ${Math.round(w * 0.48)},${Math.round(h * 0.65)} ${Math.round(w * 0.72)},${Math.round(h * 0.34)} ${w},${Math.round(h * 0.62)} ${w},${h} 0,${h}" fill="#111A36"/>
+      <polygon points="${Math.round(w * 0.24)},${Math.round(h * 0.4)} ${Math.round(w * 0.31)},${Math.round(h * 0.49)} ${Math.round(w * 0.22)},${Math.round(h * 0.48)} ${Math.round(w * 0.17)},${Math.round(h * 0.52)}" fill="#E0F2FE" opacity="0.75"/>
+      <polygon points="${Math.round(w * 0.72)},${Math.round(h * 0.34)} ${Math.round(w * 0.8)},${Math.round(h * 0.45)} ${Math.round(w * 0.71)},${Math.round(h * 0.44)} ${Math.round(w * 0.65)},${Math.round(h * 0.47)}" fill="#FDE68A" opacity="0.7"/>
+      <path d="M0,${Math.round(h * 0.8)} Q${Math.round(w * 0.34)},${Math.round(h * 0.62)} ${Math.round(w * 0.62)},${Math.round(h * 0.76)} T${w},${Math.round(h * 0.68)} L${w},${h} L0,${h} Z" fill="#050914"/>
     `;
   } else if (motif === "ocean") {
     motifLayer = `
-      <ellipse cx="${cx}" cy="${Math.round(h * 0.18)}" rx="${Math.round(w * 0.42)}" ry="${Math.round(h * 0.18)}" fill="${pal.accent}" opacity="0.22" filter="url(#blur_${gid})"/>
-      <polygon points="${Math.round(w * 0.3)},0 ${Math.round(w * 0.45)},0 ${Math.round(w * 0.68)},${h} ${Math.round(w * 0.18)},${h}" fill="${pal.accent}" opacity="0.09"/>
-      <path d="M0,${Math.round(h * 0.68)} C${Math.round(w * 0.3)},${Math.round(h * 0.58)} ${Math.round(w * 0.65)},${Math.round(h * 0.78)} ${w},${Math.round(h * 0.64)} L${w},${h} L0,${h} Z" fill="#04263D" opacity="0.85"/>
-      <path d="M0,${Math.round(h * 0.8)} C${Math.round(w * 0.28)},${Math.round(h * 0.74)} ${Math.round(w * 0.72)},${Math.round(h * 0.88)} ${w},${Math.round(h * 0.76)} L${w},${h} L0,${h} Z" fill="#02101D" opacity="0.95"/>
+      <ellipse cx="${cx}" cy="${Math.round(h * 0.16)}" rx="${Math.round(w * 0.42)}" ry="${Math.round(h * 0.14)}" fill="${pal.accent}" opacity="0.22"/>
+      <polygon points="${Math.round(w * 0.26)},0 ${Math.round(w * 0.42)},0 ${Math.round(w * 0.66)},${h} ${Math.round(w * 0.16)},${h}" fill="${pal.accent}" opacity="0.12"/>
+      <polygon points="${Math.round(w * 0.56)},0 ${Math.round(w * 0.72)},0 ${Math.round(w * 0.92)},${h} ${Math.round(w * 0.46)},${h}" fill="${pal.warm}" opacity="0.09"/>
+      <path d="M${Math.round(w * 0.36)},${Math.round(h * 0.46)} Q${Math.round(w * 0.5)},${Math.round(h * 0.36)} ${Math.round(w * 0.64)},${Math.round(h * 0.44)} Q${Math.round(w * 0.52)},${Math.round(h * 0.52)} ${Math.round(w * 0.36)},${Math.round(h * 0.46)} Z" fill="#0B3B5A" stroke="${pal.accent}" stroke-width="2.5"/>
+      <path d="M0,${Math.round(h * 0.72)} C${Math.round(w * 0.3)},${Math.round(h * 0.6)} ${Math.round(w * 0.65)},${Math.round(h * 0.78)} ${w},${Math.round(h * 0.66)} L${w},${h} L0,${h} Z" fill="#04263D"/>
+      <path d="M0,${Math.round(h * 0.82)} C${Math.round(w * 0.28)},${Math.round(h * 0.74)} ${Math.round(w * 0.72)},${Math.round(h * 0.88)} ${w},${Math.round(h * 0.78)} L${w},${h} L0,${h} Z" fill="#02101D"/>
     `;
   } else if (motif === "space") {
     motifLayer = `
-      <circle cx="${cx}" cy="${cy}" r="${rOrb}" fill="url(#orb_${gid})" opacity="0.88"/>
-      <ellipse cx="${cx}" cy="${cy}" rx="${Math.round(rOrb * 1.65)}" ry="${Math.round(rOrb * 0.34)}" transform="rotate(-18 ${cx} ${cy})" fill="none" stroke="${pal.accent}" stroke-width="2.5" opacity="0.48"/>
-      <ellipse cx="${cx}" cy="${cy}" rx="${Math.round(rOrb * 1.9)}" ry="${Math.round(rOrb * 0.42)}" transform="rotate(-18 ${cx} ${cy})" fill="none" stroke="${pal.warm}" stroke-width="1.2" opacity="0.32"/>
-      <circle cx="${Math.round(w * 0.18)}" cy="${Math.round(h * 0.22)}" r="2" fill="#FFFFFF" opacity="0.85"/>
-      <circle cx="${Math.round(w * 0.82)}" cy="${Math.round(h * 0.16)}" r="2.5" fill="#FFFFFF" opacity="0.75"/>
-      <circle cx="${Math.round(w * 0.76)}" cy="${Math.round(h * 0.72)}" r="1.8" fill="${pal.accent}" opacity="0.9"/>
+      <circle cx="${cx}" cy="${cy}" r="${rOrb}" fill="url(#orb_${gid})" opacity="0.92"/>
+      <ellipse cx="${cx}" cy="${cy}" rx="${Math.round(rOrb * 1.65)}" ry="${Math.round(rOrb * 0.34)}" transform="rotate(-18 ${cx} ${cy})" fill="none" stroke="${pal.accent}" stroke-width="3" opacity="0.62"/>
+      <ellipse cx="${cx}" cy="${cy}" rx="${Math.round(rOrb * 1.92)}" ry="${Math.round(rOrb * 0.44)}" transform="rotate(-18 ${cx} ${cy})" fill="none" stroke="${pal.warm}" stroke-width="1.5" opacity="0.4"/>
+      <circle cx="${Math.round(w * 0.16)}" cy="${Math.round(h * 0.2)}" r="2.5" fill="#FFFFFF" opacity="0.9"/>
+      <circle cx="${Math.round(w * 0.84)}" cy="${Math.round(h * 0.18)}" r="3" fill="#FFFFFF" opacity="0.85"/>
+      <circle cx="${Math.round(w * 0.24)}" cy="${Math.round(h * 0.74)}" r="2" fill="${pal.warm}" opacity="0.9"/>
+      <circle cx="${Math.round(w * 0.78)}" cy="${Math.round(h * 0.72)}" r="2.5" fill="${pal.accent}" opacity="0.9"/>
     `;
   } else if (motif === "city") {
+    const roadY = Math.round(h * 0.68);
+    const towers = [0.05, 0.16, 0.28, 0.44, 0.62, 0.76, 0.88].map((rx, k) => {
+      const tx = Math.round(w * rx);
+      const tw = Math.round(w * 0.09);
+      const th = Math.round(h * (0.2 + (k + idx) % 3 * 0.1));
+      return `<rect x="${tx}" y="${roadY - th}" width="${tw}" height="${th}" fill="#090D20" stroke="${k % 2 === 0 ? pal.accent : pal.warm}" stroke-width="1.5"/>`;
+    }).join("");
     motifLayer = `
-      <ellipse cx="${cx}" cy="${Math.round(h * 0.55)}" rx="${Math.round(w * 0.45)}" ry="${Math.round(h * 0.22)}" fill="${pal.warm}" opacity="0.22" filter="url(#blur_${gid})"/>
-      <path d="M0,${Math.round(h * 0.68)} L${w},${Math.round(h * 0.68)} L${w},${h} L0,${h} Z" fill="#060814" opacity="0.92"/>
-      <line x1="0" y1="${Math.round(h * 0.68)}" x2="${w}" y2="${Math.round(h * 0.68)}" stroke="${pal.accent}" stroke-width="2" opacity="0.65"/>
-      <path d="M${Math.round(w * 0.5)},${Math.round(h * 0.68)} L${Math.round(w * 0.14)},${h} M${Math.round(w * 0.5)},${Math.round(h * 0.68)} L${Math.round(w * 0.86)},${h}" stroke="${pal.warm}" stroke-width="2" opacity="0.42"/>
-      <ellipse cx="${Math.round(w * 0.28)}" cy="${Math.round(h * 0.44)}" rx="${Math.round(w * 0.08)}" ry="${Math.round(w * 0.16)}" fill="${pal.accent}" opacity="0.16" filter="url(#blur_${gid})"/>
-      <ellipse cx="${Math.round(w * 0.74)}" cy="${Math.round(h * 0.38)}" rx="${Math.round(w * 0.1)}" ry="${Math.round(w * 0.2)}" fill="${pal.warm}" opacity="0.18" filter="url(#blur_${gid})"/>
+      ${towers}
+      <path d="M0,${roadY} L${w},${roadY} L${w},${h} L0,${h} Z" fill="#060814"/>
+      <line x1="0" y1="${roadY}" x2="${w}" y2="${roadY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.78"/>
+      <path d="M${Math.round(w * 0.5)},${roadY} L${Math.round(w * 0.14)},${h} M${Math.round(w * 0.5)},${roadY} L${Math.round(w * 0.86)},${h}" stroke="${pal.warm}" stroke-width="2.5" opacity="0.55"/>
     `;
   } else if (motif === "deck") {
+    const cxCard = Math.round(w * 0.74);
+    const cyCard = Math.round(h * 0.48);
     motifLayer = `
-      <g opacity="0.16" stroke="${pal.accent}" stroke-width="1">
-        <line x1="${Math.round(w * 0.6)}" y1="0" x2="${Math.round(w * 0.6)}" y2="${h}"/>
+      <g opacity="0.2" stroke="${pal.accent}" stroke-width="1">
+        <line x1="${Math.round(w * 0.56)}" y1="0" x2="${Math.round(w * 0.56)}" y2="${h}"/>
         <line x1="${Math.round(w * 0.78)}" y1="0" x2="${Math.round(w * 0.78)}" y2="${h}"/>
         <line x1="0" y1="${Math.round(h * 0.34)}" x2="${w}" y2="${Math.round(h * 0.34)}"/>
         <line x1="0" y1="${Math.round(h * 0.66)}" x2="${w}" y2="${Math.round(h * 0.66)}"/>
       </g>
-      <circle cx="${Math.round(w * 0.76)}" cy="${Math.round(h * 0.48)}" r="${Math.round(rOrb * 0.9)}" fill="none" stroke="${pal.accent}" stroke-width="2" opacity="0.35"/>
-      <circle cx="${Math.round(w * 0.76)}" cy="${Math.round(h * 0.48)}" r="${Math.round(rOrb * 0.58)}" fill="${pal.accent}" opacity="0.14" filter="url(#blur_${gid})"/>
+      <circle cx="${cxCard}" cy="${cyCard}" r="${Math.round(rOrb * 0.96)}" fill="none" stroke="${pal.accent}" stroke-width="2.5" opacity="0.45"/>
+      <rect x="${cxCard - 95}" y="${cyCard - 70}" width="190" height="140" rx="14" fill="#0C1732" stroke="${pal.accent}" stroke-width="2" opacity="0.88"/>
+      <polyline points="${cxCard - 70},${cyCard + 36} ${cxCard - 25},${cyCard + 8} ${cxCard + 18},${cyCard + 20} ${cxCard + 68},${cyCard - 34}" fill="none" stroke="${pal.warm}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${cxCard + 68}" cy="${cyCard - 34}" r="6" fill="${pal.accent}"/>
     `;
   } else {
+    const floorY = Math.round(h * 0.74);
+    const scale = Math.min(w, h) / 680;
     motifLayer = `
-      <ellipse cx="${cx}" cy="${Math.round(h * 0.35)}" rx="${Math.round(rOrb * 1.15)}" ry="${Math.round(rOrb * 0.95)}" fill="${pal.accent}" opacity="0.22" filter="url(#blur_${gid})"/>
-      <ellipse cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.76)}" rx="${Math.round(w * 0.46)}" ry="${Math.round(h * 0.12)}" fill="${pal.warm}" opacity="0.14" filter="url(#blur_${gid})"/>
-      <path d="M0,${Math.round(h * 0.76)} Q${Math.round(w * 0.5)},${Math.round(h * 0.62)} ${w},${Math.round(h * 0.78)} L${w},${h} L0,${h} Z" fill="#040712" opacity="0.88"/>
+      <polygon points="${Math.round(w * 0.2)},0 ${Math.round(w * 0.35)},0 ${Math.round(w * 0.64)},${floorY} ${Math.round(w * 0.28)},${floorY}" fill="${pal.accent}" opacity="0.14"/>
+      <polygon points="${Math.round(w * 0.65)},0 ${Math.round(w * 0.8)},0 ${Math.round(w * 0.72)},${floorY} ${Math.round(w * 0.36)},${floorY}" fill="${pal.warm}" opacity="0.12"/>
+      <rect x="0" y="${floorY}" width="${w}" height="${h - floorY}" fill="#050814"/>
+      <line x1="0" y1="${floorY}" x2="${w}" y2="${floorY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.72"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(135 * scale)}" fill="none" stroke="${pal.accent}" stroke-width="3" opacity="0.58"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(88 * scale)}" fill="#0C1732" stroke="${pal.warm}" stroke-width="2.5" opacity="0.92"/>
+      <polygon points="${cx - Math.round(22 * scale)},${cy - Math.round(30 * scale)} ${cx + Math.round(34 * scale)},${cy} ${cx - Math.round(22 * scale)},${cy + Math.round(30 * scale)}" fill="${pal.accent}"/>
     `;
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
@@ -18892,14 +19212,241 @@ function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
       <stop offset="55%" stop-color="${pal.accent}"/>
       <stop offset="100%" stop-color="${pal.bot}"/>
     </radialGradient>
-    <filter id="blur_${gid}" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="${Math.round(Math.min(w, h) * 0.045)}"/>
-    </filter>
   </defs>
   <rect width="${w}" height="${h}" fill="url(#bg_${gid})"/>
   ${motifLayer}
 </svg>`;
   return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
+}
+function extractVisualPhotoQueries(rawText, sceneIdx) {
+  const lower = (rawText || "").toLowerCase();
+  const domainGroups = [
+    {
+      re: /\b(dance|dancer|dancing|taiyaari|taiyari|choreo|hiphop|breakdance|bollywood|bhangra|disco|party|concert|stage|dj|club|groove|performance|beat|rhythm)\b/,
+      queries: ["stage dancer", "hip hop dance", "concert spotlight", "modern dance"]
+    },
+    {
+      re: /\b(supercar|car|lamborghini|ferrari|racing|drift|highway|motorcycle|bike|turbo|asphalt|f1|porsche|bugatti)\b/,
+      queries: ["sports car", "racing car", "supercar night", "highway road"]
+    },
+    {
+      re: /\b(ocean|sea|water|coral|reef|manta|wave|marine|island|underwater|whale|coastal)\b/,
+      queries: ["coral reef", "ocean wave", "underwater sea", "tropical coast"]
+    },
+    {
+      re: /\b(space|cosmos|galaxy|planet|nebula|orbit|rocket|star|lunar|astronaut|mars|satellite)\b/,
+      queries: ["rocket launch", "galaxy nebula", "satellite earth", "astronaut space"]
+    },
+    {
+      re: /\b(mountain|alpine|peak|forest|sunset|sunrise|valley|snow|nature|desert|himalaya)\b/,
+      queries: ["mountain peak", "snowy alps", "sunset valley", "forest sunlight"]
+    },
+    {
+      re: /\b(espresso|coffee|latte|cafe|food|chef|kitchen|pizza|burger|cooking|cake|tea|chai)\b/,
+      queries: ["espresso coffee", "latte art", "cafe barista", "artisan food"]
+    },
+    {
+      re: /\b(cricket|football|soccer|basketball|stadium|sport|sports|gym|workout|fitness|athlete|match)\b/,
+      queries: ["stadium lights", "football match", "athlete training", "cricket stadium"]
+    },
+    {
+      re: /\b(tokyo|cyberpunk|neon|city|skyline|night|downtown|metropolis|street)\b/,
+      queries: ["neon city", "tokyo night", "city skyline", "urban street"]
+    },
+    {
+      re: /\b(ai|tech|robot|cyber|gadget|smartphone|chip|hud|drone|futuristic|hologram|matrix|code)\b/,
+      queries: ["futuristic technology", "data center", "circuit board", "modern robotics"]
+    },
+    {
+      re: /\b(slide|deck|startup|analytics|kpi|roadmap|business|growth|chart|finance|presentation|google vids|climate)\b/,
+      queries: ["modern architecture", "solar energy", "tech conference", "city skyline"]
+    }
+  ];
+  const out = [];
+  for (const grp of domainGroups) {
+    if (grp.re.test(lower)) {
+      const len = grp.queries.length;
+      out.push(grp.queries[sceneIdx % len]);
+      out.push(grp.queries[(sceneIdx + 1) % len]);
+    }
+  }
+  const stopWords = /* @__PURE__ */ new Set([
+    "photorealistic",
+    "cinematic",
+    "vertical",
+    "widescreen",
+    "drama",
+    "dramatic",
+    "lighting",
+    "ultra",
+    "detailed",
+    "depth",
+    "field",
+    "watermark",
+    "text",
+    "scene",
+    "style",
+    "realistic",
+    "studio",
+    "backdrop",
+    "frame",
+    "film",
+    "shot",
+    "video",
+    "shorts",
+    "youtube",
+    "meta",
+    "zsky",
+    "google",
+    "vids",
+    "with",
+    "from",
+    "that",
+    "this",
+    "into",
+    "over",
+    "your",
+    "about",
+    "for",
+    "and",
+    "the",
+    "high",
+    "energy",
+    "motion",
+    "camera",
+    "orbit",
+    "neon",
+    "vibrant",
+    "modern",
+    "create",
+    "make",
+    "build",
+    "generate",
+    "taiyaari",
+    "taiyari",
+    "kaise",
+    "kare",
+    "mein"
+  ]);
+  const tokens = (rawText || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !stopWords.has(w));
+  const uniqueTokens = Array.from(new Set(tokens));
+  if (uniqueTokens.length >= 2) {
+    const start = sceneIdx * 2 % Math.max(1, uniqueTokens.length - 1);
+    const pair = uniqueTokens.slice(start, start + 2).join(" ");
+    if (pair) out.push(pair);
+    const firstPair = uniqueTokens.slice(0, 2).join(" ");
+    if (firstPair && firstPair !== pair) out.push(firstPair);
+  } else if (uniqueTokens.length === 1) {
+    out.push(uniqueTokens[0]);
+  }
+  if (out.length === 0) {
+    const defaults = ["cinematic landscape", "city night", "modern stage", "abstract light"];
+    out.push(defaults[sceneIdx % defaults.length]);
+  }
+  return Array.from(new Set(out)).slice(0, 4);
+}
+async function fetchImageAsBase64DataUrl(imageUrl, timeoutMs = 8e3) {
+  if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) return null;
+  if (/\.svg(\?|$)/i.test(imageUrl)) return null;
+  try {
+    const resp = await fetch(imageUrl, {
+      method: "GET",
+      headers: {
+        Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
+        "User-Agent": "NEXORA-AI/1.0 (https://nexora.ai)"
+      },
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (!resp.ok) return null;
+    const rawType = (resp.headers.get("content-type") || "image/jpeg").split(";")[0].trim().toLowerCase();
+    if (!rawType.startsWith("image/") || rawType.includes("svg")) return null;
+    const bytes = Buffer.from(await resp.arrayBuffer());
+    if (bytes.length < 4096 || bytes.length > 6 * 1024 * 1024) return null;
+    return `data:${rawType};base64,${bytes.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+async function tryRealPhotographySearch(rawText, sceneIdx, aspectRatio, usedUrls) {
+  const queries = extractVisualPhotoQueries(rawText, sceneIdx);
+  const preferPortrait = aspectRatio === "9:16";
+  for (const q of queries) {
+    try {
+      const ovResp = await fetch(
+        `https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=12`,
+        {
+          headers: {
+            Accept: "application/json",
+            "User-Agent": "NEXORA-AI/1.0 (https://nexora.ai)"
+          },
+          signal: AbortSignal.timeout(7e3)
+        }
+      );
+      if (ovResp.ok) {
+        const ovData = await ovResp.json().catch(() => ({}));
+        const results = Array.isArray(ovData.results) ? ovData.results : [];
+        const scored = results.filter((item) => {
+          const url = item.url || "";
+          if (!/^https?:\/\//i.test(url)) return false;
+          if (/\.svg(\?|$)/i.test(url) || (item.filetype || "").toLowerCase() === "svg") return false;
+          if (usedUrls.has(url)) return false;
+          if (typeof item.width === "number" && item.width < 420) return false;
+          if (typeof item.height === "number" && item.height < 320) return false;
+          return true;
+        }).sort((a, b) => {
+          const aW = a.width || 1e3;
+          const aH = a.height || 1e3;
+          const bW = b.width || 1e3;
+          const bH = b.height || 1e3;
+          const aFit = preferPortrait ? aH >= aW * 0.9 ? 1 : 0 : aW >= aH ? 1 : 0;
+          const bFit = preferPortrait ? bH >= bW * 0.9 ? 1 : 0 : bW >= bH ? 1 : 0;
+          if (aFit !== bFit) return bFit - aFit;
+          return bW * bH - aW * aH;
+        });
+        for (const candidate of scored.slice(0, 3)) {
+          const url = candidate.url;
+          if (usedUrls.has(url)) continue;
+          usedUrls.add(url);
+          const dataUrl = await fetchImageAsBase64DataUrl(url, 7500);
+          if (dataUrl) {
+            return { imageUrl: dataUrl, model: "openverse-photo" };
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  for (const q of queries.slice(0, 2)) {
+    try {
+      const wpResp = await fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=6&prop=pageimages&piprop=original|thumbnail&pithumbsize=1280&format=json`,
+        {
+          headers: {
+            Accept: "application/json",
+            "User-Agent": "NEXORA-AI/1.0 (https://nexora.ai)"
+          },
+          signal: AbortSignal.timeout(7e3)
+        }
+      );
+      if (wpResp.ok) {
+        const wpData = await wpResp.json().catch(() => ({}));
+        const pages = wpData.query?.pages ? Object.values(wpData.query.pages) : [];
+        for (const p of pages) {
+          const url = p.thumbnail?.source || p.original?.source || "";
+          if (!url || !/^https?:\/\//i.test(url)) continue;
+          if (/\.svg(\?|$)|flag|logo|icon|map_of/i.test(url)) continue;
+          if (usedUrls.has(url)) continue;
+          usedUrls.add(url);
+          const dataUrl = await fetchImageAsBase64DataUrl(url, 7500);
+          if (dataUrl) {
+            return { imageUrl: dataUrl, model: "wikimedia-photo" };
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  return null;
 }
 app.post("/api/video/scene-images", async (req, res) => {
   try {
@@ -18934,6 +19481,7 @@ app.post("/api/video/scene-images", async (req, res) => {
     };
     let geminiQuotaExhausted = !ai;
     let pollinationsBlocked = !pollinationsKey;
+    const usedPhotoUrls = /* @__PURE__ */ new Set();
     const tryGeminiNativeImage = async (fullPrompt) => {
       if (!ai || geminiQuotaExhausted) return null;
       const models = ["gemini-2.5-flash-image", "gemini-3.1-flash-lite-image"];
@@ -19013,6 +19561,15 @@ app.post("/api/video/scene-images", async (req, res) => {
       if (pollinationsHit) {
         return { id: sceneId, ...pollinationsHit };
       }
+      const photoHit = await tryRealPhotographySearch(
+        `${sc.title || ""} ${sc.prompt || ""}`,
+        idx,
+        validRatio,
+        usedPhotoUrls
+      );
+      if (photoHit) {
+        return { id: sceneId, ...photoHit };
+      }
       return {
         id: sceneId,
         imageUrl: buildEditorialSceneSvgDataUrl(sc, idx, dims, style),
@@ -19056,12 +19613,12 @@ app.post("/api/video/veo", async (req, res) => {
     const cleanPrevId = typeof previousInteractionId === "string" ? previousInteractionId.trim() : "";
     const isExtend = Boolean(cleanPrevId || previousStoryboard && Array.isArray(previousStoryboard.scenes) && previousStoryboard.scenes.length > 0);
     if (!cleanPrompt && !isExtend) {
-      res.status(400).json({ error: "Please describe your video prompt for Meta AI / YT AI." });
+      res.status(400).json({ error: "Please describe your video prompt." });
       return;
     }
-    const effectiveSource = videoSource === "meta_ai" || videoSource === "yt_ai" ? videoSource : /\b(yt|youtube|shorts?|reels?|viral|hook|subscribe|caption)\b/i.test(cleanPrompt) ? "yt_ai" : "auto";
+    const effectiveSource = videoSource === "meta_ai" || videoSource === "yt_ai" || videoSource === "google_vids" || videoSource === "zsky_ai" ? videoSource : /\b(google vids|presentation|slideshow|pitch deck|slides)\b/i.test(cleanPrompt) ? "google_vids" : /\b(zsky)\b/i.test(cleanPrompt) ? "zsky_ai" : /\b(yt|youtube|shorts?|reels?|viral|hook|subscribe|caption)\b/i.test(cleanPrompt) ? "yt_ai" : "auto";
     const clampedSecs = Math.max(5, Math.min(180, Math.round(Number(durationSeconds) || 15)));
-    const validRatio = aspectRatio === "9:16" ? "9:16" : aspectRatio === "1:1" ? "1:1" : effectiveSource === "yt_ai" && /\b(short|shorts|reel|9:16)\b/i.test(cleanPrompt) ? "9:16" : "16:9";
+    const validRatio = aspectRatio === "9:16" ? "9:16" : aspectRatio === "1:1" ? "1:1" : effectiveSource === "yt_ai" && aspectRatio !== "16:9" ? "9:16" : "16:9";
     const veoRes = resolution === "1080p" ? "1080p" : resolution === "540p" ? "540p" : "720p";
     const dims = validRatio === "9:16" ? { width: 720, height: 1280 } : validRatio === "1:1" ? { width: 1024, height: 1024 } : { width: 1280, height: 720 };
     const camDirective = cameraOverride && cameraOverride !== "auto" ? ` Use ${cameraOverride} cinematography.` : " Use continuous fluid camera choreography (tracking shot, dolly push, or orbital sweep).";
@@ -19071,8 +19628,9 @@ app.post("/api/video/veo", async (req, res) => {
     const validImages = Array.isArray(referenceImages) ? referenceImages.filter(
       (img) => img && typeof img.dataBase64 === "string" && img.dataBase64.trim().length > 32
     ).slice(0, 2) : [];
+    const sourceDisplayName = effectiveSource === "yt_ai" ? "YT AI" : effectiveSource === "google_vids" ? "Google Vids" : effectiveSource === "zsky_ai" ? "ZSky AI" : effectiveSource === "meta_ai" ? "Meta AI" : "Meta AI \xB7 YT AI";
     const hfToken = (process.env.HF_TOKEN || process.env.HUGGINGFACE_API_KEY || "").trim();
-    if (hfToken && !isExtend && validImages.length === 0) {
+    if (hfToken && !isExtend && validImages.length === 0 && effectiveSource !== "google_vids") {
       const hfVideoModels = ["Lightricks/LTX-Video", "Wan-AI/Wan2.1-T2V-14B"];
       for (const hfModel of hfVideoModels) {
         try {
@@ -19093,14 +19651,14 @@ app.post("/api/video/veo", async (req, res) => {
               if (buf.length > 4096 && buf.length < 35 * 1024 * 1024) {
                 res.json({
                   mode: "mp4",
-                  provider: effectiveSource === "yt_ai" ? "yt_ai" : "meta_ai",
+                  provider: effectiveSource === "auto" ? "meta_ai" : effectiveSource,
                   videoBase64: buf.toString("base64"),
                   mimeType: ctype.split(";")[0] || "video/mp4",
-                  model: `${effectiveSource === "yt_ai" ? "YT AI" : "Meta AI"} \xB7 ${hfModel}`,
+                  model: `${sourceDisplayName} \xB7 ${hfModel}`,
                   durationSeconds: Math.min(15, clampedSecs),
                   aspectRatio: validRatio,
                   resolution: veoRes,
-                  interactionId: `meta_yt_mp4_${Date.now()}`
+                  interactionId: `direct_mp4_${Date.now()}`
                 });
                 return;
               }
@@ -19110,7 +19668,7 @@ app.post("/api/video/veo", async (req, res) => {
         }
       }
     }
-    const inferredFormat = effectiveSource === "yt_ai" ? validRatio === "9:16" ? "shorts" : "2d_motion" : validRatio === "9:16" ? "shorts" : "cinematic_story";
+    const inferredFormat = effectiveSource === "google_vids" ? "presentation_slideshow" : effectiveSource === "zsky_ai" ? validRatio === "9:16" ? "shorts" : "2d_motion" : effectiveSource === "yt_ai" ? validRatio === "9:16" ? "shorts" : "2d_motion" : validRatio === "9:16" ? "shorts" : "cinematic_story";
     let baseBoard = isExtend && previousStoryboard && Array.isArray(previousStoryboard.scenes) && previousStoryboard.scenes.length > 0 ? extendLocalVideoStoryboard(
       previousStoryboard,
       Math.max(8, Math.min(30, clampedSecs)),
@@ -19124,17 +19682,20 @@ app.post("/api/video/veo", async (req, res) => {
       language: language || "English",
       cameraOverride: cameraOverride || "auto"
     });
-    let directorModelLabel = effectiveSource === "yt_ai" ? "YT AI Creator Pipeline" : effectiveSource === "meta_ai" ? "Meta AI Visual Director" : "Meta AI + YT AI Studio";
+    let directorModelLabel = effectiveSource === "yt_ai" ? "YT AI Creator Pipeline" : effectiveSource === "google_vids" ? "Google Vids \xB7 AI Deck" : effectiveSource === "zsky_ai" ? "ZSky AI \xB7 Motion Director" : effectiveSource === "meta_ai" ? "Meta AI Visual Director" : "Meta AI \xB7 YT AI \xB7 Google Vids";
     const openRouterKey = (process.env.OPENROUTER_API_KEY || "").trim();
     const togetherKey = (process.env.TOGETHER_API_KEY || "").trim();
+    const hasGeminiKey = isEnvConfigured("GEMINI_API_KEY", "MY_GEMINI_API_KEY");
+    const ai = hasGeminiKey ? getGeminiClient() : null;
     const llamaAuthUrl = togetherKey ? "https://api.together.xyz/v1/chat/completions" : openRouterKey ? "https://openrouter.ai/api/v1/chat/completions" : "";
     const llamaAuthKey = togetherKey || openRouterKey;
-    const llamaModelId = togetherKey ? "meta-llama/Llama-3.3-70B-Instruct-Turbo" : "meta-llama/llama-3.3-70b-instruct";
+    const llamaModelId = togetherKey ? "meta-llama/Llama-3.3-70B-Instruct-Turbo" : effectiveSource === "zsky_ai" ? "qwen/qwen-2.5-72b-instruct" : "meta-llama/llama-3.3-70b-instruct";
+    let scriptApplied = false;
+    const directorJsonPrompt = `Create a cohesive ${baseBoard.scenes.length}-scene ${sourceDisplayName} (${inferredFormat === "presentation_slideshow" ? "widescreen executive presentation deck with 3 crisp bullets per slide" : inferredFormat === "shorts" ? "vertical YouTube Shorts with scroll-stopping hook and fast narration" : "cinematic motion video"}) about: "${cleanPrompt}". Style: ${style}. Language: ${language}.
+Return ONLY valid JSON:
+{"title":"...","scenes":[{"title":"...","narration":"...","subtitle":"...","keyPoints":["...","..."],"imagePrompt":"detailed photorealistic scene prompt in English without any text overlays"}]}`;
     if (llamaAuthUrl && llamaAuthKey && !isExtend) {
       try {
-        const llamaPrompt = `Create a cohesive ${baseBoard.scenes.length}-scene ${effectiveSource === "yt_ai" ? "YouTube AI Shorts/Video" : "Meta AI Cinema"} production plan about: "${cleanPrompt}". Style: ${style}. Language: ${language}.
-Return ONLY valid JSON:
-{"title":"...","scenes":[{"title":"...","narration":"...","subtitle":"...","keyPoints":["...","..."],"imagePrompt":"detailed photorealistic scene prompt in English without text"}]}`;
         const llamaResp = await fetch(llamaAuthUrl, {
           method: "POST",
           headers: {
@@ -19147,9 +19708,9 @@ Return ONLY valid JSON:
             messages: [
               {
                 role: "system",
-                content: "You are Meta AI & YT AI Video Director. Output strictly valid JSON with vivid narration, captions, and photorealistic image prompts."
+                content: `You are ${sourceDisplayName} Video Director. Output strictly valid JSON with vivid narration, captions, and concrete visual prompts.`
               },
-              { role: "user", content: llamaPrompt }
+              { role: "user", content: directorJsonPrompt }
             ],
             temperature: 0.7
           }),
@@ -19160,7 +19721,8 @@ Return ONLY valid JSON:
           const rawContent = llamaJson.choices?.[0]?.message?.content || "";
           const parsed = extractStoryboardJson(rawContent, cleanPrompt);
           if (parsed.scenes.length > 0) {
-            directorModelLabel = effectiveSource === "yt_ai" ? "YT AI \xB7 Meta Llama 3.3" : "Meta AI \xB7 Llama 3.3";
+            scriptApplied = true;
+            directorModelLabel = `${sourceDisplayName} \xB7 ${effectiveSource === "zsky_ai" ? "Qwen 2.5" : "Llama 3.3"}`;
             baseBoard = {
               ...baseBoard,
               title: parsed.title || baseBoard.title,
@@ -19182,9 +19744,50 @@ Return ONLY valid JSON:
       } catch {
       }
     }
+    if (!scriptApplied && ai && !isExtend) {
+      try {
+        const gemResp = await generateContentWithFallback(
+          (modelName) => ai.models.generateContent({
+            model: modelName,
+            contents: directorJsonPrompt,
+            config: {
+              abortSignal: AbortSignal.timeout(12e3),
+              responseMimeType: "application/json"
+            }
+          }),
+          FREE_SCRIPT_MODEL
+        );
+        const parsed = extractStoryboardJson(gemResp.text || "", cleanPrompt);
+        if (parsed.scenes.length > 0) {
+          directorModelLabel = `${sourceDisplayName} \xB7 AI Director`;
+          baseBoard = {
+            ...baseBoard,
+            title: parsed.title || baseBoard.title,
+            scenes: baseBoard.scenes.map((sc, idx) => {
+              const aiSc = parsed.scenes[idx];
+              if (!aiSc) return sc;
+              return {
+                ...sc,
+                title: typeof aiSc.title === "string" && aiSc.title.trim() ? aiSc.title.trim() : sc.title,
+                narration: typeof aiSc.narration === "string" && aiSc.narration.trim() ? aiSc.narration.trim() : sc.narration,
+                subtitle: typeof aiSc.subtitle === "string" && aiSc.subtitle.trim() ? aiSc.subtitle.trim() : sc.subtitle,
+                keyPoints: Array.isArray(aiSc.keyPoints) ? aiSc.keyPoints.filter((k) => typeof k === "string" && Boolean(k.trim())).slice(0, 3) : sc.keyPoints,
+                imagePrompt: typeof aiSc.imagePrompt === "string" && aiSc.imagePrompt.trim() ? aiSc.imagePrompt.trim() : sc.imagePrompt
+              };
+            })
+          };
+        }
+      } catch {
+      }
+    }
     const pollinationsKey = (process.env.POLLINATIONS_API_KEY || "").trim();
+    const openAiKey = (process.env.OPENAI_API_KEY || "").trim();
     let pollinationsBlocked = !pollinationsKey;
+    let openRouterImgBlocked = !openRouterKey;
+    let geminiImgBlocked = !ai;
+    let openAiImgBlocked = !openAiKey;
     const seedBase = Math.floor(Date.now() % 1e5);
+    const usedVeoPhotoUrls = /* @__PURE__ */ new Set();
     const resolveMetaYtSceneFrame = async (sc, idx) => {
       if (sc.imageUrl && sc.imageUrl.trim()) {
         return sc.imageUrl;
@@ -19194,7 +19797,68 @@ Return ONLY valid JSON:
         const cleanB64 = validImages[idx].dataBase64.replace(/^data:image\/[^;]+;base64,/, "");
         return `data:${mime};base64,${cleanB64}`;
       }
-      const scenePrompt = `${sc.imagePrompt || `${sc.title}. ${sc.narration}`}. ${style}, photorealistic cinema, no text, no watermark`;
+      const scenePrompt = `${sc.imagePrompt || `${sc.title}. ${sc.narration}`}. ${style}, photorealistic cinema, rich focal subject, dramatic lighting, no text, no watermark`;
+      if (openRouterKey && !openRouterImgBlocked) {
+        for (const orImgModel of ["google/gemini-2.5-flash-image", "black-forest-labs/flux.2-klein-4b"]) {
+          try {
+            const orResp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${openRouterKey}`,
+                "Content-Type": "application/json",
+                "X-Title": "NEXORA AI"
+              },
+              body: JSON.stringify({
+                model: orImgModel,
+                modalities: ["image", "text"],
+                messages: [{ role: "user", content: scenePrompt }]
+              }),
+              signal: AbortSignal.timeout(18e3)
+            });
+            if (orResp.status === 401 || orResp.status === 402 || orResp.status === 403) {
+              openRouterImgBlocked = true;
+              break;
+            }
+            if (orResp.ok) {
+              const orData = await orResp.json().catch(() => ({}));
+              const imgUrl = orData.choices?.[0]?.message?.images?.[0]?.image_url?.url || orData.choices?.[0]?.message?.images?.[0]?.url || "";
+              if (imgUrl && (imgUrl.startsWith("data:image/") || imgUrl.startsWith("https://"))) {
+                return imgUrl;
+              }
+            }
+          } catch {
+          }
+        }
+        openRouterImgBlocked = true;
+      }
+      if (ai && !geminiImgBlocked) {
+        for (const gemImgModel of ["gemini-2.5-flash-image", "gemini-3.1-flash-lite-image"]) {
+          try {
+            const resp = await ai.models.generateContent({
+              model: gemImgModel,
+              contents: { parts: [{ text: scenePrompt }] },
+              config: {
+                abortSignal: AbortSignal.timeout(18e3),
+                imageConfig: { aspectRatio: validRatio }
+              }
+            });
+            for (const part of resp.candidates?.[0]?.content?.parts ?? []) {
+              if (part.thought) continue;
+              if (part.inlineData?.data) {
+                const mime = part.inlineData.mimeType || "image/png";
+                return `data:${mime};base64,${part.inlineData.data}`;
+              }
+            }
+          } catch (err) {
+            const info = extractErrorInfo(err);
+            const lower = info.message.toLowerCase();
+            if (info.status === 401 || info.status === 402 || info.status === 403 || info.status === 429 || /quota|billing|paid|tier|permission|exceeded|exhausted/.test(lower)) {
+              geminiImgBlocked = true;
+              break;
+            }
+          }
+        }
+      }
       if (pollinationsKey && !pollinationsBlocked) {
         try {
           const url = `https://gen.pollinations.ai/image/${encodeURIComponent(scenePrompt)}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seedBase + idx * 131}`;
@@ -19203,7 +19867,7 @@ Return ONLY valid JSON:
               Authorization: `Bearer ${pollinationsKey}`,
               Accept: "image/jpeg,image/png,image/webp,image/*"
             },
-            signal: AbortSignal.timeout(22e3)
+            signal: AbortSignal.timeout(2e4)
           });
           if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
             pollinationsBlocked = true;
@@ -19230,7 +19894,7 @@ Return ONLY valid JSON:
                 "Content-Type": "application/json"
               },
               body: JSON.stringify({ inputs: scenePrompt }),
-              signal: AbortSignal.timeout(22e3)
+              signal: AbortSignal.timeout(2e4)
             }
           );
           if (hfImgResp.ok) {
@@ -19245,8 +19909,47 @@ Return ONLY valid JSON:
         } catch {
         }
       }
+      if (openAiKey && !openAiImgBlocked) {
+        try {
+          const oaiSize = validRatio === "9:16" ? "1024x1792" : validRatio === "16:9" ? "1792x1024" : "1024x1024";
+          const oaiResp = await fetch("https://api.openai.com/v1/images/generations", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${openAiKey}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              model: "dall-e-3",
+              prompt: scenePrompt.slice(0, 900),
+              n: 1,
+              size: oaiSize,
+              response_format: "b64_json"
+            }),
+            signal: AbortSignal.timeout(22e3)
+          });
+          if (oaiResp.status === 401 || oaiResp.status === 402 || oaiResp.status === 403) {
+            openAiImgBlocked = true;
+          } else if (oaiResp.ok) {
+            const oaiData = await oaiResp.json().catch(() => ({}));
+            const b64 = oaiData.data?.[0]?.b64_json;
+            if (b64) {
+              return `data:image/png;base64,${b64}`;
+            }
+          }
+        } catch {
+        }
+      }
+      const photoHit = await tryRealPhotographySearch(
+        `${baseText} ${sc.title || ""} ${sc.imagePrompt || ""}`,
+        idx,
+        validRatio,
+        usedVeoPhotoUrls
+      );
+      if (photoHit) {
+        return photoHit.imageUrl;
+      }
       return buildEditorialSceneSvgDataUrl(
-        { id: sc.id, title: sc.title, prompt: sc.imagePrompt || sc.narration },
+        { id: sc.id, title: sc.title, prompt: `${baseText} ${sc.imagePrompt || ""}`, narration: sc.narration },
         idx,
         dims,
         style
@@ -19267,7 +19970,7 @@ Return ONLY valid JSON:
         });
       });
     }
-    const sessionId = cleanPrevId || `meta_yt_${Date.now()}`;
+    const sessionId = cleanPrevId || `direct_ai_${Date.now()}`;
     const finalStoryboard = {
       ...baseBoard,
       id: baseBoard.id || sessionId,
@@ -19277,7 +19980,7 @@ Return ONLY valid JSON:
     };
     res.json({
       mode: "storyboard",
-      provider: effectiveSource === "yt_ai" ? "yt_ai" : effectiveSource === "meta_ai" ? "meta_ai" : "meta_yt_ai",
+      provider: effectiveSource === "auto" ? "meta_yt_ai" : effectiveSource,
       videoBase64: "",
       mimeType: "video/webm",
       model: directorModelLabel,
@@ -19285,13 +19988,7 @@ Return ONLY valid JSON:
       aspectRatio: validRatio,
       resolution: veoRes,
       interactionId: sessionId,
-      storyboard: finalStoryboard,
-      externalLaunch: {
-        metaAiUrl: "https://www.meta.ai/",
-        ytAiUrl: "https://studio.youtube.com/",
-        googleVidsUrl: "https://docs.google.com/videos/u/0",
-        zskyUrl: "https://zsky.ai/"
-      }
+      storyboard: finalStoryboard
     });
   } catch (err) {
     const info = extractErrorInfo(err);

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import { registerCreditAndAdminRoutes } from '../../serverLedger';
 import { app as serverApp } from '../../serverApp';
@@ -586,9 +588,11 @@ test('GAME_STUDIO_PRESETS contains distinct ultra-realistic 3D and full-stack st
   for (const preset of GAME_STUDIO_PRESETS) {
     assert.ok(preset.title.length > 0);
     assert.ok(preset.prompt.length > 30);
-    if (/express|sqlite|full-stack/i.test(preset.prompt)) {
-      assert.match(preset.prompt, /express|sqlite|rest/i);
+    if (/express|sqlite|full-stack|beat maker/i.test(preset.prompt)) {
+      assert.equal(preset.engine, 'webapp');
     } else {
+      assert.equal(preset.engine, 'threejs');
+      assert.equal(preset.creationKind, 'game');
       assert.match(preset.prompt, /ultra-realistic|sculpted|reflective/i);
     }
     assert.equal(preset.atmosphere, undefined);
@@ -2848,7 +2852,7 @@ test('sanitizeGeneratedScenes and local director preserve imagePrompt & imageUrl
   assert.ok(deck.scenes.every((s) => typeof s.imagePrompt === 'string' && s.imagePrompt.length > 20));
 });
 
-test('POST /api/video/scene-images sends Bearer auth to gen.pollinations.ai?model=flux and falls back cleanly to editorial SVG on missing key or HTTP 402', async () => {
+test('POST /api/video/scene-images resolves real Openverse photography, sends Bearer auth to gen.pollinations.ai?model=flux, and falls back offline to stick-figure-free editorial SVG', async () => {
   const server = http.createServer(serverApp);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const addr = server.address();
@@ -2860,9 +2864,20 @@ test('POST /api/video/scene-images sends Bearer auth to gen.pollinations.ai?mode
   const origFetch = globalThis.fetch;
 
   try {
-    // 1. Missing GEMINI_API_KEY & POLLINATIONS_API_KEY -> clean editorial SVG fallback (9:16)
+    // 1. Offline / upstream blocked & no AI keys -> clean editorial SVG fallback (9:16) with no stick figures
     delete process.env.GEMINI_API_KEY;
     delete process.env.POLLINATIONS_API_KEY;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.startsWith(baseUrl)) {
+        return origFetch(input, init);
+      }
+      return new Response(JSON.stringify({ results: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
 
     const noKeyRes = await origFetch(`${baseUrl}/api/video/scene-images`, {
       method: 'POST',
@@ -2890,21 +2905,46 @@ test('POST /api/video/scene-images sends Bearer auth to gen.pollinations.ai?mode
       'base64'
     ).toString('utf8');
     assert.ok(decodedSvg.includes('viewBox="0 0 720 1280"'));
+    assert.ok(!decodedSvg.includes('M-10,-84'));
 
-    // 2. POLLINATIONS_API_KEY present + gen.pollinations.ai returns HTTP 402 -> verifies URL/header & clean SVG fallback
+    // 2. POLLINATIONS_API_KEY present + Pollinations returns 402 + Openverse photo resolves -> real JPEG photo
     process.env.POLLINATIONS_API_KEY = 'pk_test_123';
-    const capturedCalls: Array<{ url: string; auth: string | null }> = [];
+    const capturedPollinations: Array<{ url: string; auth: string | null }> = [];
+    const fakeJpeg = Buffer.alloc(4200, 0xff);
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const urlStr = typeof input === 'string' ? input : input.toString();
       if (urlStr.startsWith(baseUrl)) {
         return origFetch(input, init);
       }
-      const headers = new Headers(init?.headers);
-      capturedCalls.push({ url: urlStr, auth: headers.get('Authorization') });
-      return new Response(JSON.stringify({ error: 'Payment required' }), { status: 402 });
+      if (urlStr.startsWith('https://gen.pollinations.ai/image/')) {
+        const headers = new Headers(init?.headers);
+        capturedPollinations.push({ url: urlStr, auth: headers.get('Authorization') });
+        return new Response(JSON.stringify({ error: 'Payment required' }), { status: 402 });
+      }
+      if (urlStr.startsWith('https://api.openverse.org/v1/images/')) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                url: 'https://cdn.example.org/photos/analytics-board.jpg',
+                width: 1920,
+                height: 1080,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (urlStr === 'https://cdn.example.org/photos/analytics-board.jpg') {
+        return new Response(fakeJpeg, {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        });
+      }
+      return new Response('', { status: 404 });
     }) as typeof fetch;
 
-    const paywallRes = await origFetch(`${baseUrl}/api/video/scene-images`, {
+    const photoFallbackRes = await origFetch(`${baseUrl}/api/video/scene-images`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2916,18 +2956,53 @@ test('POST /api/video/scene-images sends Bearer auth to gen.pollinations.ai?mode
         ],
       }),
     });
-    assert.equal(paywallRes.status, 200);
-    const paywallData = (await paywallRes.json()) as {
+    assert.equal(photoFallbackRes.status, 200);
+    const photoFallbackData = (await photoFallbackRes.json()) as {
       images: Array<{ id: string; imageUrl: string; model: string }>;
     };
-    assert.equal(capturedCalls.length, 1);
-    assert.ok(capturedCalls[0].url.startsWith('https://gen.pollinations.ai/image/'));
-    assert.ok(capturedCalls[0].url.includes('model=flux'));
-    assert.equal(capturedCalls[0].auth, 'Bearer pk_test_123');
-    assert.equal(paywallData.images[0].model, 'editorial-svg-fallback');
-    assert.ok(paywallData.images[0].imageUrl.startsWith('data:image/svg+xml;base64,'));
+    assert.equal(capturedPollinations.length, 1);
+    assert.ok(capturedPollinations[0].url.startsWith('https://gen.pollinations.ai/image/'));
+    assert.ok(capturedPollinations[0].url.includes('model=flux'));
+    assert.equal(capturedPollinations[0].auth, 'Bearer pk_test_123');
+    assert.equal(photoFallbackData.images[0].model, 'openverse-photo');
+    assert.ok(photoFallbackData.images[0].imageUrl.startsWith('data:image/jpeg;base64,'));
 
-    // 3. POLLINATIONS_API_KEY valid image response -> returns data:image/png;base64 with model pollinations/flux
+    // 3. POLLINATIONS_API_KEY present + Pollinations returns 402 + all photo APIs fail -> clean editorial SVG fallback
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.startsWith(baseUrl)) {
+        return origFetch(input, init);
+      }
+      if (urlStr.startsWith('https://gen.pollinations.ai/image/')) {
+        return new Response(JSON.stringify({ error: 'Payment required' }), { status: 402 });
+      }
+      return new Response('', { status: 503 });
+    }) as typeof fetch;
+
+    const offline402Res = await origFetch(`${baseUrl}/api/video/scene-images`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aspectRatio: '16:9',
+        style: 'Realistic 3D',
+        videoType: 'presentation_slideshow',
+        scenes: [
+          { id: 'slide_2', title: 'Dance Stage', prompt: 'Dancer performing on neon concert stage' },
+        ],
+      }),
+    });
+    assert.equal(offline402Res.status, 200);
+    const offline402Data = (await offline402Res.json()) as {
+      images: Array<{ id: string; imageUrl: string; model: string }>;
+    };
+    assert.equal(offline402Data.images[0].model, 'editorial-svg-fallback');
+    const offlineSvg = Buffer.from(
+      offline402Data.images[0].imageUrl.replace('data:image/svg+xml;base64,', ''),
+      'base64'
+    ).toString('utf8');
+    assert.ok(!offlineSvg.includes('M-10,-84'));
+
+    // 4. POLLINATIONS_API_KEY valid image response -> returns data:image/png;base64 with model pollinations/flux
     const fakePng = Buffer.alloc(1500, 0x89);
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const urlStr = typeof input === 'string' ? input : input.toString();
@@ -3173,7 +3248,7 @@ test('Admin routes preserve userSeed/paymentSeed for Cloud Firestore users and r
   }
 });
 
-test('FREE_AI_TOOLS includes Google Vids, ZSky AI, Meta AI, and YT AI with exact categories and URLs', () => {
+test('FREE_AI_TOOLS directly connects Google Vids, ZSky AI, Meta AI, and YT AI with zero external links', () => {
   const videoTools = getFreeAiToolsByCategory('video');
   const appTools = getFreeAiToolsByCategory('app');
 
@@ -3182,10 +3257,11 @@ test('FREE_AI_TOOLS includes Google Vids, ZSky AI, Meta AI, and YT AI with exact
   const meta = FREE_AI_TOOLS.find((t) => t.id === 'meta_ai');
   const yt = FREE_AI_TOOLS.find((t) => t.id === 'yt_ai');
 
-  assert.equal(vids?.url, 'https://docs.google.com/videos/u/0');
-  assert.equal(zsky?.url, 'https://zsky.ai/');
-  assert.equal(meta?.url, 'https://www.meta.ai/');
-  assert.equal(yt?.url, 'https://studio.youtube.com/');
+  assert.equal(vids?.studioModelId, 'google-vids');
+  assert.equal(zsky?.studioModelId, 'zsky-ai');
+  assert.equal(meta?.studioModelId, 'meta-ai');
+  assert.equal(yt?.studioModelId, 'meta-ai');
+  assert.ok(FREE_AI_TOOLS.every((t) => !('url' in t)));
 
   assert.ok(videoTools.some((t) => t.id === 'meta_ai'));
   assert.ok(videoTools.some((t) => t.id === 'yt_ai'));
@@ -3195,20 +3271,36 @@ test('FREE_AI_TOOLS includes Google Vids, ZSky AI, Meta AI, and YT AI with exact
   assert.ok(appTools.some((t) => t.id === 'google_vids'));
   assert.ok(appTools.some((t) => t.id === 'zsky_ai'));
   assert.ok(appTools.some((t) => t.id === 'meta_ai'));
+
+  const videoStudioSrc = readFileSync(
+    path.resolve(process.cwd(), 'src/components/VideoStudioView.tsx'),
+    'utf8'
+  );
+  const gameStudioSrc = readFileSync(
+    path.resolve(process.cwd(), 'src/components/GameStudioView.tsx'),
+    'utf8'
+  );
+  assert.ok(!/href\s*=\s*["']https?:\/\//i.test(videoStudioSrc));
+  assert.ok(!/target\s*=\s*["']_blank["']/i.test(videoStudioSrc));
+  assert.ok(!/href\s*=\s*["']https?:\/\//i.test(gameStudioSrc));
+  assert.ok(!/target\s*=\s*["']_blank["']/i.test(gameStudioSrc));
 });
 
-test('/api/video/veo routes to Meta AI & YT AI with zero paid Gemini billing errors and supports extension', async () => {
+test('/api/video/veo directly runs Meta AI, YT AI, Google Vids, ZSky AI with real photography or stick-figure-free fallback scenes and zero external links', async () => {
   const origGeminiKey = process.env.GEMINI_API_KEY;
   const origPollinationsKey = process.env.POLLINATIONS_API_KEY;
   const origHfToken = process.env.HF_TOKEN;
   const origOpenRouterKey = process.env.OPENROUTER_API_KEY;
   const origTogetherKey = process.env.TOGETHER_API_KEY;
+  const origOpenAiKey = process.env.OPENAI_API_KEY;
+  const origFetch = globalThis.fetch;
 
   delete process.env.GEMINI_API_KEY;
   delete process.env.POLLINATIONS_API_KEY;
   delete process.env.HF_TOKEN;
   delete process.env.OPENROUTER_API_KEY;
   delete process.env.TOGETHER_API_KEY;
+  delete process.env.OPENAI_API_KEY;
 
   const server = http.createServer(serverApp);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
@@ -3217,12 +3309,20 @@ test('/api/video/veo routes to Meta AI & YT AI with zero paid Gemini billing err
   const baseUrl = `http://127.0.0.1:${addr.port}`;
 
   try {
-    // 1. YT AI 9:16 Shorts generation without any paid Gemini key
-    const ytRes = await fetch(`${baseUrl}/api/video/veo`, {
+    // 1. Offline / upstream empty -> YT AI 9:16 dance reel ("Dancer ki taiyaari") renders crisp stage artwork (zero blurry orb, zero stick figures)
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.startsWith(baseUrl)) {
+        return origFetch(input, init);
+      }
+      return new Response('', { status: 503 });
+    }) as typeof fetch;
+
+    const ytRes = await origFetch(`${baseUrl}/api/video/veo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        prompt: 'Create a viral 9:16 tech gadget showcase video',
+        prompt: 'Dancer ki taiyaari',
         durationSeconds: 30,
         aspectRatio: '9:16',
         resolution: '720p',
@@ -3239,28 +3339,144 @@ test('/api/video/veo routes to Meta AI & YT AI with zero paid Gemini billing err
       aspectRatio: string;
       storyboard: {
         id: string;
+        videoType?: string;
         totalDurationSeconds: number;
         scenes: Array<{ id: string; title: string; imageUrl?: string }>;
       };
-      externalLaunch?: { metaAiUrl: string; ytAiUrl: string; googleVidsUrl: string; zskyUrl: string };
+      externalLaunch?: unknown;
     };
     assert.equal(ytData.mode, 'storyboard');
     assert.equal(ytData.provider, 'yt_ai');
     assert.equal(ytData.aspectRatio, '9:16');
     assert.ok(ytData.model.includes('YT AI'));
+    assert.equal(ytData.externalLaunch, undefined);
     assert.ok(ytData.storyboard.scenes.length >= 2);
-    assert.ok(
-      ytData.storyboard.scenes.every((s) => Boolean(s.imageUrl?.startsWith('data:image/svg+xml;base64,')))
-    );
-    assert.equal(ytData.externalLaunch?.googleVidsUrl, 'https://docs.google.com/videos/u/0');
-    assert.equal(ytData.externalLaunch?.zskyUrl, 'https://zsky.ai/');
+    for (const scene of ytData.storyboard.scenes) {
+      const imgUrl = scene.imageUrl || '';
+      assert.ok(imgUrl.startsWith('data:image/svg+xml;base64,'));
+      const decodedSvg = Buffer.from(
+        imgUrl.replace('data:image/svg+xml;base64,', ''),
+        'base64'
+      ).toString('utf8');
+      assert.ok(decodedSvg.includes('<svg'));
+      assert.ok(!decodedSvg.includes('feGaussianBlur'));
+      assert.ok(!decodedSvg.includes('M-10,-84'));
+      assert.ok(decodedSvg.includes('<polygon') && decodedSvg.includes('<rect'));
+    }
 
-    // 2. Meta AI extension appends an additional scene cleanly
-    const extRes = await fetch(`${baseUrl}/api/video/veo`, {
+    // 2. Openverse photography search online -> YT AI returns crisp real raster JPEG photos
+    const fakePhoto = Buffer.alloc(4600, 0xde);
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.startsWith(baseUrl)) {
+        return origFetch(input, init);
+      }
+      if (urlStr.startsWith('https://api.openverse.org/v1/images/')) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              { url: 'https://cdn.example.org/dance-1.jpg', width: 1080, height: 1920 },
+              { url: 'https://cdn.example.org/dance-2.jpg', width: 1080, height: 1920 },
+              { url: 'https://cdn.example.org/dance-3.jpg', width: 1080, height: 1920 },
+              { url: 'https://cdn.example.org/dance-4.jpg', width: 1080, height: 1920 },
+              { url: 'https://cdn.example.org/dance-5.jpg', width: 1080, height: 1920 },
+              { url: 'https://cdn.example.org/dance-6.jpg', width: 1080, height: 1920 },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (urlStr.startsWith('https://cdn.example.org/dance-')) {
+        return new Response(fakePhoto, {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        });
+      }
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+
+    const ytPhotoRes = await origFetch(`${baseUrl}/api/video/veo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        prompt: 'Orbit hero product shot with neon mist',
+        prompt: 'Dancer ki taiyaari',
+        durationSeconds: 30,
+        aspectRatio: '9:16',
+        resolution: '720p',
+        style: 'Cinematic 3D',
+        videoSource: 'yt_ai',
+      }),
+    });
+    assert.equal(ytPhotoRes.status, 200);
+    const ytPhotoData = (await ytPhotoRes.json()) as {
+      storyboard: { scenes: Array<{ imageUrl?: string }> };
+    };
+    assert.ok(
+      ytPhotoData.storyboard.scenes.every((s) =>
+        (s.imageUrl || '').startsWith('data:image/jpeg;base64,')
+      )
+    );
+
+    // Revert to offline stub for Google Vids, ZSky AI, and Meta AI extension
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.startsWith(baseUrl)) {
+        return origFetch(input, init);
+      }
+      return new Response('', { status: 503 });
+    }) as typeof fetch;
+
+    // 3. Google Vids direct presentation slideshow (16:9)
+    const vidsRes = await origFetch(`${baseUrl}/api/video/veo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Quarterly AI climate growth metrics presentation deck',
+        durationSeconds: 15,
+        aspectRatio: '16:9',
+        videoSource: 'google_vids',
+      }),
+    });
+    assert.equal(vidsRes.status, 200);
+    const vidsData = (await vidsRes.json()) as {
+      provider: string;
+      model: string;
+      aspectRatio: string;
+      storyboard: { videoType?: string; scenes: Array<{ imageUrl?: string }> };
+    };
+    assert.equal(vidsData.provider, 'google_vids');
+    assert.equal(vidsData.aspectRatio, '16:9');
+    assert.equal(vidsData.storyboard.videoType, 'presentation_slideshow');
+    assert.ok(vidsData.model.includes('Google Vids'));
+    assert.ok(vidsData.storyboard.scenes.every((s) => Boolean(s.imageUrl)));
+
+    // 4. ZSky AI direct motion video (2d_motion)
+    const zskyRes = await origFetch(`${baseUrl}/api/video/veo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Futuristic Tokyo skyline cyber sports car chase',
+        durationSeconds: 15,
+        aspectRatio: '16:9',
+        videoSource: 'zsky_ai',
+      }),
+    });
+    assert.equal(zskyRes.status, 200);
+    const zskyData = (await zskyRes.json()) as {
+      provider: string;
+      model: string;
+      storyboard: { videoType?: string; scenes: Array<{ imageUrl?: string }> };
+    };
+    assert.equal(zskyData.provider, 'zsky_ai');
+    assert.equal(zskyData.storyboard.videoType, '2d_motion');
+    assert.ok(zskyData.model.includes('ZSky AI'));
+
+    // 5. Meta AI extension appends an additional scene cleanly
+    const extRes = await origFetch(`${baseUrl}/api/video/veo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Orbit hero dancer shot with neon laser lights',
         durationSeconds: 15,
         aspectRatio: '9:16',
         videoSource: 'meta_ai',
@@ -3275,6 +3491,7 @@ test('/api/video/veo routes to Meta AI & YT AI with zero paid Gemini billing err
     assert.equal(extData.storyboard.scenes.length, ytData.storyboard.scenes.length + 1);
     assert.ok(extData.storyboard.scenes[extData.storyboard.scenes.length - 1].imageUrl);
   } finally {
+    globalThis.fetch = origFetch;
     if (origGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = origGeminiKey;
     if (origPollinationsKey === undefined) delete process.env.POLLINATIONS_API_KEY;
@@ -3285,6 +3502,77 @@ test('/api/video/veo routes to Meta AI & YT AI with zero paid Gemini billing err
     else process.env.OPENROUTER_API_KEY = origOpenRouterKey;
     if (origTogetherKey === undefined) delete process.env.TOGETHER_API_KEY;
     else process.env.TOGETHER_API_KEY = origTogetherKey;
+    if (origOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = origOpenAiKey;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('POST /api/admin/sync-users mirrors Cloud Firestore users into the server ledger overview', async () => {
+  const origAdminPassword = process.env.ADMIN_PASSWORD;
+  process.env.ADMIN_PASSWORD = 'TestAdminPassword_456!';
+
+  const app = express();
+  app.use(express.json());
+  registerCreditAndAdminRoutes(app);
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const loginRes = await fetch(`${baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: process.env.ADMIN_ID || 'Aryan', password: 'TestAdminPassword_456!' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const { token } = (await loginRes.json()) as { token: string };
+    assert.ok(token);
+
+    const syncUid = `cloud_sync_${Date.now()}`;
+    const syncRes = await fetch(`${baseUrl}/api/admin/sync-users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        users: [
+          {
+            uid: syncUid,
+            email: 'rohan@example.com',
+            displayName: 'Rohan Patel',
+            creditTenths: 320,
+            isUnlimited: false,
+            banUntil: null,
+            totalChatsUsed: 4,
+            totalAppsBuilt: 2,
+            createdAt: 1000,
+            updatedAt: Date.now(),
+          },
+        ],
+      }),
+    });
+    assert.equal(syncRes.status, 200);
+    const syncData = (await syncRes.json()) as { mergedCount: number };
+    assert.equal(syncData.mergedCount, 1);
+
+    const overviewRes = await fetch(`${baseUrl}/api/admin/overview`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(overviewRes.status, 200);
+    const overviewData = (await overviewRes.json()) as {
+      users: Array<{ uid: string; email: string; displayName: string }>;
+    };
+    const syncedUser = overviewData.users.find((u) => u.uid === syncUid);
+    assert.ok(syncedUser);
+    assert.equal(syncedUser.email, 'rohan@example.com');
+    assert.equal(syncedUser.displayName, 'Rohan Patel');
+  } finally {
+    if (origAdminPassword === undefined) delete process.env.ADMIN_PASSWORD;
+    else process.env.ADMIN_PASSWORD = origAdminPassword;
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

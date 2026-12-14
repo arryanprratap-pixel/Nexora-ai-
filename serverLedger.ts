@@ -106,18 +106,49 @@ const ADMIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const RECEIPT_TTL_MS = 5 * 60 * 1000;
 const refundedReceiptIds = new Set<string>();
 
+let lastLoadedMtimeMs = 0;
+
+function backfillLocalAuthAccounts(db: LedgerDatabase): boolean {
+  let changed = false;
+  if (!db.localAuth) return false;
+  for (const authRec of Object.values(db.localAuth)) {
+    if (!authRec || !authRec.uid) continue;
+    if (!db.accounts[authRec.uid]) {
+      const now = Date.now();
+      db.accounts[authRec.uid] = {
+        uid: authRec.uid,
+        email: authRec.email,
+        displayName: authRec.displayName || authRec.email.split('@')[0] || 'Creator',
+        creditTenths: STARTER_CREDIT_TENTHS,
+        ...(isUnlimitedCreditEmail(authRec.email) ? { isUnlimited: true } : {}),
+        banUntil: null,
+        totalChatsUsed: 0,
+        totalAppsBuilt: 0,
+        createdAt: authRec.createdAt || now,
+        updatedAt: authRec.createdAt || now,
+      };
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 function loadStore(): LedgerDatabase {
   try {
     if (!fs.existsSync(STORE_PATH)) {
       return { accounts: {}, paymentRequests: [], localAuth: {} };
     }
+    const stat = fs.statSync(STORE_PATH);
+    lastLoadedMtimeMs = stat.mtimeMs || 0;
     const raw = fs.readFileSync(STORE_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<LedgerDatabase>;
-    return {
+    const db: LedgerDatabase = {
       accounts: parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {},
       paymentRequests: Array.isArray(parsed.paymentRequests) ? parsed.paymentRequests : [],
       localAuth: parsed.localAuth && typeof parsed.localAuth === 'object' ? parsed.localAuth : {},
     };
+    backfillLocalAuthAccounts(db);
+    return db;
   } catch {
     return { accounts: {}, paymentRequests: [], localAuth: {} };
   }
@@ -125,10 +156,37 @@ function loadStore(): LedgerDatabase {
 
 let ledger: LedgerDatabase = loadStore();
 
+function syncStoreFromDiskIfUpdated(): void {
+  try {
+    if (!fs.existsSync(STORE_PATH)) return;
+    const mtime = fs.statSync(STORE_PATH).mtimeMs || 0;
+    if (mtime <= lastLoadedMtimeMs) return;
+    const disk = loadStore();
+    for (const [uid, diskAcct] of Object.entries(disk.accounts)) {
+      const mem = ledger.accounts[uid];
+      if (!mem || (diskAcct.updatedAt || 0) > (mem.updatedAt || 0)) {
+        ledger.accounts[uid] = diskAcct;
+      }
+    }
+    if (disk.localAuth) {
+      ledger.localAuth = { ...(ledger.localAuth || {}), ...disk.localAuth };
+    }
+    const seenPay = new Set(ledger.paymentRequests.map((p) => p.id));
+    for (const pr of disk.paymentRequests) {
+      if (!seenPay.has(pr.id)) {
+        ledger.paymentRequests.push(pr);
+      }
+    }
+  } catch {
+    // non-fatal if store path is transiently inaccessible
+  }
+}
+
 function persistStore(): void {
   try {
     fs.writeFileSync(TEMP_STORE_PATH, JSON.stringify(ledger, null, 2), 'utf8');
     fs.renameSync(TEMP_STORE_PATH, STORE_PATH);
+    lastLoadedMtimeMs = fs.statSync(STORE_PATH).mtimeMs || Date.now();
   } catch {
     // non-fatal fallback to memory if FS is read-only
   }
@@ -870,7 +928,7 @@ export function registerCreditAndAdminRoutes(app: Express): void {
         { verifiedUnlimited }
       );
 
-      if (idToken && verified.verifiedByAuthority && verified.emailVerified) {
+      if (idToken && verified.verifiedByAuthority) {
         const fsDoc = await fetchFirestoreUserDocWithIdToken(uid, idToken);
         if (fsDoc) {
           let fsApplied = false;
@@ -1293,6 +1351,10 @@ export function registerCreditAndAdminRoutes(app: Express): void {
 
   // 6. Admin Overview (All users + payment requests + totals)
   app.get('/api/admin/overview', requireAdminAuth, (_req, res) => {
+    syncStoreFromDiskIfUpdated();
+    if (backfillLocalAuthAccounts(ledger)) {
+      persistStore();
+    }
     const now = Date.now();
     const users = Object.values(ledger.accounts).sort((a, b) => b.updatedAt - a.updatedAt);
     const pendingPayments = ledger.paymentRequests.filter((p) => p.status === 'pending');
@@ -1309,6 +1371,93 @@ export function registerCreditAndAdminRoutes(app: Express): void {
         totalCreditsInSystem: Number((totalCreditsTenths / 10).toFixed(1)),
       },
     });
+  });
+
+  // 6b. Admin Cloud-to-Server User Mirror (persists Firestore-fetched accounts into server ledger)
+  app.post('/api/admin/sync-users', requireAdminAuth, (req, res) => {
+    syncStoreFromDiskIfUpdated();
+    const body = (req.body || {}) as { users?: unknown };
+    const incomingUsers = Array.isArray(body.users) ? body.users : [];
+    let mergedCount = 0;
+
+    for (const raw of incomingUsers.slice(0, 2000)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const item = raw as Partial<AccountCreditRecord>;
+      const uid = sanitizeUid(item.uid);
+      if (!uid) continue;
+
+      const existing = ledger.accounts[uid];
+      const nextEmail =
+        typeof item.email === 'string' && item.email.trim()
+          ? item.email.trim().slice(0, 160)
+          : existing?.email || `${uid}@nexora.user`;
+      const nextName =
+        typeof item.displayName === 'string' && item.displayName.trim()
+          ? item.displayName.trim().slice(0, 100)
+          : existing?.displayName || 'NEXORA Creator';
+
+      if (!existing) {
+        ledger.accounts[uid] = {
+          uid,
+          email: nextEmail,
+          displayName: nextName,
+          ...(typeof item.photoURL === 'string' && item.photoURL.trim()
+            ? { photoURL: item.photoURL.trim().slice(0, 512) }
+            : {}),
+          creditTenths:
+            typeof item.creditTenths === 'number' && Number.isFinite(item.creditTenths)
+              ? Math.max(0, Math.round(item.creditTenths))
+              : STARTER_CREDIT_TENTHS,
+          ...(item.isUnlimited || isUnlimitedCreditEmail(nextEmail) ? { isUnlimited: true } : {}),
+          banUntil: item.banUntil ?? null,
+          ...(typeof item.banReason === 'string' && item.banReason ? { banReason: item.banReason.slice(0, 200) } : {}),
+          totalChatsUsed: Math.max(0, Math.round(item.totalChatsUsed || 0)),
+          totalAppsBuilt: Math.max(0, Math.round(item.totalAppsBuilt || 0)),
+          createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
+          updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
+        };
+        mergedCount += 1;
+      } else {
+        let updated = false;
+        if (!existing.email.includes('@') || existing.email.endsWith('@nexora.user')) {
+          existing.email = nextEmail;
+          updated = true;
+        }
+        if (existing.displayName === 'NEXORA Creator' && nextName !== 'NEXORA Creator') {
+          existing.displayName = nextName;
+          updated = true;
+        }
+        if (typeof item.photoURL === 'string' && item.photoURL.trim() && !existing.photoURL) {
+          existing.photoURL = item.photoURL.trim().slice(0, 512);
+          updated = true;
+        }
+        const incomingUpdated = typeof item.updatedAt === 'number' ? item.updatedAt : 0;
+        if (incomingUpdated > existing.updatedAt) {
+          if (typeof item.creditTenths === 'number' && Number.isFinite(item.creditTenths)) {
+            existing.creditTenths = Math.max(0, Math.round(item.creditTenths));
+          }
+          if (typeof item.isUnlimited === 'boolean') {
+            existing.isUnlimited = item.isUnlimited || isUnlimitedCreditEmail(existing.email);
+          }
+          existing.banUntil = item.banUntil ?? null;
+          existing.banReason = item.banUntil != null ? item.banReason : undefined;
+          existing.updatedAt = incomingUpdated;
+          updated = true;
+        }
+        if (typeof item.totalChatsUsed === 'number') {
+          existing.totalChatsUsed = Math.max(existing.totalChatsUsed, Math.round(item.totalChatsUsed));
+        }
+        if (typeof item.totalAppsBuilt === 'number') {
+          existing.totalAppsBuilt = Math.max(existing.totalAppsBuilt, Math.round(item.totalAppsBuilt));
+        }
+        if (updated) mergedCount += 1;
+      }
+    }
+
+    if (mergedCount > 0) {
+      persistStore();
+    }
+    res.json({ ok: true, mergedCount, totalUsers: Object.keys(ledger.accounts).length });
   });
 
   // 7. Admin Send Credits directly to any user

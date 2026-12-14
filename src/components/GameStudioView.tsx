@@ -10,7 +10,6 @@ import {
   Code2,
   Copy,
   Download,
-  ExternalLink,
   Eye,
   FileCode2,
   Folder,
@@ -75,8 +74,8 @@ import {
 import { FreeAssetLibraryModal } from './FreeAssetLibraryModal';
 import { PublishGithubModal } from './PublishGithubModal';
 import {
-  copyPromptForExternalTool,
   getFreeAiToolsByCategory,
+  type FreeAiToolEntry,
 } from '../utils/freeAiTools';
 import type {
   GameCameraView,
@@ -301,8 +300,17 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
   const [isListening, setIsListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [externalCopiedNotice, setExternalCopiedNotice] = useState('');
+  const [directEngineNotice, setDirectEngineNotice] = useState('');
   const freeAppTools = useMemo(() => getFreeAiToolsByCategory('app'), []);
+
+  const handleSelectDirectAppEngine = (tool: FreeAiToolEntry) => {
+    setStudioModelId(tool.studioModelId);
+    if (!prompt.trim() && tool.starterPrompt) {
+      setPrompt(tool.starterPrompt);
+    }
+    setDirectEngineNotice(`${tool.name} connected inside Builder`);
+    window.setTimeout(() => setDirectEngineNotice(''), 2400);
+  };
   const [lastBuildReport, setLastBuildReport] = useState<{
     isUpgrade: boolean;
     title: string;
@@ -1344,7 +1352,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             placeholder={
               activeProject
                 ? 'Type a new game/app in any language (e.g. "GTA 6", "कार रेसिंग गेम बनाओ") OR an update ("Add rain", "Dark mode")...'
-                : 'Describe any 3D game, GTA open world, 2D arcade, or web app in any language...'
+                : 'Describe any ultra-realistic 3D game, GTA open world, or interactive web app in any language...'
             }
             aria-label="Universal game and web app builder prompt"
             className="w-full resize-none bg-transparent px-1 py-0.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
@@ -1845,7 +1853,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                     <Sparkles className="h-5 w-5 text-blue-600 dark:text-cyan-400" />
                   </div>
                   <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-4xl">
-                    Build any 3D game, 2D arcade, or web app
+                    Build ultra-realistic 3D games &amp; web apps
                   </h1>
                   <p className="mt-2 max-w-xl text-xs leading-relaxed text-slate-500 dark:text-slate-400 sm:text-sm">
                     Type in any language — English, Hindi, Hinglish, Spanish, or French. No settings needed: camera, lighting, world theme, and gameplay adapt automatically.
@@ -1886,48 +1894,49 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                   </div>
                 </div>
 
-                {/* Free AI App & Video Launchers */}
+                {/* Built-In Direct AI Engines */}
                 <div className="w-full space-y-2">
                   <div className="flex items-center justify-between px-1">
                     <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      Free AI App &amp; Video Generators
+                      Built-In Direct AI Engines
                     </span>
-                    {externalCopiedNotice && (
+                    {directEngineNotice && (
                       <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                        {externalCopiedNotice}
+                        {directEngineNotice}
                       </span>
                     )}
                   </div>
                   <div className="grid gap-2 sm:grid-cols-3">
-                    {freeAppTools.map((tool) => (
-                      <a
-                        key={tool.id}
-                        href={tool.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => {
-                          void copyPromptForExternalTool(prompt).then((copied) => {
-                            setExternalCopiedNotice(
-                              copied
-                                ? `Prompt copied · opening ${tool.shortLabel}`
-                                : `Opening ${tool.shortLabel}`
-                            );
-                            window.setTimeout(() => setExternalCopiedNotice(''), 2400);
-                          });
-                        }}
-                        className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-blue-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#101726] dark:hover:bg-[#141d30]"
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate text-xs font-semibold text-slate-900 dark:text-white">
-                            {tool.name}
+                    {freeAppTools.map((tool) => {
+                      const isSelected = studioModelId === tool.studioModelId;
+                      return (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => handleSelectDirectAppEngine(tool)}
+                          className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left transition-colors ${
+                            isSelected
+                              ? 'border-blue-500 bg-blue-500/10 dark:border-cyan-400 dark:bg-cyan-500/10'
+                              : 'border-slate-200 bg-white hover:border-blue-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#101726] dark:hover:bg-[#141d30]'
+                          }`}
+                        >
+                          <span className="min-w-0">
+                            <span className="block truncate text-xs font-semibold text-slate-900 dark:text-white">
+                              {tool.name}
+                            </span>
+                            <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-slate-400">
+                              {tool.tagline}
+                            </span>
                           </span>
-                          <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-slate-400">
-                            {tool.tagline}
-                          </span>
-                        </span>
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-blue-500 dark:text-cyan-400" />
-                      </a>
-                    ))}
+                          <Sparkles
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isSelected ? 'text-cyan-400' : 'text-blue-500 dark:text-cyan-400'
+                            }`}
+                          />
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -2103,35 +2112,30 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                       </div>
                       <div className="mt-3 flex flex-wrap items-center gap-1.5">
                         <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          Free External AI:
+                          Direct AI Engine:
                         </span>
-                        {freeAppTools.map((tool) => (
-                          <a
-                            key={tool.id}
-                            href={tool.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={() => {
-                              void copyPromptForExternalTool(prompt || activeProject.prompt).then(
-                                (copied) => {
-                                  setExternalCopiedNotice(
-                                    copied
-                                      ? `Prompt copied · opening ${tool.shortLabel}`
-                                      : `Opening ${tool.shortLabel}`
-                                  );
-                                  window.setTimeout(() => setExternalCopiedNotice(''), 2400);
-                                }
-                              );
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-                          >
-                            <span>{tool.shortLabel}</span>
-                            <ExternalLink className="h-3 w-3 text-blue-500 dark:text-cyan-400" />
-                          </a>
-                        ))}
-                        {externalCopiedNotice && (
+                        {freeAppTools.map((tool) => {
+                          const isSelected = studioModelId === tool.studioModelId;
+                          return (
+                            <button
+                              key={tool.id}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => handleSelectDirectAppEngine(tool)}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                                isSelected
+                                  ? 'border-blue-500 bg-blue-500/15 text-blue-700 dark:border-cyan-400 dark:text-cyan-300'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:border-blue-500/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <Sparkles className="h-3 w-3 text-blue-500 dark:text-cyan-400" />
+                              <span>{tool.shortLabel}</span>
+                            </button>
+                          );
+                        })}
+                        {directEngineNotice && (
                           <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                            {externalCopiedNotice}
+                            {directEngineNotice}
                           </span>
                         )}
                       </div>

@@ -26,6 +26,7 @@ import type {
   VideoAnimationIntensity,
   VideoAspectRatio,
   VideoCameraOverride,
+  VideoDirectSource,
   VideoFormatType,
   VideoResolution,
   VideoScene,
@@ -273,7 +274,7 @@ export async function generateVeoVideo(
     cameraOverride?: VideoCameraOverride;
     filmGrade?: string;
     language?: AppLanguage;
-    videoSource?: 'auto' | 'meta_ai' | 'yt_ai';
+    videoSource?: VideoDirectSource;
     previousInteractionId?: string;
     previousStoryboard?: VideoStoryboard | null;
     referenceImages?: Array<{ mimeType: string; dataBase64: string }>;
@@ -292,12 +293,6 @@ export async function generateVeoVideo(
   resolution: string;
   interactionId?: string | null;
   storyboard?: VideoStoryboard;
-  externalLaunch?: {
-    metaAiUrl: string;
-    ytAiUrl: string;
-    googleVidsUrl: string;
-    zskyUrl: string;
-  };
 }> {
   if (options?.skipCreditCharge) {
     return postJson('/api/video/veo', params, signal);
@@ -1388,6 +1383,36 @@ export async function fetchAdminOverview(token: string): Promise<{
       bannedUsers: 0,
       totalCreditsInSystem: 0,
     },
+  };
+}
+
+export async function adminSyncCloudUsersOnServer(
+  token: string,
+  users: import('../types/nexora').AccountCreditRecord[]
+): Promise<{ ok: boolean; mergedCount: number; totalUsers: number }> {
+  if (!token || users.length === 0) {
+    return { ok: true, mergedCount: 0, totalUsers: 0 };
+  }
+  const resp = await fetch('/api/admin/sync-users', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ users }),
+  });
+  if (!resp.ok) {
+    return { ok: false, mergedCount: 0, totalUsers: 0 };
+  }
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    mergedCount?: number;
+    totalUsers?: number;
+  };
+  return {
+    ok: Boolean(data.ok),
+    mergedCount: Number(data.mergedCount || 0),
+    totalUsers: Number(data.totalUsers || 0),
   };
 }
 

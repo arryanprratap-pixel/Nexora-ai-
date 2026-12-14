@@ -19,6 +19,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  documentId,
   getDoc,
   getDocFromServer,
   getDocs,
@@ -28,9 +29,14 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
+  type DocumentData,
   type Firestore,
+  type Query,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
@@ -292,7 +298,7 @@ function mapFirestorePaymentDoc(docId: string, data: Record<string, unknown>): P
 }
 
 export async function syncUserProfileDoc(user: User): Promise<AccountCreditRecord | null> {
-  if (!user || !user.emailVerified) return null;
+  if (!user || user.isAnonymous) return null;
   const { db: firestore } = ensureFirebaseInitialized();
   const path = `users/${user.uid}`;
   try {
@@ -307,7 +313,7 @@ export async function syncUserProfileDoc(user: User): Promise<AccountCreditRecor
         email,
         displayName,
         creditTenths: STARTER_CREDIT_TENTHS,
-        isUnlimited: isUnlimitedCreditEmail(email),
+        isUnlimited: Boolean(user.emailVerified && isUnlimitedCreditEmail(email)),
         banUntil: null,
         totalChatsUsed: 0,
         totalAppsBuilt: 0,
@@ -347,7 +353,7 @@ export async function syncOwnerUsageToFirestore(
   user: User | null,
   account: AccountCreditRecord
 ): Promise<void> {
-  if (!user || !user.emailVerified || user.uid !== account.uid) return;
+  if (!user || user.isAnonymous || user.uid !== account.uid) return;
   const { db: firestore } = ensureFirebaseInitialized();
   const path = `users/${user.uid}`;
   try {
@@ -457,11 +463,21 @@ export async function fetchAllUsersFromFirestore(
   const { db: firestore } = ensureFirebaseInitialized();
   const path = 'users';
   try {
-    const q = query(collection(firestore, 'users'), limit(500));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => mapFirestoreUserDoc(d.id, d.data() as Record<string, unknown>))
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const allUsers: AccountCreditRecord[] = [];
+    let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+    for (let page = 0; page < 10; page++) {
+      const q: Query<DocumentData> = lastDoc
+        ? query(collection(firestore, 'users'), orderBy(documentId()), startAfter(lastDoc), limit(500))
+        : query(collection(firestore, 'users'), orderBy(documentId()), limit(500));
+      const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+      if (snap.empty) break;
+      for (const d of snap.docs) {
+        allUsers.push(mapFirestoreUserDoc(d.id, d.data() as Record<string, unknown>));
+      }
+      if (snap.docs.length < 500) break;
+      lastDoc = snap.docs[snap.docs.length - 1];
+    }
+    return allUsers.sort((a, b) => b.updatedAt - a.updatedAt);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -476,11 +492,21 @@ export async function fetchAllPaymentRequestsFromFirestore(
   const { db: firestore } = ensureFirebaseInitialized();
   const path = 'paymentRequests';
   try {
-    const q = query(collection(firestore, 'paymentRequests'), limit(300));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => mapFirestorePaymentDoc(d.id, d.data() as Record<string, unknown>))
-      .sort((a, b) => b.createdAt - a.createdAt);
+    const allRequests: PaymentRequestRecord[] = [];
+    let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+    for (let page = 0; page < 5; page++) {
+      const q: Query<DocumentData> = lastDoc
+        ? query(collection(firestore, 'paymentRequests'), orderBy(documentId()), startAfter(lastDoc), limit(500))
+        : query(collection(firestore, 'paymentRequests'), orderBy(documentId()), limit(500));
+      const snap: QuerySnapshot<DocumentData> = await getDocs(q);
+      if (snap.empty) break;
+      for (const d of snap.docs) {
+        allRequests.push(mapFirestorePaymentDoc(d.id, d.data() as Record<string, unknown>));
+      }
+      if (snap.docs.length < 500) break;
+      lastDoc = snap.docs[snap.docs.length - 1];
+    }
+    return allRequests.sort((a, b) => b.createdAt - a.createdAt);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
