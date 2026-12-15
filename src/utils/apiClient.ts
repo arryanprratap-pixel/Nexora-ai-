@@ -1,4 +1,8 @@
-import { formatApiErrorMessage } from './nexoraLogic';
+import {
+  formatApiErrorMessage,
+  loadStoredCustomInstructions,
+  normalizeCustomInstructions,
+} from './nexoraLogic';
 import type {
   AiProviderId,
   AppLanguage,
@@ -44,6 +48,13 @@ export async function fetchProviders(): Promise<ProviderStatus[]> {
   return Array.isArray(data.providers) ? data.providers : [];
 }
 
+function withCustomInstructions<T extends Record<string, unknown>>(
+  payload: T
+): T & { customInstructions?: string } {
+  const customInstructions = normalizeCustomInstructions(loadStoredCustomInstructions());
+  return customInstructions ? { ...payload, customInstructions } : payload;
+}
+
 export async function streamChatCompletion(
   messages: ChatMessage[],
   systemInstruction: string,
@@ -54,6 +65,7 @@ export async function streamChatCompletion(
   skipCreditCheck = false
 ): Promise<string> {
   const receipt = skipCreditCheck ? null : await consumeToolCreditsAndGetReceipt('chat');
+  const customInstructions = normalizeCustomInstructions(loadStoredCustomInstructions());
   let accumulated = '';
   try {
     const response = await fetch('/api/chat', {
@@ -64,6 +76,7 @@ export async function streamChatCompletion(
       provider,
       modelId,
       systemInstruction,
+      ...(customInstructions ? { customInstructions } : {}),
       messages: messages.map((m) => ({
         role: m.role,
         content: m.content,
@@ -178,7 +191,7 @@ export async function runHomeworkHelper(params: {
   imageMimeType?: string;
 }): Promise<string> {
   return withCreditRefund('homework', async () => {
-    const res = await postJson<{ result: string }>('/api/homework', params);
+    const res = await postJson<{ result: string }>('/api/homework', withCustomInstructions(params));
     return res.result;
   });
 }
@@ -188,7 +201,9 @@ export async function runYoutubeSeo(params: {
   category: YoutubeCategory;
   language: AppLanguage;
 }): Promise<YoutubeSeoResult> {
-  return withCreditRefund('youtube', () => postJson<YoutubeSeoResult>('/api/youtube', params));
+  return withCreditRefund('youtube', () =>
+    postJson<YoutubeSeoResult>('/api/youtube', withCustomInstructions(params))
+  );
 }
 
 export async function runCodingAssistant(params: {
@@ -200,17 +215,23 @@ export async function runCodingAssistant(params: {
   modelId?: string;
   provider?: AiProviderId;
 }): Promise<string> {
-  return withCreditRefund('coding', async () => {
-    const res = await postJson<{ result: string }>('/api/coding', params);
-    return res.result;
-  });
+  return withCreditRefund(
+    'coding',
+    async () => {
+      const res = await postJson<{ result: string }>('/api/coding', withCustomInstructions(params));
+      return res.result;
+    },
+    { mode: params.mode }
+  );
 }
 
 export async function runUtilityTool<T = { result: string }>(
   tool: 'story' | 'translator' | 'summarizer' | 'brainstorming' | 'voice',
   payload: Record<string, string>
 ): Promise<T> {
-  return withCreditRefund(tool, () => postJson<T>('/api/utility', { tool, payload }));
+  return withCreditRefund(tool, () =>
+    postJson<T>('/api/utility', withCustomInstructions({ tool, payload }))
+  );
 }
 
 export async function generateVectorArtwork(params: {
@@ -238,6 +259,35 @@ export async function generateVectorArtwork(params: {
   return withCreditRefund('image', () => postJson('/api/image', params));
 }
 
+export async function generateAiImagePro(params: {
+  prompt: string;
+  style: string;
+  aspectRatio: '1:1' | '16:9' | '9:16' | '4:3';
+  negativePrompt?: string;
+  enhancePrompt?: boolean;
+  seed?: number;
+  referenceImage?: {
+    name: string;
+    mimeType: string;
+    dataBase64: string;
+  };
+}): Promise<{
+  title: string;
+  imageUrl: string;
+  svgMarkup?: string;
+  refinedPrompt: string;
+  model: string;
+  providerLabel: string;
+  aspectRatio: '1:1' | '16:9' | '9:16' | '4:3';
+  seed: number;
+  palette: string[];
+  artDirectionNotes: string;
+}> {
+  return withCreditRefund('image_pro', () =>
+    postJson('/api/image-pro', withCustomInstructions(params))
+  );
+}
+
 export async function generateVideoStoryboard(
   params: {
     topic: string;
@@ -257,11 +307,15 @@ export async function generateVideoStoryboard(
   scenes: VideoScene[];
 }> {
   if (options?.skipCreditCharge) {
-    return postJson('/api/video/storyboard', params, signal);
+    return postJson('/api/video/storyboard', withCustomInstructions(params), signal);
   }
-  return withCreditRefund('video', () => postJson('/api/video/storyboard', params, signal), {
-    durationSeconds: params.durationSeconds,
-  });
+  return withCreditRefund(
+    'video',
+    () => postJson('/api/video/storyboard', withCustomInstructions(params), signal),
+    {
+      durationSeconds: params.durationSeconds,
+    }
+  );
 }
 
 export async function generateVeoVideo(
@@ -295,11 +349,15 @@ export async function generateVeoVideo(
   storyboard?: VideoStoryboard;
 }> {
   if (options?.skipCreditCharge) {
-    return postJson('/api/video/veo', params, signal);
+    return postJson('/api/video/veo', withCustomInstructions(params), signal);
   }
-  return withCreditRefund('video', () => postJson('/api/video/veo', params, signal), {
-    durationSeconds: params.durationSeconds,
-  });
+  return withCreditRefund(
+    'video',
+    () => postJson('/api/video/veo', withCustomInstructions(params), signal),
+    {
+      durationSeconds: params.durationSeconds,
+    }
+  );
 }
 
 export async function generateLumaVideo(
@@ -442,7 +500,7 @@ export async function directThreeJsGame(
   },
   signal?: AbortSignal
 ): Promise<Partial<UniversalProjectState>> {
-  return postJson('/api/game-director', params, signal);
+  return postJson('/api/game-director', withCustomInstructions(params), signal);
 }
 
 export async function generateThreeJsGame(
@@ -462,7 +520,7 @@ export async function generateThreeJsGame(
   },
   signal?: AbortSignal
 ): Promise<StudioBuildResult> {
-  return postJson('/api/game', params, signal);
+  return postJson('/api/game', withCustomInstructions(params), signal);
 }
 
 export async function streamThreeJsGame(
@@ -487,7 +545,7 @@ export async function streamThreeJsGame(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
-    body: JSON.stringify({ ...params, stream: true }),
+    body: JSON.stringify(withCustomInstructions({ ...params, stream: true })),
   });
 
   if (!response.ok || !response.body) {
@@ -1173,7 +1231,7 @@ export async function refundConsumeReceipt(receipt: string | null | undefined): 
 
 export async function consumeToolCreditsAndGetReceipt(
   tool: import('../types/nexora').ToolId,
-  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number }
+  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number; mode?: string }
 ): Promise<string | null> {
   const uid = getActiveAccountUid();
   const response = await fetch('/api/credits/consume', {
@@ -1184,6 +1242,7 @@ export async function consumeToolCreditsAndGetReceipt(
       tool,
       engine: options?.engine,
       durationSeconds: options?.durationSeconds,
+      mode: options?.mode,
       email: activeClientIdentity.email,
       displayName: activeClientIdentity.displayName,
       ledgerToken: getStoredLedgerToken(uid),
@@ -1231,7 +1290,7 @@ export async function consumeToolCreditsAndGetReceipt(
 export async function withCreditRefund<T>(
   tool: import('../types/nexora').ToolId,
   runner: () => Promise<T>,
-  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number }
+  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number; mode?: string }
 ): Promise<T> {
   const receipt = await consumeToolCreditsAndGetReceipt(tool, options);
   try {
@@ -1250,7 +1309,7 @@ export async function withCreditRefund<T>(
  */
 export async function consumeToolCredits(
   tool: import('../types/nexora').ToolId,
-  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number }
+  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number; mode?: string }
 ): Promise<import('../types/nexora').AccountCreditRecord | null> {
   const uid = getActiveAccountUid();
   const response = await fetch('/api/credits/consume', {
@@ -1261,6 +1320,7 @@ export async function consumeToolCredits(
       tool,
       engine: options?.engine,
       durationSeconds: options?.durationSeconds,
+      mode: options?.mode,
       email: activeClientIdentity.email,
       displayName: activeClientIdentity.displayName,
       ledgerToken: getStoredLedgerToken(uid),

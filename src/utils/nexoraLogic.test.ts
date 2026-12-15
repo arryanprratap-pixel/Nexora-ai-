@@ -35,6 +35,8 @@ import {
   inferWeatherFromText,
   injectPreviewSafetyWrapper,
   interpolateActorTransform,
+  MAX_CUSTOM_INSTRUCTIONS_LENGTH,
+  normalizeCustomInstructions,
   normalizeStoryboardDurations,
   parseDialogueLines,
   repairGeneratedThreeJsHtml,
@@ -64,9 +66,11 @@ import {
   deleteVideoScene,
 } from './nexoraLogic';
 import {
+  AI_IMAGE_PRO_COST_TENTHS,
   APP_GEN_COST_TENTHS,
   CHAT_COST_TENTHS,
   CREDIT_PACKS,
+  IMAGE_GEN_COST_TENTHS,
   MAX_PURCHASE_CREDITS,
   MIN_PURCHASE_CREDITS,
   calculateCreditsPriceInr,
@@ -3757,4 +3761,154 @@ test('NEXORA AI system prompt and local engine enforce Game Blueprint, 3-6 shot 
   assert.equal(narrations.size, shortClip.scenes.length);
   assert.ok(shortClip.scenes.every((s) => Boolean(s.imagePrompt && s.imagePrompt.includes('framing'))));
 });
+
+test('Custom Instructions normalize, inject into system prompt, and guide NEXORA AI replies', () => {
+  assert.equal(normalizeCustomInstructions('   Keep it crisp   '), 'Keep it crisp');
+  assert.equal(
+    normalizeCustomInstructions('a'.repeat(MAX_CUSTOM_INSTRUCTIONS_LENGTH + 120)).length,
+    MAX_CUSTOM_INSTRUCTIONS_LENGTH
+  );
+
+  const withoutCustom = buildSystemPrompt('English', 'Balanced');
+  assert.ok(!withoutCustom.includes('USER CUSTOM INSTRUCTIONS'));
+
+  const withCustom = buildSystemPrompt(
+    'English',
+    'Balanced',
+    'Call me Captain and explain everything in concise Hinglish bullets.'
+  );
+  assert.match(withCustom, /USER CUSTOM INSTRUCTIONS/);
+  assert.match(withCustom, /Call me Captain/);
+
+  const customChatReply = generateNexoraChatReply({
+    messages: [{ id: 'ci_1', role: 'user', content: 'How are you?', createdAt: Date.now() }],
+    language: 'English',
+    responseStyle: 'Balanced',
+    customInstructions: 'Call me Captain and reply in Hinglish concise bullets.',
+  });
+  assert.match(customChatReply, /Captain/);
+  assert.match(customChatReply, /yaar|badhiya|pooch/i);
+});
+
+test('AI Image Studio Pro charges 5 credits per generation and App Generator charges 5 credits per generation/upgrade', async () => {
+  assert.equal(IMAGE_GEN_COST_TENTHS, 20);
+  assert.equal(AI_IMAGE_PRO_COST_TENTHS, 50);
+  assert.equal(getToolCreditCostTenths('image'), 20);
+  assert.equal(getToolCreditCostTenths('image_pro'), 50);
+  assert.equal(getToolCreditCostTenths('game'), 50);
+  assert.equal(getToolCreditCostTenths('coding', { mode: 'Complete Website' }), 50);
+  assert.equal(getToolCreditCostTenths('coding', { mode: 'Game Script' }), 50);
+  assert.equal(getToolCreditCostTenths('coding', { mode: 'Generate Code' }), 1);
+
+  const app = express();
+  app.use(express.json());
+  registerCreditAndAdminRoutes(app);
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const uid = `u_pergen_${Date.now()}`;
+    // 1. Starter balance is 15 credits (150 tenths)
+    const syncRes = await fetch(`${baseUrl}/api/account/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, email: `${uid}@nexora.test`, displayName: 'PerGenTester' }),
+    });
+    const syncData = (await syncRes.json()) as { account: { creditTenths: number }; ledgerToken: string };
+    assert.equal(syncData.account.creditTenths, 150);
+
+    // 2. First AI Image Studio Pro generation deducts 5 credits (150 -> 100)
+    const imgProRes = await fetch(`${baseUrl}/api/credits/consume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, tool: 'image_pro', ledgerToken: syncData.ledgerToken }),
+    });
+    assert.equal(imgProRes.status, 200);
+    const imgProData = (await imgProRes.json()) as { deductedTenths: number; account: { creditTenths: number }; ledgerToken: string };
+    assert.equal(imgProData.deductedTenths, 50);
+    assert.equal(imgProData.account.creditTenths, 100);
+
+    // 3. Initial App build + follow-up Upgrade generation BOTH deduct 5 credits each (100 -> 50 -> 0)
+    const appBuild1 = await fetch(`${baseUrl}/api/credits/consume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, tool: 'game', ledgerToken: imgProData.ledgerToken }),
+    });
+    assert.equal(appBuild1.status, 200);
+    const appData1 = (await appBuild1.json()) as { deductedTenths: number; account: { creditTenths: number }; ledgerToken: string };
+    assert.equal(appData1.deductedTenths, 50);
+    assert.equal(appData1.account.creditTenths, 50);
+
+    const appUpgrade2 = await fetch(`${baseUrl}/api/credits/consume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, tool: 'coding', mode: 'Complete Website', ledgerToken: appData1.ledgerToken }),
+    });
+    assert.equal(appUpgrade2.status, 200);
+    const appData2 = (await appUpgrade2.json()) as { deductedTenths: number; account: { creditTenths: number }; ledgerToken: string };
+    assert.equal(appData2.deductedTenths, 50);
+    assert.equal(appData2.account.creditTenths, 0);
+
+    // 4. Fourth 5-credit generation fails with 402 Insufficient Credits
+    const blockedRes = await fetch(`${baseUrl}/api/credits/consume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, tool: 'image_pro', ledgerToken: appData2.ledgerToken }),
+    });
+    assert.equal(blockedRes.status, 402);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('POST /api/image-pro validates empty prompts and returns generated artwork payload', async () => {
+  const { app: serverApp } = await import('../../serverApp.ts');
+  const server = http.createServer(serverApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const emptyRes = await fetch(`${baseUrl}/api/image-pro`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '   ' }),
+    });
+    assert.equal(emptyRes.status, 400);
+
+    const genRes = await fetch(`${baseUrl}/api/image-pro`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Cyberpunk neon rooftop garden at twilight',
+        style: 'Cyberpunk Neon',
+        aspectRatio: '16:9',
+        enhancePrompt: false,
+        seed: 4242,
+      }),
+    });
+    assert.equal(genRes.status, 200);
+    const data = (await genRes.json()) as {
+      title: string;
+      imageUrl: string;
+      refinedPrompt: string;
+      aspectRatio: string;
+      seed: number;
+      providerLabel: string;
+    };
+    assert.ok(data.title.length > 0);
+    assert.ok(data.imageUrl.startsWith('data:image/') || data.imageUrl.startsWith('https://'));
+    assert.equal(data.aspectRatio, '16:9');
+    assert.equal(data.seed, 4242);
+    assert.ok(data.providerLabel.length > 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+
 

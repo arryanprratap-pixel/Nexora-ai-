@@ -1039,6 +1039,7 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       tool?: unknown;
       engine?: unknown;
       durationSeconds?: unknown;
+      mode?: unknown;
       email?: unknown;
       displayName?: unknown;
       ledgerToken?: unknown;
@@ -1058,6 +1059,7 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       typeof body.durationSeconds === 'number' && Number.isFinite(body.durationSeconds)
         ? body.durationSeconds
         : undefined;
+    const mode = typeof body.mode === 'string' ? body.mode : undefined;
 
     const snapshotToken =
       (typeof body.ledgerToken === 'string' ? body.ledgerToken : undefined) ||
@@ -1083,10 +1085,10 @@ export function registerCreditAndAdminRoutes(app: Express): void {
       return;
     }
 
-    const costTenths = getToolCreditCostTenths(tool, { engine, durationSeconds });
+    const costTenths = getToolCreditCostTenths(tool, { engine, durationSeconds, mode });
     if (account.isUnlimited) {
       if (costTenths > 0) {
-        if (tool === 'game') {
+        if (tool === 'game' || (tool === 'coding' && (mode === 'Complete Website' || mode === 'Game Script'))) {
           account.totalAppsBuilt += 1;
         } else {
           account.totalChatsUsed += 1;
@@ -1126,7 +1128,7 @@ export function registerCreditAndAdminRoutes(app: Express): void {
     }
 
     account.creditTenths -= costTenths;
-    if (tool === 'game') {
+    if (tool === 'game' || (tool === 'coding' && (mode === 'Complete Website' || mode === 'Game Script'))) {
       account.totalAppsBuilt += 1;
     } else {
       account.totalChatsUsed += 1;

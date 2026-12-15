@@ -21,6 +21,7 @@ import {
   FileText,
   Trash2,
   Volume2,
+  Wand2,
   X,
   Youtube,
 } from 'lucide-react';
@@ -42,6 +43,7 @@ export const TOOL_ITEMS: ToolNavItem[] = [
   { id: 'editor', label: 'AI Editing Studio', icon: SlidersHorizontal },
   { id: 'history', label: 'Creation History', icon: History },
   { id: 'image', label: 'AI Image Generator', icon: ImageIcon },
+  { id: 'image_pro', label: 'AI Image Studio Pro', icon: Wand2 },
   { id: 'coding', label: 'AI Coding Assistant', icon: Code2 },
   { id: 'homework', label: 'Homework Helper', icon: BookOpen },
   { id: 'story', label: 'Story Generator', icon: Sparkles },

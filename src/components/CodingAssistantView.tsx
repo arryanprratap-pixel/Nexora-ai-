@@ -10,10 +10,12 @@ import {
   getModelSpec,
   injectPreviewSafetyWrapper,
 } from '../utils/nexoraLogic';
+import { formatCredits, getToolCreditCostTenths } from '../utils/creditsConfig';
 import type { AppLanguage, CodingLanguage, CodingMode } from '../types/nexora';
 
 interface CodingAssistantViewProps {
   outputLanguage: AppLanguage;
+  isUnlimited?: boolean;
 }
 
 const LANGUAGES: CodingLanguage[] = [
@@ -60,10 +62,12 @@ const CODING_MODEL_IDS = [
 
 export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
   outputLanguage,
+  isUnlimited = false,
 }) => {
   const [selectedModelId, setSelectedModelId] = useState<string>('claude-sonnet-4-20250514');
   const [language, setLanguage] = useState<CodingLanguage>('HTML/CSS/JS');
   const [mode, setMode] = useState<CodingMode>('Generate Code');
+  const modeCostTenths = getToolCreditCostTenths('coding', { mode });
   const [prompt, setPrompt] = useState('');
   const [existingCode, setExistingCode] = useState('');
   const [result, setResult] = useState('');
@@ -169,16 +173,18 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
         result: response,
         createdAt: Date.now(),
       });
-    } catch {
-      // Zero-credit offline fallback: preserve exact typed code or synthesize starter snippet locally
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/credit|suspended|banned|insufficient|purchase|sign in/i.test(msg)) {
+        setError(msg || 'Credits required to generate this build.');
+        return;
+      }
       const raw = existingCode.trim() || prompt.trim();
       const direct = extractDirectTypedCode(raw);
       if (direct.detected) {
         handleRunExactCode();
       } else {
-        setResult(
-          `### Zero-Credit Local Code Output (${language})\n\n\`\`\`${language.toLowerCase().includes('python') ? 'python' : language.toLowerCase().includes('lua') ? 'lua' : 'html'}\n<!-- Prompt: ${raw.replace(/-->/g, '')} -->\n<div style="font-family:system-ui;padding:24px;background:#0f172a;color:#f8fafc;min-height:100vh;">\n  <h2>${derivedTitle}</h2>\n  <p>Zero-credit local runner ready. Paste any HTML/CSS/JS/Three.js/Python/Lua code directly to run it verbatim.</p>\n</div>\n\`\`\``
-        );
+        setError(msg || 'AI generation failed. Any deducted credits were refunded.');
       }
     } finally {
       setIsLoading(false);
@@ -326,7 +332,13 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
                 ) : (
                   <>
                     <Code2 className="h-4 w-4" />
-                    <span>{directTypedMatch.detected ? 'Run Exact Code' : 'Run Coding Assistant'}</span>
+                    <span>
+                      {directTypedMatch.detected
+                        ? 'Run Exact Code'
+                        : isUnlimited
+                          ? 'Run Coding Assistant'
+                          : `Run Coding Assistant · ${formatCredits(modeCostTenths)} Cr`}
+                    </span>
                   </>
                 )}
               </button>

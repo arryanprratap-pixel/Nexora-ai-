@@ -14068,6 +14068,7 @@ var STARTER_CREDIT_TENTHS = 150;
 var CHAT_COST_TENTHS = 1;
 var APP_GEN_COST_TENTHS = 50;
 var IMAGE_GEN_COST_TENTHS = 20;
+var AI_IMAGE_PRO_COST_TENTHS = 50;
 var VIDEO_BASE_DURATION_SECONDS = 30;
 var VIDEO_GEN_COST_TENTHS = 150;
 var MIN_PURCHASE_CREDITS = 10;
@@ -14091,6 +14092,9 @@ function getToolCreditCostTenths(tool, options) {
     }
     return APP_GEN_COST_TENTHS;
   }
+  if (tool === "coding" && (options?.mode === "Complete Website" || options?.mode === "Game Script")) {
+    return APP_GEN_COST_TENTHS;
+  }
   if (tool === "video") {
     const rawDuration = options?.durationSeconds;
     const durationSeconds = typeof rawDuration === "number" && Number.isFinite(rawDuration) ? Math.max(4, Math.min(600, Math.round(rawDuration))) : VIDEO_BASE_DURATION_SECONDS;
@@ -14098,6 +14102,9 @@ function getToolCreditCostTenths(tool, options) {
       1,
       Math.round(durationSeconds * VIDEO_GEN_COST_TENTHS / VIDEO_BASE_DURATION_SECONDS)
     );
+  }
+  if (tool === "image_pro") {
+    return AI_IMAGE_PRO_COST_TENTHS;
   }
   if (tool === "image") {
     return IMAGE_GEN_COST_TENTHS;
@@ -14876,6 +14883,7 @@ function registerCreditAndAdminRoutes(app2) {
     const tool = typeof body.tool === "string" ? body.tool : "chat";
     const engine = typeof body.engine === "string" ? body.engine : void 0;
     const durationSeconds = typeof body.durationSeconds === "number" && Number.isFinite(body.durationSeconds) ? body.durationSeconds : void 0;
+    const mode = typeof body.mode === "string" ? body.mode : void 0;
     const snapshotToken = (typeof body.ledgerToken === "string" ? body.ledgerToken : void 0) || (typeof req.headers["x-nexora-ledger"] === "string" ? req.headers["x-nexora-ledger"] : void 0);
     const account = getOrCreateAccount(
       uid,
@@ -14895,10 +14903,10 @@ function registerCreditAndAdminRoutes(app2) {
       });
       return;
     }
-    const costTenths = getToolCreditCostTenths(tool, { engine, durationSeconds });
+    const costTenths = getToolCreditCostTenths(tool, { engine, durationSeconds, mode });
     if (account.isUnlimited) {
       if (costTenths > 0) {
-        if (tool === "game") {
+        if (tool === "game" || tool === "coding" && (mode === "Complete Website" || mode === "Game Script")) {
           account.totalAppsBuilt += 1;
         } else {
           account.totalChatsUsed += 1;
@@ -14935,7 +14943,7 @@ function registerCreditAndAdminRoutes(app2) {
       return;
     }
     account.creditTenths -= costTenths;
-    if (tool === "game") {
+    if (tool === "game" || tool === "coding" && (mode === "Complete Website" || mode === "Game Script")) {
       account.totalAppsBuilt += 1;
     } else {
       account.totalChatsUsed += 1;
@@ -16201,8 +16209,25 @@ function applyStyleTone(body, style) {
   }
   return body;
 }
+function applyCustomInstructionsFormatting(body, customInstructions) {
+  const custom = (customInstructions || "").trim();
+  if (!custom) return body;
+  let next = body;
+  const callMeMatch = custom.match(/(?:call me|address me as|my name is)\s+([A-Za-z0-9 _-]{2,24})/i);
+  if (callMeMatch && /^(?:hey|hello|hi|bilkul|here|sure|in any|our|modern|quick|a |the )/i.test(next)) {
+    const preferredName = callMeMatch[1].trim().replace(/[.,!?]+$/, "");
+    if (preferredName && !next.toLowerCase().includes(preferredName.toLowerCase())) {
+      next = `${preferredName} \u2014 ${next}`;
+    }
+  }
+  return next;
+}
 function generateNexoraChatReply(params) {
-  const { messages, language, responseStyle, attachments = [] } = params;
+  const { messages, language: rawLanguage, responseStyle: rawStyle, attachments = [], customInstructions = "" } = params;
+  const cleanCustom = customInstructions.trim();
+  const language = rawLanguage === "English" && /\bhinglish\b/i.test(cleanCustom) ? "Hinglish" : rawLanguage === "English" && /\bhindi\b/i.test(cleanCustom) ? "Hindi" : rawLanguage;
+  const responseStyle = rawStyle === "Balanced" && /\b(concise|short|brief|bullets?|tldr)\b/i.test(cleanCustom) ? "Concise" : rawStyle;
+  const finishReply = (text) => applyCustomInstructionsFormatting(applyStyleTone(text, responseStyle), cleanCustom);
   const lastUser = [...messages].reverse().find((m) => m.role === "user");
   const rawQuery = (lastUser?.content || "").trim();
   const q = rawQuery.toLowerCase();
@@ -16211,44 +16236,44 @@ function generateNexoraChatReply(params) {
     const first = textAtts[0];
     const isCode = /\.(ts|tsx|js|jsx|py|html|css|json|sql|cpp|java|lua|cs)$/i.test(first.name);
     if (isCode) {
-      return applyStyleTone(analyzeCodeSnippet(first.textContent || "", first.name), responseStyle);
+      return finishReply(analyzeCodeSnippet(first.textContent || "", first.name));
     }
-    return applyStyleTone(summarizePlainText(first.textContent || ""), responseStyle);
+    return finishReply(summarizePlainText(first.textContent || ""));
   }
   const mathAns = trySolveMathQuestion(rawQuery, language);
   const asksIdentity = /\b(who are you|who made you|credit|credits|gemini|google|openai|unlimited|model are you|nexora)\b/i.test(q);
   if (asksIdentity && !/code|html|css|python|solve|explain/i.test(q)) {
     const identityText = language === "Hinglish" ? `Main **NEXORA Core** hoon \u2014 aapka AI assistant jo English, Hindi aur Hinglish me direct answers deta hai! Maths, coding, science, history, ya game ideas \u2014 kuch bhi poochiye, main seedha jawab dunga.` : `I'm **NEXORA Core** \u2014 your AI assistant ready with unlimited help! Ask me about science, coding, maths, history, daily life, or anything else and I'll give you a direct answer.`;
     if (mathAns) {
-      return applyStyleTone(`${mathAns}
+      return finishReply(`${mathAns}
 
 ---
 
-${identityText}`, responseStyle);
+${identityText}`);
     }
-    return identityText;
+    return finishReply(identityText);
   }
   if (/^(make it shorter|shorter|brief|tldr|simpler|explain simpler|in hinglish|hinglish me)/i.test(q) && messages.length >= 2) {
     const prevAssistant = [...messages].reverse().find((m) => m.role === "assistant" && m.content.trim().length > 0);
     if (prevAssistant) {
       if (/hinglish/i.test(q)) {
-        return `Simple Hinglish summary:
+        return finishReply(`Simple Hinglish summary:
 
-${summarizePlainText(prevAssistant.content)}`;
+${summarizePlainText(prevAssistant.content)}`);
       }
-      return summarizePlainText(prevAssistant.content);
+      return finishReply(summarizePlainText(prevAssistant.content));
     }
   }
   const fencedCode = rawQuery.match(/```[\w]*\n([\s\S]+?)```/);
   if (fencedCode) {
-    return applyStyleTone(analyzeCodeSnippet(fencedCode[1], "Your Snippet"), responseStyle);
+    return finishReply(analyzeCodeSnippet(fencedCode[1], "Your Snippet"));
   }
   if (/^summar(?:ize|ise|y)\b[:\s]*/i.test(rawQuery) && rawQuery.length > 90) {
     const body = rawQuery.replace(/^summar(?:ize|ise|y)\b[:\s]*/i, "");
-    return applyStyleTone(summarizePlainText(body), responseStyle);
+    return finishReply(summarizePlainText(body));
   }
   if (mathAns) {
-    return applyStyleTone(mathAns, responseStyle);
+    return finishReply(mathAns);
   }
   if (/\b(basic|broken|repetitive|stiff|clipping|floating|flat pacing|boring|not working|too simple)\b/i.test(q) && messages.length >= 2) {
     const hinglishMode = language === "Hinglish" || language === "Hindi" || /\b(bhai|yaar|kaise|kya|batao)\b/i.test(q);
@@ -16262,21 +16287,20 @@ ${summarizePlainText(prevAssistant.content)}`;
         "**World Depth & Collisions:** Add solid AABB obstacle push-out, ground snapping with contact shadows, landmarks, and visual HUD feedback."
       );
     }
-    return applyStyleTone(
+    return finishReply(
       hinglishMode ? `**Diagnosis & Upgrade Plan:**
 ${flaws.map((f) => `- ${f}`).join("\n")}
 
 Next step: **AI 3D Game Studio** ya **Animated Video Studio** me seedha batao kaunsa upgrade chahiye (jaise *"add damped chase cam, rain, and highway landmarks"*), aur main existing project ko bina reset kiye upgrade kar dunga.` : `**Diagnosis & Concrete Upgrade Fix:**
 ${flaws.map((f) => `- ${f}`).join("\n")}
 
-Share your target prompt or ask me to apply these upgrades directly in **AI 3D Game Studio** or **Video Studio**\u2014I will upgrade the existing mechanics rather than repeating the old layout.`,
-      responseStyle
+Share your target prompt or ask me to apply these upgrades directly in **AI 3D Game Studio** or **Video Studio**\u2014I will upgrade the existing mechanics rather than repeating the old layout.`
     );
   }
   const asksGameBuild = !/\b(what is|who made|history of|explain|tell me about)\b/i.test(q) && /\b(build|create|make|generate|design|write)\b.*\b(game|3d world|open[- ]?world|racing|driving|shooter|rpg|adventure|parkour|platformer|simulator)\b/i.test(q);
   if (asksGameBuild) {
     const cleanSubject = rawQuery.replace(/^(?:please\s+)?(?:build|create|make|generate|design|write)\s+(?:a|an|the)?\s*/i, "").trim() || "3D Adventure World";
-    return applyStyleTone(
+    return finishReply(
       `### Game Blueprint \u2014 ${cleanSubject}
 - **Core Loop & Objective:** Explore landmarks, complete checkpoint/combat objectives, earn combo score, and trigger Win/Retry progression.
 - **Controls:** \`WASD\` / Arrow Keys to move, \`Shift\` to sprint/boost, \`Space\` to jump/action, Mouse/Touch-drag to orbit, plus mobile virtual joystick & action buttons.
@@ -16306,15 +16330,14 @@ function updatePlayer(dt, input, obstacles, camera, target) {
 }
 \`\`\`
 
-Open **AI 3D Game Studio** to play and iterate on the full playable 3D build live!`,
-      responseStyle
+Open **AI 3D Game Studio** to play and iterate on the full playable 3D build live!`
     );
   }
   const asksVideoStoryboard = !/\b(what is|who made|history of|explain)\b/i.test(q) && /\b(create|make|generate|direct|write|plan)\b.*\b(video|animation|animated scene|storyboard|reel|short|trailer|cutscene|scene)\b/i.test(q);
   if (asksVideoStoryboard) {
     const cleanTopic = rawQuery.replace(/^(?:please\s+)?(?:create|make|generate|direct|write|plan)\s+(?:a|an|the)?\s*/i, "").trim() || "Cinematic Scene";
     const isHindi = language === "Hindi" || language === "Hinglish" || /\b(hindi|hinglish|mein|ka|ki)\b/i.test(q);
-    return applyStyleTone(
+    return finishReply(
       `### Multi-Scene Video Storyboard \u2014 ${cleanTopic}
 
 1. **Shot 1 (0\u20134s) \xB7 Wide Establishing Orbit**
@@ -16334,38 +16357,36 @@ Open **AI 3D Game Studio** to play and iterate on the full playable 3D build liv
    - **Lighting & Palette:** Balanced twilight gradient, subtle ambient swells, crisp title-safe framing.
    - **Audio / Voiceover:** ${isHindi ? `"Oonchai se aakhiri nazara \u2014 ek yaadgar finale ke saath."` : `"Rising overhead into a clean aerial reveal to close the story."`}
 
-Open **Video Studio** to render all 4\u20136 shots with voiceover and export!`,
-      responseStyle
+Open **Video Studio** to render all 4\u20136 shots with voiceover and export!`
     );
   }
   const topicAns = findBestKnowledgeTopic(q, language);
   if (topicAns) {
-    return applyStyleTone(topicAns, responseStyle);
+    return finishReply(topicAns);
   }
   const codeAns = tryGenerateCodeResponse(rawQuery);
   if (codeAns) {
-    return applyStyleTone(codeAns, responseStyle);
+    return finishReply(codeAns);
   }
   if (/\b(ideas?|brainstorm|plan|roadmap|title|youtube)\b/i.test(q)) {
     const subject = rawQuery.replace(/\b(give me|ideas for|brainstorm|make a|plan for|tips for)\b/gi, "").trim() || "your idea";
-    return applyStyleTone(
+    return finishReply(
       `Here are 3 concrete directions for **${subject}**:
 
 1. **Hook Early:** Lead with a clear problem or striking visual in the first 5 seconds.
 2. **Focus on One Core Feature:** Make the primary mechanic or takeaway unmistakable before adding extras.
-3. **Iterate with Real Feedback:** Ship a minimal pass, test it, and polish the highest-impact detail next.`,
-      responseStyle
+3. **Iterate with Real Feedback:** Ship a minimal pass, test it, and polish the highest-impact detail next.`
     );
   }
   const conversational = tryHandleFriendlyConversation(rawQuery, language);
   if (conversational) {
-    return applyStyleTone(conversational, responseStyle);
+    return finishReply(conversational);
   }
   const cleanPhrase = rawQuery.replace(/[?!.]+$/, "").trim();
   if (language === "Hinglish" || /\b(kya|kaise|kyu|kaun|batao|samjhao|hindi|hinglish)\b/i.test(q)) {
-    return `Offline mode me **"${cleanPhrase}"** ka full live lookup available nahi hai. Kripya apna sawal thoda detail me likhein (jaise maths calculation, code error, ya specific concept), ya live AI connection check karein taaki main turant exact jawab de sakun.`;
+    return finishReply(`Offline mode me **"${cleanPhrase}"** ka full live lookup available nahi hai. Kripya apna sawal thoda detail me likhein (jaise maths calculation, code error, ya specific concept), ya live AI connection check karein taaki main turant exact jawab de sakun.`);
   }
-  return `Live lookup isn't reachable right now for **"${cleanPhrase}"**. Share specific details, code, or numbers you're working with\u2014or retry once connected\u2014and I'll give you a precise answer.`;
+  return finishReply(`Live lookup isn't reachable right now for **"${cleanPhrase}"**. Share specific details, code, or numbers you're working with\u2014or retry once connected\u2014and I'll give you a precise answer.`);
 }
 
 // src/utils/localVideoDirector.ts
@@ -17051,6 +17072,19 @@ function isEnvConfigured(name, placeholder) {
   const val = (process.env[name] || "").trim();
   return Boolean(val && val !== placeholder);
 }
+function sanitizeCustomInstructions(raw) {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/\r\n/g, "\n").trim().slice(0, 1500);
+}
+function appendCustomInstructions(baseInstruction, rawCustom) {
+  const clean = sanitizeCustomInstructions(rawCustom);
+  if (!clean) return baseInstruction;
+  if (baseInstruction.includes("USER CUSTOM INSTRUCTIONS")) return baseInstruction;
+  return `${baseInstruction}
+
+USER CUSTOM INSTRUCTIONS (follow consistently alongside core quality and language standards):
+${clean}`;
+}
 function resolveModelExecutionProfile(rawProvider, rawModelId) {
   const spec = getModelSpec(rawModelId);
   const effectiveProvider = rawProvider && rawProvider !== "auto" ? rawProvider : spec.provider;
@@ -17360,7 +17394,7 @@ ${att.textContent}`);
     }
   }
 }
-async function buildServerFallbackChatReply(messages) {
+async function buildServerFallbackChatReply(messages, customInstructions = "") {
   const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content?.trim() || "";
   const isCasualGreeting = /^(hlo+|hi+|helo+|hello+|hey+|hola|namaste|namaskar|hii+|yo+|sup|what'?s up|wassup|good (?:morning|afternoon|evening|night)|kaise ho|how are you|thanks?|thank you|thx|shukriya)[!.\s?,]*$/i.test(
     lastUser
@@ -17405,7 +17439,8 @@ async function buildServerFallbackChatReply(messages) {
       createdAt: Date.now()
     })),
     language: "English",
-    responseStyle: "Balanced"
+    responseStyle: "Balanced",
+    customInstructions
   });
 }
 app.post("/api/chat", async (req, res) => {
@@ -17416,6 +17451,7 @@ app.post("/api/chat", async (req, res) => {
     const {
       messages = [],
       systemInstruction = "",
+      customInstructions = "",
       provider = "gemini",
       modelId = TEXT_MODEL
     } = req.body;
@@ -17426,12 +17462,16 @@ app.post("/api/chat", async (req, res) => {
       res.end();
       return;
     }
+    const cleanCustom = sanitizeCustomInstructions(customInstructions);
     const profile = resolveModelExecutionProfile(provider, modelId);
-    const safeSystemBase = systemInstruction || `You are NEXORA AI, an advanced interactive 3D game builder and AI video studio assistant capable of natural English, Hindi, and Hinglish.
+    const safeSystemBase = appendCustomInstructions(
+      systemInstruction || `You are NEXORA AI, an advanced interactive 3D game builder and AI video studio assistant capable of natural English, Hindi, and Hinglish.
 CORE RULES: Never produce barebones placeholders, repetitive loops, canned filler lines, or static templates. Always match the user's requested language and engineer real mechanics, clean visual hierarchy, and responsive feedback.
 - When asked to create a 3D game or interactive world: first output a concise "Game Blueprint" (core loop & objective, controls, smooth damped camera behavior, ground snapping & collision bounds, visual atmosphere/landmarks/HUD), then deliver clean modular code with delta-time movement, state handling (idle/move/sprint/jump/action), and meaningful world details.
 - When asked to create a video, animation, or scene: break even short prompts into a 3\u20136 shot multi-scene storyboard (duration, camera framing/movement, subject action, lighting/mood, audio/voiceover notes) with zero awkward repetitions.
-- When the user says an output is basic, broken, or repetitive: diagnose the exact flaw (stiff camera, missing collision, static layout, flat pacing) and deliver a noticeably upgraded version.`;
+- When the user says an output is basic, broken, or repetitive: diagnose the exact flaw (stiff camera, missing collision, static layout, flat pacing) and deliver a noticeably upgraded version.`,
+      cleanCustom
+    );
     const safeSystem = profile.systemDirective ? `${safeSystemBase}
 
 ${profile.systemDirective}` : safeSystemBase;
@@ -17441,7 +17481,7 @@ ${profile.systemDirective}` : safeSystemBase;
       msg
     );
     if (provider === "nexora" && !hasGeminiConfigured) {
-      const fallbackReply = await buildServerFallbackChatReply(messages);
+      const fallbackReply = await buildServerFallbackChatReply(messages, cleanCustom);
       res.write(`data: ${JSON.stringify({ text: fallbackReply })}
 
 `);
@@ -17660,12 +17700,14 @@ app.post("/api/homework", async (req, res) => {
       studentAnswer = "",
       language = "English",
       imageBase64,
-      imageMimeType
+      imageMimeType,
+      customInstructions = ""
     } = req.body;
     if (!question.trim() && !imageBase64) {
       res.status(400).json({ error: "Please provide a question or upload an image." });
       return;
     }
+    const cleanCustom = sanitizeCustomInstructions(customInstructions);
     if (!isEnvConfigured("GEMINI_API_KEY", "MY_GEMINI_API_KEY")) {
       const localAnswer = generateNexoraChatReply({
         messages: [
@@ -17678,7 +17720,8 @@ Student attempt: ${studentAnswer.trim()}` : ""}`,
           }
         ],
         language: language || "English",
-        responseStyle: "Balanced"
+        responseStyle: "Balanced",
+        customInstructions: cleanCustom
       });
       res.json({ result: localAnswer });
       return;
@@ -17712,7 +17755,10 @@ Student attempt: ${studentAnswer.trim()}` : ""}`,
         model: modelName,
         contents: { parts },
         config: {
-          systemInstruction: "You are NEXORA AI Homework Tutor. Be accurate, crystal clear, encouraging, and format math/science steps cleanly with Markdown.",
+          systemInstruction: appendCustomInstructions(
+            "You are NEXORA AI Homework Tutor. Be accurate, crystal clear, encouraging, and format math/science steps cleanly with Markdown.",
+            cleanCustom
+          ),
           ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } } : {}
         }
       })
@@ -17728,7 +17774,8 @@ app.post("/api/youtube", async (req, res) => {
     const {
       topic = "",
       category = "Educational",
-      language = "English"
+      language = "English",
+      customInstructions = ""
     } = req.body;
     if (!topic.trim()) {
       res.status(400).json({ error: "Please enter a video topic or idea." });
@@ -17788,7 +17835,10 @@ Subscribe for more ${category} deep dives!`,
         model: modelName,
         contents: `Generate a complete YouTube SEO growth package for a ${category} video about: "${topic.trim()}". Output language: ${language}. Make titles high-CTR, description rich with timestamps/hook/CTA, 15 relevant SEO tags, 8 hashtags, 3 punchy thumbnail text concepts, and an engaging 15-second intro hook script.`,
         config: {
-          systemInstruction: "You are a top-performing YouTube growth strategist and SEO copywriter.",
+          systemInstruction: appendCustomInstructions(
+            "You are a top-performing YouTube growth strategist and SEO copywriter.",
+            customInstructions
+          ),
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
@@ -17847,19 +17897,24 @@ app.post("/api/coding", async (req, res) => {
       code = "",
       outputLanguage = "English",
       modelId = "claude-sonnet-4-20250514",
-      provider = "anthropic"
+      provider = "anthropic",
+      customInstructions = ""
     } = req.body;
     if (!prompt.trim() && !code.trim()) {
       res.status(400).json({ error: "Please describe what to build or paste code to inspect." });
       return;
     }
+    const cleanCustom = sanitizeCustomInstructions(customInstructions);
     const profile = resolveModelExecutionProfile(provider, modelId);
-    const systemInstruction = [
-      `You are NEXORA AI Principal Software & 3D Game Engineer. Write complete, bug-free, production-quality modular code (never barebones placeholders, never "// TODO" stubs, never repetitive loops, never HTML/CSS-only when JS logic is needed) with clear fenced Markdown code blocks.
+    const systemInstruction = appendCustomInstructions(
+      [
+        `You are NEXORA AI Principal Software & 3D Game Engineer. Write complete, bug-free, production-quality modular code (never barebones placeholders, never "// TODO" stubs, never repetitive loops, never HTML/CSS-only when JS logic is needed) with clear fenced Markdown code blocks.
 - When building a 3D game or interactive world (or in Game Script mode): first provide a concise "Game Blueprint" covering Core Loop & Controls, Damped Camera Behavior, World & Collision Rules (ground snapping, AABB bounds, zero floating/clipping), and Visual Atmosphere, then deliver clean modular code with smooth delta-time movement and state handling (idle/move/sprint/jump/action).
 - When the user says existing code or output looks basic, broken, or repetitive: explicitly diagnose the root flaw (e.g., stiff camera, missing collision, static layout, flat pacing) and deliver a noticeably upgraded version preserving what works.`,
-      profile.systemDirective
-    ].filter(Boolean).join("\n\n");
+        profile.systemDirective
+      ].filter(Boolean).join("\n\n"),
+      cleanCustom
+    );
     const hasExistingCode = Boolean(code && code.trim().length > 0);
     const isFlawComplaint = /\b(basic|broken|repetitive|stiff|clipping|floating|flat|boring|not working)\b/i.test(prompt);
     const fullPrompt = [
@@ -17941,7 +17996,8 @@ ${code.trim()}
           }
         ],
         language: outputLanguage || "English",
-        responseStyle: "Balanced"
+        responseStyle: "Balanced",
+        customInstructions: cleanCustom
       });
       res.json({ result: localCodeReply, model: `${profile.label} (Native)` });
       return;
@@ -17966,7 +18022,8 @@ ${code.trim()}
 });
 app.post("/api/utility", async (req, res) => {
   try {
-    const { tool, payload } = req.body;
+    const { tool, payload, customInstructions = "" } = req.body;
+    const cleanCustom = sanitizeCustomInstructions(customInstructions);
     if (!isEnvConfigured("GEMINI_API_KEY", "MY_GEMINI_API_KEY")) {
       if (tool === "brainstorming") {
         const topic = (payload.topic || "Creative Project").trim();
@@ -18007,7 +18064,8 @@ app.post("/api/utility", async (req, res) => {
       const reply = generateNexoraChatReply({
         messages: [{ id: "util_local", role: "user", content: utilityPrompt, createdAt: Date.now() }],
         language: payload.language || payload.targetLang || "English",
-        responseStyle: "Balanced"
+        responseStyle: "Balanced",
+        customInstructions: cleanCustom
       });
       res.json({ result: reply });
       return;
@@ -18019,6 +18077,7 @@ app.post("/api/utility", async (req, res) => {
           model: modelName,
           contents: `Brainstorm creative, practical ideas for topic: "${payload.topic}" in category "${payload.category || "General"}". Output language: ${payload.language || "English"}.`,
           config: {
+            ...cleanCustom ? { systemInstruction: appendCustomInstructions("You are NEXORA AI.", cleanCustom) } : {},
             responseMimeType: "application/json",
             responseSchema: {
               type: Type.OBJECT,
@@ -18076,11 +18135,12 @@ ${payload.text}`;
       res.status(400).json({ error: "Unknown utility tool." });
       return;
     }
+    const finalUtilitySystem = appendCustomInstructions(systemInstruction, cleanCustom);
     const response = await generateContentWithFallback(
       (modelName) => ai.models.generateContent({
         model: modelName,
         contents: prompt,
-        config: { systemInstruction }
+        config: { systemInstruction: finalUtilitySystem }
       })
     );
     res.json({ result: response.text || "" });
@@ -18462,6 +18522,358 @@ ${previousSvg.slice(0, 6e3)}`;
     res.status(info.status).json({ error: info.message });
   }
 });
+app.post("/api/image-pro", async (req, res) => {
+  try {
+    const {
+      prompt = "",
+      style = "Photorealistic",
+      aspectRatio = "1:1",
+      negativePrompt = "",
+      enhancePrompt = true,
+      seed,
+      referenceImage = null,
+      customInstructions = ""
+    } = req.body;
+    const cleanPrompt = (prompt || "").replace(/\r\n/g, " ").trim();
+    const hasValidRef = Boolean(
+      referenceImage && typeof referenceImage.dataBase64 === "string" && referenceImage.dataBase64.length > 0 && typeof referenceImage.mimeType === "string" && referenceImage.mimeType.startsWith("image/")
+    );
+    if (!cleanPrompt && !hasValidRef) {
+      res.status(400).json({
+        error: "Describe the image you want AI to generate or attach a reference image."
+      });
+      return;
+    }
+    const validRatio = aspectRatio === "16:9" || aspectRatio === "9:16" || aspectRatio === "4:3" ? aspectRatio : "1:1";
+    const dimMap = {
+      "1:1": { width: 1024, height: 1024 },
+      "16:9": { width: 1280, height: 720 },
+      "9:16": { width: 720, height: 1280 },
+      "4:3": { width: 1024, height: 768 }
+    };
+    const dims = dimMap[validRatio];
+    const resolvedSeed = typeof seed === "number" && Number.isFinite(seed) && seed >= 0 ? Math.floor(seed) : Math.floor(1e5 + Date.now() % 899999);
+    const hasGeminiKey = isEnvConfigured("GEMINI_API_KEY", "MY_GEMINI_API_KEY");
+    const ai = hasGeminiKey ? getGeminiClient() : null;
+    const openRouterKey = (process.env.OPENROUTER_API_KEY || "").trim();
+    const openAiKey = (process.env.OPENAI_API_KEY || "").trim();
+    const hfToken = (process.env.HF_TOKEN || process.env.HUGGINGFACE_API_KEY || "").trim();
+    const pollinationsKey = (process.env.POLLINATIONS_API_KEY || "").trim();
+    const cleanCustom = sanitizeCustomInstructions(customInstructions);
+    const cleanNeg = (negativePrompt || "").trim();
+    const baseSubject = cleanPrompt || "Creative visual artwork guided by the uploaded reference";
+    let refinedPrompt = `${baseSubject}. Style: ${style}, high detail, rich lighting, balanced composition.${cleanNeg ? ` Avoid: ${cleanNeg}.` : ""}`;
+    let derivedTitle = cleanPrompt ? cleanPrompt.slice(0, 56) : `${style} AI Artwork`;
+    if (ai && enhancePrompt !== false) {
+      try {
+        const refinerSys = appendCustomInstructions(
+          'You are an expert AI image prompt director. Expand user concepts into one vivid, visually concrete 35-60 word prompt specifying subject detail, environment, lighting, lens/material texture, and mood. Avoid buzzwords like "8k masterpiece". Return JSON only.',
+          cleanCustom
+        );
+        const refinerResp = await generateContentWithFallback(
+          (modelName) => ai.models.generateContent({
+            model: modelName,
+            contents: `Prompt: "${baseSubject}"
+Style: ${style}
+Aspect ratio: ${validRatio}${cleanNeg ? `
+Negative constraints: ${cleanNeg}` : ""}`,
+            config: {
+              abortSignal: AbortSignal.timeout(9e3),
+              systemInstruction: refinerSys,
+              ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {},
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: Type.OBJECT,
+                required: ["title", "refinedPrompt"],
+                properties: {
+                  title: { type: Type.STRING },
+                  refinedPrompt: { type: Type.STRING }
+                }
+              }
+            }
+          })
+        );
+        const parsedRefiner = JSON.parse((refinerResp.text || "{}").trim());
+        if (typeof parsedRefiner.title === "string" && parsedRefiner.title.trim()) {
+          derivedTitle = parsedRefiner.title.trim().slice(0, 64);
+        }
+        if (typeof parsedRefiner.refinedPrompt === "string" && parsedRefiner.refinedPrompt.trim()) {
+          refinedPrompt = `${parsedRefiner.refinedPrompt.trim()}${cleanNeg ? ` Avoid: ${cleanNeg}.` : ""}`;
+        }
+      } catch {
+      }
+    }
+    let generatedImageUrl = "";
+    let generatedSvgMarkup = "";
+    let generatedModel = "";
+    let providerLabel = "";
+    let notes = "";
+    let palette = [];
+    if (openRouterKey && !hasValidRef) {
+      for (const orModel of ["google/gemini-2.5-flash-image", "black-forest-labs/flux.2-klein-4b"]) {
+        try {
+          const orResp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${openRouterKey}`,
+              "Content-Type": "application/json",
+              "X-Title": "NEXORA AI"
+            },
+            body: JSON.stringify({
+              model: orModel,
+              modalities: ["image", "text"],
+              messages: [{ role: "user", content: refinedPrompt }]
+            }),
+            signal: AbortSignal.timeout(24e3)
+          });
+          if (orResp.status === 401 || orResp.status === 402 || orResp.status === 403) break;
+          if (orResp.ok) {
+            const orData = await orResp.json().catch(() => ({}));
+            const candidateUrl = orData.choices?.[0]?.message?.images?.[0]?.image_url?.url || orData.choices?.[0]?.message?.images?.[0]?.url || "";
+            if (candidateUrl && (candidateUrl.startsWith("data:image/") || candidateUrl.startsWith("https://"))) {
+              generatedImageUrl = candidateUrl;
+              generatedModel = orModel;
+              providerLabel = orModel.includes("flux") ? "FLUX Klein \xB7 OpenRouter" : "Gemini Image \xB7 OpenRouter";
+              notes = "Generated in high resolution via OpenRouter image synthesis.";
+              break;
+            }
+          }
+        } catch {
+        }
+      }
+    }
+    if (!generatedImageUrl && ai) {
+      const parts = [];
+      if (hasValidRef && referenceImage?.dataBase64) {
+        parts.push({
+          inlineData: {
+            mimeType: referenceImage.mimeType || "image/jpeg",
+            data: referenceImage.dataBase64
+          }
+        });
+      }
+      parts.push({
+        text: hasValidRef ? `Using the reference image as visual inspiration, generate: ${refinedPrompt}` : refinedPrompt
+      });
+      for (const gemModel of ["gemini-2.5-flash-image", "gemini-3.1-flash-lite-image"]) {
+        try {
+          const resp = await ai.models.generateContent({
+            model: gemModel,
+            contents: { parts },
+            config: {
+              abortSignal: AbortSignal.timeout(26e3),
+              imageConfig: { aspectRatio: validRatio }
+            }
+          });
+          for (const part of resp.candidates?.[0]?.content?.parts ?? []) {
+            if (part.thought) continue;
+            if (part.inlineData?.data) {
+              const mime = part.inlineData.mimeType || "image/png";
+              generatedImageUrl = `data:${mime};base64,${part.inlineData.data}`;
+              generatedModel = gemModel;
+              providerLabel = gemModel === "gemini-2.5-flash-image" ? "Gemini 2.5 Flash Image" : "Gemini 3.1 Image";
+              notes = "Rendered directly using native AI image generation.";
+              break;
+            }
+          }
+          if (generatedImageUrl) break;
+        } catch (err) {
+          const info = extractErrorInfo(err);
+          const lower = info.message.toLowerCase();
+          if (info.status === 401 || info.status === 402 || info.status === 403 || info.status === 429 || /quota|billing|paid|tier|permission|exceeded|exhausted/.test(lower)) {
+            break;
+          }
+        }
+      }
+    }
+    if (!generatedImageUrl && openAiKey && !hasValidRef) {
+      const sizeMap = {
+        "1:1": "1024x1024",
+        "16:9": "1536x1024",
+        "9:16": "1024x1536",
+        "4:3": "1536x1024"
+      };
+      try {
+        const oaResp = await fetch("https://api.openai.com/v1/images/generations", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${openAiKey}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            model: "gpt-image-1",
+            prompt: refinedPrompt.slice(0, 950),
+            size: sizeMap[validRatio] || "1024x1024"
+          }),
+          signal: AbortSignal.timeout(26e3)
+        });
+        if (oaResp.ok) {
+          const oaData = await oaResp.json().catch(() => ({}));
+          const b64 = oaData.data?.[0]?.b64_json;
+          const url = oaData.data?.[0]?.url;
+          if (b64 || url) {
+            generatedImageUrl = b64 ? `data:image/png;base64,${b64}` : url;
+            generatedModel = "gpt-image-1";
+            providerLabel = "OpenAI gpt-image-1";
+            notes = "Rendered with OpenAI gpt-image-1.";
+          }
+        }
+      } catch {
+      }
+    }
+    if (!generatedImageUrl && hfToken) {
+      try {
+        const hfResp = await fetch(
+          "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${hfToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ inputs: refinedPrompt.slice(0, 500) }),
+            signal: AbortSignal.timeout(26e3)
+          }
+        );
+        if (hfResp.ok) {
+          const ctype = (hfResp.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+          if (ctype.startsWith("image/")) {
+            const buf = Buffer.from(await hfResp.arrayBuffer());
+            if (buf.length >= 1024) {
+              generatedImageUrl = `data:${ctype};base64,${buf.toString("base64")}`;
+              generatedModel = "black-forest-labs/FLUX.1-schnell";
+              providerLabel = "FLUX.1 Schnell";
+              notes = "Synthesized with FLUX.1-schnell diffusion.";
+            }
+          }
+        }
+      } catch {
+      }
+    }
+    if (!generatedImageUrl && !hasValidRef) {
+      const pUrls = [];
+      if (pollinationsKey) {
+        pUrls.push({
+          url: `https://gen.pollinations.ai/image/${encodeURIComponent(refinedPrompt.slice(0, 420))}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${resolvedSeed}`,
+          headers: {
+            Authorization: `Bearer ${pollinationsKey}`,
+            Accept: "image/jpeg,image/png,image/webp,image/*"
+          }
+        });
+      }
+      pUrls.push({
+        url: `https://image.pollinations.ai/prompt/${encodeURIComponent(refinedPrompt.slice(0, 420))}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${resolvedSeed}`,
+        headers: {
+          Accept: "image/jpeg,image/png,image/webp,image/*"
+        }
+      });
+      for (const candidate of pUrls) {
+        try {
+          const pResp = await fetch(candidate.url, {
+            headers: candidate.headers,
+            signal: AbortSignal.timeout(18e3)
+          });
+          if (pResp.ok) {
+            const ctype = (pResp.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+            if (ctype.startsWith("image/")) {
+              const buf = Buffer.from(await pResp.arrayBuffer());
+              if (buf.length >= 2048) {
+                generatedImageUrl = `data:${ctype};base64,${buf.toString("base64")}`;
+                generatedModel = "pollinations/flux";
+                providerLabel = "FLUX Diffusion AI";
+                notes = "Generated directly using FLUX AI diffusion.";
+                break;
+              }
+            }
+          }
+        } catch {
+        }
+      }
+    }
+    if (!generatedImageUrl && ai) {
+      const viewBox = `0 0 ${dims.width} ${dims.height}`;
+      const svgParts = [];
+      if (hasValidRef && referenceImage?.dataBase64) {
+        svgParts.push({
+          inlineData: {
+            mimeType: referenceImage.mimeType || "image/jpeg",
+            data: referenceImage.dataBase64
+          }
+        });
+      }
+      svgParts.push({
+        text: `Generate a rich, museum-grade multi-layered SVG artwork (<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">) with at least 30+ layered shapes, <defs> linear/radial gradients, ambient lighting, atmospheric depth, foreground hero silhouette/details, and balanced color palette for: "${refinedPrompt}". Visual Style: ${style}. Never return a crude 2-shape placeholder or external URLs.`
+      });
+      try {
+        const svgResp = await generateContentWithFallback(
+          (modelName) => ai.models.generateContent({
+            model: modelName,
+            contents: hasValidRef ? { parts: svgParts } : svgParts[0],
+            config: {
+              abortSignal: AbortSignal.timeout(26e3),
+              systemInstruction: appendCustomInstructions(
+                "You are a master digital illustrator. Output intricate, richly shaded layered SVG artwork with 30+ paths/shapes, radial/linear gradients, highlights, shadows, and clear focal composition.",
+                cleanCustom
+              ),
+              ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {},
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: Type.OBJECT,
+                required: ["title", "svgMarkup"],
+                properties: {
+                  title: { type: Type.STRING },
+                  svgMarkup: { type: Type.STRING },
+                  palette: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  artDirectionNotes: { type: Type.STRING }
+                }
+              }
+            }
+          })
+        );
+        const extractedSvg = extractVectorArtworkPayload(svgResp.text || "", derivedTitle);
+        if (extractedSvg.svgMarkup.includes("<svg")) {
+          derivedTitle = extractedSvg.title || derivedTitle;
+          generatedSvgMarkup = extractedSvg.svgMarkup;
+          generatedImageUrl = `data:image/svg+xml;base64,${Buffer.from(
+            extractedSvg.svgMarkup,
+            "utf8"
+          ).toString("base64")}`;
+          generatedModel = "nexora-ai-art-engine";
+          providerLabel = "NEXORA AI Art Engine";
+          palette = extractedSvg.palette;
+          notes = extractedSvg.artDirectionNotes || "Crafted multi-layered AI illustration.";
+        }
+      } catch {
+      }
+    }
+    if (!generatedImageUrl) {
+      generatedImageUrl = buildEditorialSceneSvgDataUrl(
+        { id: `pro_${resolvedSeed}`, title: derivedTitle, prompt: refinedPrompt },
+        resolvedSeed % 5,
+        dims,
+        style
+      );
+      generatedModel = "nexora-studio-canvas";
+      providerLabel = "NEXORA Studio Renderer";
+      notes = "Synthesized locally with layered atmospheric geometry and lighting.";
+    }
+    res.json({
+      title: derivedTitle,
+      imageUrl: generatedImageUrl,
+      svgMarkup: generatedSvgMarkup || void 0,
+      refinedPrompt,
+      model: generatedModel,
+      providerLabel,
+      aspectRatio: validRatio,
+      seed: resolvedSeed,
+      palette,
+      artDirectionNotes: notes
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
 function extractStoryboardJson(rawText, fallbackTitle) {
   const cleaned = (rawText || "").trim().replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
   const tryParse = (s) => {
@@ -18528,7 +18940,8 @@ app.post("/api/video/storyboard", async (req, res) => {
       aspectRatio = "16:9",
       language = "English",
       animationIntensity = "dynamic",
-      cameraOverride = "auto"
+      cameraOverride = "auto",
+      customInstructions = ""
     } = req.body;
     const cleanTopic = topic.trim();
     if (!cleanTopic) {
@@ -18654,7 +19067,10 @@ ${cameraRule}
 Return ONLY a valid JSON object: {"title":"...","scenes":[{"id":"s1","title":"...","narration":"...","subtitle":"...","keyPoints":["Point 1","Point 2"],"durationSeconds":${perScene},"biome":"forest","mood":"daylight","cameraShot":"establish-orbit","actors":[{"role":"human","action":"walk","color":"#2563EB","accentColor":"#F59E0B","startPos":[-5,1],"endPos":[5,0],"scale":1.0}],"props":[{"kind":"tree","x":-6,"z":-5,"scale":1.2,"color":"#16A34A"}]}]}`,
       config: {
         abortSignal: AbortSignal.timeout(timeoutMs),
-        systemInstruction: "You are NEXORA AI Video Studio Director. Break every prompt into a rich 3\u20136 shot multi-scene storyboard (never a single static slide or repetitive loop). Specify distinct camera framing/movement, lighting/mood, non-repetitive narration matching the requested language, and concrete environmental visual direction. Avoid space unless explicitly requested.",
+        systemInstruction: appendCustomInstructions(
+          "You are NEXORA AI Video Studio Director. Break every prompt into a rich 3\u20136 shot multi-scene storyboard (never a single static slide or repetitive loop). Specify distinct camera framing/movement, lighting/mood, non-repetitive narration matching the requested language, and concrete environmental visual direction. Avoid space unless explicitly requested.",
+          customInstructions
+        ),
         ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {},
         responseMimeType: "application/json",
         ...useSchema ? { responseSchema: storyboardSchema } : {}
@@ -19774,7 +20190,8 @@ app.post("/api/video/veo", async (req, res) => {
       videoSource = "auto",
       previousInteractionId = "",
       previousStoryboard = null,
-      referenceImages = []
+      referenceImages = [],
+      customInstructions = ""
     } = req.body;
     const cleanPrompt = prompt.trim();
     const cleanPrevId = typeof previousInteractionId === "string" ? previousInteractionId.trim() : "";
@@ -19876,7 +20293,10 @@ Return ONLY valid JSON:
             messages: [
               {
                 role: "system",
-                content: `You are ${sourceDisplayName} Video Director inside NEXORA AI. Output strictly valid JSON breaking prompts into 3\u20136 distinct shots with varied camera framing/movement, rich lighting & palette direction, and non-repetitive narration in the requested language.`
+                content: appendCustomInstructions(
+                  `You are ${sourceDisplayName} Video Director inside NEXORA AI. Output strictly valid JSON breaking prompts into 3\u20136 distinct shots with varied camera framing/movement, rich lighting & palette direction, and non-repetitive narration in the requested language.`,
+                  customInstructions
+                )
               },
               { role: "user", content: directorJsonPrompt }
             ],
@@ -19919,6 +20339,12 @@ Return ONLY valid JSON:
             model: modelName,
             contents: directorJsonPrompt,
             config: {
+              ...sanitizeCustomInstructions(customInstructions) ? {
+                systemInstruction: appendCustomInstructions(
+                  `You are ${sourceDisplayName} Video Director inside NEXORA AI.`,
+                  customInstructions
+                )
+              } : {},
               abortSignal: AbortSignal.timeout(12e3),
               responseMimeType: "application/json"
             }
@@ -20437,7 +20863,8 @@ app.post("/api/game-director", async (req, res) => {
     difficulty = "Balanced",
     previousState = null,
     modelId = "muranyi-3.2",
-    provider = "muranyi"
+    provider = "muranyi",
+    customInstructions = ""
   } = req.body;
   const cleanPrompt = (prompt || "").trim();
   if (!cleanPrompt) {
@@ -20467,7 +20894,8 @@ app.post("/api/game-director", async (req, res) => {
       return;
     }
     const ai = getGeminiClient();
-    const systemPrompt = `You are NEXORA AI, the Lead 3D Game & Interactive World Director for an ultra-realistic, 100% procedural Three.js PBR engine.
+    const systemPrompt = appendCustomInstructions(
+      `You are NEXORA AI, the Lead 3D Game & Interactive World Director for an ultra-realistic, 100% procedural Three.js PBR engine.
 ${profile.systemDirective}
 Interpret the user's prompt in ANY language (English, Hindi, Hinglish, Spanish, French, Arabic, Japanese, etc.) and output ONLY a compact JSON blueprint choosing the ideal AAA 3D world configuration.
 
@@ -20482,7 +20910,9 @@ RULES:
 - Pick rich atmospheric hex colors ("primaryColor", "accentColor") that match the exact vibe requested (e.g. Vice City sunset pink/cyan, Mumbai monsoon slate/amber, Dark horror crimson/teal, Cricket emerald/gold).
 - Write "title" (2-5 punchy words) and "summary" as a concise Game Blueprint note (core loop/objective, damped camera behavior, ground-snapped collision rules, and lighting/landmark atmosphere).
 - CRITICAL UPGRADE PRESERVATION: When previousState is provided for an upgrade/tweak request, KEEP title, subArchetype, worldBiome, themeMode, weather, primaryColor, accentColor, and cameraView identical to previousState unless the user explicitly asks to change that specific setting!
-- ITERATION & SELF-CORRECTION: If the user says a previous build felt basic, broken, or repetitive, diagnose the exact flaw in "summary" (e.g. stiff camera, missing bounds, flat terrain) and boost gameplay tuning accordingly.`;
+- ITERATION & SELF-CORRECTION: If the user says a previous build felt basic, broken, or repetitive, diagnose the exact flaw in "summary" (e.g. stiff camera, missing bounds, flat terrain) and boost gameplay tuning accordingly.`,
+      customInstructions
+    );
     const userContent = prevTypedState ? `Previous 3D World State (${isIncremental ? "INCREMENTAL UPGRADE \u2014 DO NOT REPLACE CORE GAME" : "Context"}): ${JSON.stringify({
       title: prevTypedState.title,
       subArchetype: prevTypedState.subArchetype,
@@ -20580,7 +21010,8 @@ app.post("/api/game", async (req, res) => {
     speedMode = "quality",
     modelId = "muranyi-3.2",
     provider = "muranyi",
-    stream = false
+    stream = false,
+    customInstructions = ""
   } = req.body;
   const cleanPrompt = (prompt || "").trim();
   if (!cleanPrompt) {
@@ -20696,7 +21127,8 @@ Deliver complete executable Blender Python scripts separated STRICTLY by === FIL
 - scripts/game_logic_controller.py (clean Python frame-delta gameplay/animation loop & physics rig controller for UPBGE / interactive Blender viewport playback)
 - README_BLENDER.md (optional Blender 4.x reference notes)`
       };
-      const multiSystemInstruction = `You are a Principal 3D Engine Architect specializing in ${engineSpec.label}.
+      const multiSystemInstruction = appendCustomInstructions(
+        `You are a Principal 3D Engine Architect specializing in ${engineSpec.label}.
 STRICT OUTPUT CONTRACT:
 1. Start immediately with these exact 3 HTML-style metadata comment tags at the top of output:
 <!-- TITLE: Short Project Name -->
@@ -20706,7 +21138,9 @@ STRICT OUTPUT CONTRACT:
 === FILE: relative/path/to/file.ext ===
 <complete file code with ZERO markdown code fences around it and ZERO "// TODO" placeholders>
 3. ${engineInstructions[targetEngine]}
-4. Make every mesh sculpted and detailed (bevels, subdivisions, multi-part assembly, procedural PBR materials, and auto-matched lighting).`;
+4. Make every mesh sculpted and detailed (bevels, subdivisions, multi-part assembly, procedural PBR materials, and auto-matched lighting).`,
+        customInstructions
+      );
       const multiUserPrompt = isRefinement2 ? `STRICT UPGRADE PRESERVATION: Modify and upgrade the EXISTING ${engineSpec.label} project below per USER REQUEST: "${cleanPrompt}" (Mode=${targetMode}, Camera=${cameraView}, Difficulty=${difficulty}).
 Keep the existing title, core genre, world, mechanics, controls, and working code intact\u2014ONLY add or improve what the user asked for. Do NOT replace it with a different game.
 Preserve complete working files separated strictly by === FILE: path === markers.
@@ -21154,6 +21588,7 @@ Start immediately with <!DOCTYPE html>.`;
 
 ${profile.systemDirective}`;
       }
+      systemInstruction = appendCustomInstructions(systemInstruction, customInstructions);
       let parsedWebOutput2 = null;
       let lastErr2 = null;
       if (nativeStudioCfg) {
@@ -21275,6 +21710,12 @@ ${profile.systemDirective}`;
       res.end();
       return;
     }
+    if (profile.systemDirective) {
+      systemInstruction = `${systemInstruction}
+
+${profile.systemDirective}`;
+    }
+    systemInstruction = appendCustomInstructions(systemInstruction, customInstructions);
     let parsedWebOutput = null;
     let lastErr = null;
     if (ai) {

@@ -9,6 +9,7 @@ import { PrismaStudioView } from './components/PrismaStudioView';
 import { EditorStudioView } from './components/EditorStudioView';
 import { HistoryView } from './components/HistoryView';
 import { ImageStudioView } from './components/ImageStudioView';
+import { AiImageProView } from './components/AiImageProView';
 import { HomeworkHelperView } from './components/HomeworkHelperView';
 import { YoutubeSeoView } from './components/YoutubeSeoView';
 import { CodingAssistantView } from './components/CodingAssistantView';
@@ -369,6 +370,7 @@ export default function App() {
           language: settings.language,
           responseStyle: settings.responseStyle,
           attachments,
+          customInstructions: settings.customInstructions,
         });
         finalAssistantText = fullReply;
         setSessions((prev) =>
@@ -381,7 +383,8 @@ export default function App() {
       } else {
         const systemInstruction = buildSystemPrompt(
           settings.language,
-          settings.responseStyle
+          settings.responseStyle,
+          settings.customInstructions
         );
 
         try {
@@ -411,6 +414,7 @@ export default function App() {
             language: settings.language,
             responseStyle: settings.responseStyle,
             attachments,
+            customInstructions: settings.customInstructions,
           });
           finalAssistantText = fallbackReply;
           setSessions((prev) =>
@@ -509,6 +513,7 @@ export default function App() {
               </span>
               <span className="hidden text-xs text-slate-500 dark:text-slate-400 md:inline whitespace-nowrap">
                 {settings.language} · {settings.responseStyle}
+                {(settings.customInstructions || '').trim() ? ' · Custom Rules' : ''}
               </span>
             </div>
           </div>
@@ -651,6 +656,7 @@ export default function App() {
             <GameStudioView
               initialProjectId={selectedGameProjectId}
               launchRequest={studioLaunchRequest}
+              isUnlimited={Boolean(accountRecord?.isUnlimited)}
               onOpenInEditor={({ title, code, language, engine }) => {
                 setEditorLaunchPayload({
                   mode: 'code',
@@ -711,8 +717,25 @@ export default function App() {
               }}
             />
           )}
+          {activeTool === 'image_pro' && (
+            <AiImageProView
+              isUnlimited={Boolean(accountRecord?.isUnlimited)}
+              onOpenInEditor={({ title, imageUrl }) => {
+                setEditorLaunchPayload({
+                  mode: 'photo',
+                  title,
+                  imageUrl,
+                  nonce: Date.now(),
+                });
+                setActiveTool('editor');
+              }}
+            />
+          )}
           {activeTool === 'coding' && (
-            <CodingAssistantView outputLanguage={settings.language} />
+            <CodingAssistantView
+              outputLanguage={settings.language}
+              isUnlimited={Boolean(accountRecord?.isUnlimited)}
+            />
           )}
           {activeTool === 'homework' && (
             <HomeworkHelperView

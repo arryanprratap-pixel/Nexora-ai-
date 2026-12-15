@@ -6,6 +6,7 @@ export type ToolId =
   | 'editor'
   | 'history'
   | 'image'
+  | 'image_pro'
   | 'coding'
   | 'homework'
   | 'story'
@@ -134,6 +135,7 @@ export interface UserSettings {
   theme: 'dark' | 'light';
   language: AppLanguage;
   responseStyle: ResponseStyle;
+  customInstructions?: string;
   voiceName: VoiceName;
   ttsProvider: TtsProvider;
   elevenLabsVoiceId: string;

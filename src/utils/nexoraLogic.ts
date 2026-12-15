@@ -346,10 +346,32 @@ export const ELEVENLABS_PRESET_VOICES: ElevenLabsVoice[] = [
 
 export const DEFAULT_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 
+export const MAX_CUSTOM_INSTRUCTIONS_LENGTH = 1500;
+
+export function normalizeCustomInstructions(raw?: string): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().slice(0, MAX_CUSTOM_INSTRUCTIONS_LENGTH);
+}
+
+export function loadStoredCustomInstructions(): string {
+  try {
+    if (typeof localStorage === 'undefined') return '';
+    const raw = localStorage.getItem('nexora_settings_v1');
+    if (!raw) return '';
+    const parsed = JSON.parse(raw) as { customInstructions?: unknown } | null;
+    return normalizeCustomInstructions(
+      typeof parsed?.customInstructions === 'string' ? parsed.customInstructions : ''
+    );
+  } catch {
+    return '';
+  }
+}
+
 export const DEFAULT_SETTINGS: UserSettings = {
   theme: 'dark',
   language: 'English',
   responseStyle: 'Balanced',
+  customInstructions: '',
   voiceName: 'Kore',
   ttsProvider: 'gemini',
   elevenLabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
@@ -411,7 +433,8 @@ export function updateLastAssistantMessage(
 
 export function buildSystemPrompt(
   language: AppLanguage,
-  responseStyle: ResponseStyle
+  responseStyle: ResponseStyle,
+  customInstructions?: string
 ): string {
   const languageDirective =
     language === 'Hindi'
@@ -430,6 +453,11 @@ export function buildSystemPrompt(
     'Friendly Tutor':
       'Act like a patient, encouraging mentor who checks understanding and breaks difficult concepts into small steps.',
   };
+
+  const cleanCustom = normalizeCustomInstructions(customInstructions);
+  const customBlock = cleanCustom
+    ? `\n\nUSER CUSTOM INSTRUCTIONS (follow consistently alongside core quality and language standards):\n${cleanCustom}`
+    : '';
 
   return `You are NEXORA AI, an advanced interactive 3D game builder and AI video studio assistant. ${languageDirective} ${styleDirective[responseStyle]}
 
@@ -454,7 +482,7 @@ MODE 2 — AI VIDEO STUDIO (when asked to create a video, animation, or scene):
 ITERATION & SELF-CORRECTION:
 - If the user says an output is basic, broken, or repetitive, diagnose the exact flaw (e.g., stiff camera, missing collision, static layout, flat pacing) and deliver a noticeably upgraded version rather than repeating the same structure.
 
-Format responses with clean Markdown and fenced code blocks with language tags when showing code.`;
+Format responses with clean Markdown and fenced code blocks with language tags when showing code.${customBlock}`;
 }
 
 export function normalizeStoryboardDurations(

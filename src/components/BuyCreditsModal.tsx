@@ -197,7 +197,7 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
             <div>
               <p className="font-semibold">Credit will be sent in 24 hours</p>
               <p className="mt-0.5 text-[11px] opacity-90">
-                App/Game = 5 cr · Video = 15 cr / 30s · Chat = 10 cr / 100 msgs · Editing &amp; Blender = Free.
+                App / Full Site = 5 cr/gen · AI Image Pro = 5 cr/gen · Image = 2 cr/gen · Video = 15 cr / 30s · Chat = 10 cr / 100 msgs · Editing &amp; Blender = Free.
               </p>
             </div>
           </div>
@@ -335,7 +335,7 @@ export const BuyCreditsModal: React.FC<BuyCreditsModalProps> = ({
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                   {clampedCredits.toLocaleString()} Credits = ₹{priceLabel} ·{' '}
                   {(clampedCredits * 10).toLocaleString()} Chats or{' '}
-                  {Math.floor(clampedCredits / 5).toLocaleString()} App/Game/Video Builds
+                  {Math.floor(clampedCredits / 5).toLocaleString()} App / Pro Image Gens (5 Cr/gen)
                 </p>
               </div>
 

@@ -172,6 +172,87 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </select>
           </div>
 
+          {/* Custom Instructions */}
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="settings-custom-instructions"
+                className="block text-sm font-medium text-slate-900 dark:text-slate-100"
+              >
+                Custom Instructions
+              </label>
+              <div className="flex items-center gap-2 text-[11px]">
+                <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                  {(settings.customInstructions || '').length} / 1500
+                </span>
+                {(settings.customInstructions || '').trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        customInstructions: '',
+                      })
+                    }
+                    className="rounded-md px-2 py-0.5 font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+            <textarea
+              id="settings-custom-instructions"
+              rows={4}
+              maxLength={1500}
+              value={settings.customInstructions || ''}
+              onChange={(e) =>
+                onUpdateSettings({
+                  ...settings,
+                  customInstructions: e.target.value,
+                })
+              }
+              placeholder='Tell NEXORA AI how to behave, format answers, or specialize — e.g., "Always respond in concise Hinglish bullet points, focus on modular Three.js code, and call me Captain."'
+              className="mt-2 w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+            />
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {[
+                {
+                  label: 'Concise Bullets',
+                  text: 'Keep responses concise using crisp scannable bullet points and direct code examples.',
+                },
+                {
+                  label: 'Hinglish Mentor',
+                  text: 'Respond in natural friendly Hinglish and explain each concept step by step.',
+                },
+                {
+                  label: 'Pro 3D & Video',
+                  text: 'Prioritize modular 60 FPS Three.js worlds, damped cameras, and cinematic multi-shot pacing.',
+                },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    const current = (settings.customInstructions || '').trim();
+                    if (current.includes(preset.text)) return;
+                    const next = current ? `${current}\n${preset.text}` : preset.text;
+                    onUpdateSettings({
+                      ...settings,
+                      customInstructions: next.slice(0, 1500),
+                    });
+                  }}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-indigo-500/50 hover:bg-indigo-500/10 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-cyan-500/40"
+                >
+                  + {preset.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Saved automatically and applied across AI Chat, 3D Game Studio, Video Studio, Coding Assistant, and all AI tools.
+            </p>
+          </div>
+
           {/* Voice Engine & Persona Selection */}
           <div className="space-y-3">
             <div>

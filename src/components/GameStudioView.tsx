@@ -142,6 +142,7 @@ export interface StudioLaunchRequest {
 interface GameStudioViewProps {
   initialProjectId?: string;
   launchRequest?: StudioLaunchRequest | null;
+  isUnlimited?: boolean;
   onOpenInEditor?: (payload: {
     title: string;
     code: string;
@@ -271,6 +272,7 @@ type StudioPane = 'builder' | 'preview' | 'code';
 export const GameStudioView: React.FC<GameStudioViewProps> = ({
   initialProjectId,
   launchRequest,
+  isUnlimited = false,
   onOpenInEditor,
 }) => {
   const [projects, setProjects] = useState<GeneratedGameProject[]>(loadSavedGames);
@@ -1146,6 +1148,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       setRestartCounter((c) => c + 1);
       setStudioPane('preview');
     } catch (err) {
+      if (consumeReceipt) {
+        void refundConsumeReceipt(consumeReceipt);
+      }
       if (!controller.signal.aborted) {
         setError(
           err instanceof Error ? err.message : 'Unable to compile build. Please try again.'
@@ -1482,10 +1487,18 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                 <button
                   type="submit"
                   disabled={!prompt.trim()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-95 disabled:opacity-45 whitespace-nowrap shrink-0"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-95 disabled:opacity-45 whitespace-nowrap shrink-0 tabular-nums"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  <span>{isUpdatingActive ? 'Update Build' : 'Build'}</span>
+                  <span>
+                    {isUpdatingActive
+                      ? isUnlimited
+                        ? 'Update Build'
+                        : 'Update Build · 5 Cr'
+                      : isUnlimited
+                        ? 'Build'
+                        : 'Build · 5 Cr'}
+                  </span>
                 </button>
               )}
             </div>
@@ -1921,6 +1934,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                     <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Quick-start templates
                     </span>
+                    <span className="text-[11px] text-slate-400 tabular-nums">
+                      {isUnlimited ? 'Unlimited Mode' : '5 Credits per generation'}
+                    </span>
                   </div>
                   <div className="flex gap-2 overflow-x-auto pb-1">
                     {GAME_STUDIO_PRESETS.map((preset) => (
@@ -2144,9 +2160,18 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
                   {!isBuilding && (
                     <div>
-                      <p className="mb-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                        Upgrade this {activeEngineSpec.shortLabel} build
-                      </p>
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                          Upgrade this {activeEngineSpec.shortLabel} build
+                        </p>
+                        <span className="text-[11px] text-slate-400 tabular-nums">
+                          {isUnlimited
+                            ? 'Unlimited'
+                            : currentEngine === 'blender'
+                              ? 'Blender · 0 Cr'
+                              : '5 Credits per generation'}
+                        </span>
+                      </div>
                       <div className="flex flex-wrap gap-2">
                         {quickChips.map((chip) => (
                           <button

@@ -6,8 +6,9 @@ import type { GameTargetEngine, ToolId } from '../types/nexora';
  */
 export const STARTER_CREDIT_TENTHS = 150; // 15.0 starter credits
 export const CHAT_COST_TENTHS = 1; // 0.1 credit per chat/text AI request -> 10 credits = 100 chats
-export const APP_GEN_COST_TENTHS = 50; // 5.0 credits per app/game/website/3D generation or upgrade
-export const IMAGE_GEN_COST_TENTHS = 20; // 2.0 credits per AI image generation
+export const APP_GEN_COST_TENTHS = 50; // 5.0 credits per app/game/website generation or upgrade
+export const IMAGE_GEN_COST_TENTHS = 20; // 2.0 credits per AI Image Generator run
+export const AI_IMAGE_PRO_COST_TENTHS = 50; // 5.0 credits per AI Image Studio Pro generation
 export const VIDEO_BASE_DURATION_SECONDS = 30;
 export const VIDEO_GEN_COST_TENTHS = 150; // 15.0 credits per 30s AI video generation (0.5 cr/sec)
 
@@ -44,28 +45,28 @@ export const CREDIT_PACKS: CreditPack[] = [
     credits: 10,
     priceInr: 2,
     label: '10 Credits',
-    highlight: '₹2 · 100 Chats or 2 App Builds',
+    highlight: '₹2 · 100 Chats or 2 App / Pro Image Gens',
   },
   {
     id: 'pack_25',
     credits: 25,
     priceInr: 5,
     label: '25 Credits',
-    highlight: '₹5 · 250 Chats or 5 App Builds',
+    highlight: '₹5 · 250 Chats or 5 App / Pro Image Gens',
   },
   {
     id: 'pack_50',
     credits: 50,
     priceInr: 10,
     label: '50 Credits',
-    highlight: '₹10 · 500 Chats or 10 App Builds',
+    highlight: '₹10 · 500 Chats or 10 App / Pro Image Gens',
   },
   {
     id: 'pack_100',
     credits: 100,
     priceInr: 20,
     label: '100 Credits',
-    highlight: '₹20 · 1,000 Chats or 20 App Builds',
+    highlight: '₹20 · 1,000 Chats or 20 App / Pro Image Gens',
   },
 ];
 
@@ -73,7 +74,7 @@ export const EXEMPT_TOOLS = new Set<ToolId>(['editor', 'prisma3d', 'history', 'a
 
 export function getToolCreditCostTenths(
   tool: ToolId,
-  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number }
+  options?: { engine?: GameTargetEngine | 'auto'; durationSeconds?: number; mode?: string }
 ): number {
   if (EXEMPT_TOOLS.has(tool)) {
     return 0;
@@ -83,6 +84,9 @@ export function getToolCreditCostTenths(
     if (options?.engine === 'blender') {
       return 0;
     }
+    return APP_GEN_COST_TENTHS;
+  }
+  if (tool === 'coding' && (options?.mode === 'Complete Website' || options?.mode === 'Game Script')) {
     return APP_GEN_COST_TENTHS;
   }
   if (tool === 'video') {
@@ -96,10 +100,13 @@ export function getToolCreditCostTenths(
       Math.round((durationSeconds * VIDEO_GEN_COST_TENTHS) / VIDEO_BASE_DURATION_SECONDS)
     );
   }
+  if (tool === 'image_pro') {
+    return AI_IMAGE_PRO_COST_TENTHS;
+  }
   if (tool === 'image') {
     return IMAGE_GEN_COST_TENTHS;
   }
-  // Chat + Coding + Homework + Story + YouTube + Translator + Summarizer + TTS + Voice + Brainstorming
+  // Chat + Coding snippets + Homework + Story + YouTube + Translator + Summarizer + TTS + Voice + Brainstorming
   return CHAT_COST_TENTHS;
 }
 

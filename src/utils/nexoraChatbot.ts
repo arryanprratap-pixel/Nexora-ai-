@@ -5,6 +5,7 @@ export interface NexoraChatReplyParams {
   language: AppLanguage;
   responseStyle: ResponseStyle;
   attachments?: ChatAttachment[];
+  customInstructions?: string;
 }
 
 /* ==================== SAFE MATH & FORMULA SOLVER ==================== */
@@ -929,8 +930,40 @@ function applyStyleTone(body: string, style: ResponseStyle): string {
   return body;
 }
 
+function applyCustomInstructionsFormatting(
+  body: string,
+  customInstructions?: string
+): string {
+  const custom = (customInstructions || '').trim();
+  if (!custom) return body;
+  let next = body;
+
+  const callMeMatch = custom.match(/(?:call me|address me as|my name is)\s+([A-Za-z0-9 _-]{2,24})/i);
+  if (callMeMatch && /^(?:hey|hello|hi|bilkul|here|sure|in any|our|modern|quick|a |the )/i.test(next)) {
+    const preferredName = callMeMatch[1].trim().replace(/[.,!?]+$/, '');
+    if (preferredName && !next.toLowerCase().includes(preferredName.toLowerCase())) {
+      next = `${preferredName} — ${next}`;
+    }
+  }
+
+  return next;
+}
+
 export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
-  const { messages, language, responseStyle, attachments = [] } = params;
+  const { messages, language: rawLanguage, responseStyle: rawStyle, attachments = [], customInstructions = '' } = params;
+  const cleanCustom = customInstructions.trim();
+  const language: AppLanguage =
+    rawLanguage === 'English' && /\bhinglish\b/i.test(cleanCustom)
+      ? 'Hinglish'
+      : rawLanguage === 'English' && /\bhindi\b/i.test(cleanCustom)
+        ? 'Hindi'
+        : rawLanguage;
+  const responseStyle: ResponseStyle =
+    rawStyle === 'Balanced' && /\b(concise|short|brief|bullets?|tldr)\b/i.test(cleanCustom)
+      ? 'Concise'
+      : rawStyle;
+  const finishReply = (text: string) =>
+    applyCustomInstructionsFormatting(applyStyleTone(text, responseStyle), cleanCustom);
   const lastUser = [...messages].reverse().find((m) => m.role === 'user');
   const rawQuery = (lastUser?.content || '').trim();
   const q = rawQuery.toLowerCase();
@@ -941,9 +974,9 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
     const first = textAtts[0];
     const isCode = /\.(ts|tsx|js|jsx|py|html|css|json|sql|cpp|java|lua|cs)$/i.test(first.name);
     if (isCode) {
-      return applyStyleTone(analyzeCodeSnippet(first.textContent || '', first.name), responseStyle);
+      return finishReply(analyzeCodeSnippet(first.textContent || '', first.name));
     }
-    return applyStyleTone(summarizePlainText(first.textContent || ''), responseStyle);
+    return finishReply(summarizePlainText(first.textContent || ''));
   }
 
   // Math / Formula solver (check early so combined prompts like "15% of 480 and who made you?" solve math cleanly)
@@ -958,9 +991,9 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
         : `I'm **NEXORA Core** — your AI assistant ready with unlimited help! Ask me about science, coding, maths, history, daily life, or anything else and I'll give you a direct answer.`;
 
     if (mathAns) {
-      return applyStyleTone(`${mathAns}\n\n---\n\n${identityText}`, responseStyle);
+      return finishReply(`${mathAns}\n\n---\n\n${identityText}`);
     }
-    return identityText;
+    return finishReply(identityText);
   }
 
   // Context follow-ups ("shorter", "simpler", "hinglish")
@@ -970,26 +1003,26 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
       .find((m) => m.role === 'assistant' && m.content.trim().length > 0);
     if (prevAssistant) {
       if (/hinglish/i.test(q)) {
-        return `Simple Hinglish summary:\n\n${summarizePlainText(prevAssistant.content)}`;
+        return finishReply(`Simple Hinglish summary:\n\n${summarizePlainText(prevAssistant.content)}`);
       }
-      return summarizePlainText(prevAssistant.content);
+      return finishReply(summarizePlainText(prevAssistant.content));
     }
   }
 
   // Pasted code fence analysis
   const fencedCode = rawQuery.match(/```[\w]*\n([\s\S]+?)```/);
   if (fencedCode) {
-    return applyStyleTone(analyzeCodeSnippet(fencedCode[1], 'Your Snippet'), responseStyle);
+    return finishReply(analyzeCodeSnippet(fencedCode[1], 'Your Snippet'));
   }
 
   // Explicit summarize prefix
   if (/^summar(?:ize|ise|y)\b[:\s]*/i.test(rawQuery) && rawQuery.length > 90) {
     const body = rawQuery.replace(/^summar(?:ize|ise|y)\b[:\s]*/i, '');
-    return applyStyleTone(summarizePlainText(body), responseStyle);
+    return finishReply(summarizePlainText(body));
   }
 
   if (mathAns) {
-    return applyStyleTone(mathAns, responseStyle);
+    return finishReply(mathAns);
   }
 
   // Iteration & Self-Correction when user flags basic / broken / repetitive output
@@ -1008,11 +1041,10 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
         '**World Depth & Collisions:** Add solid AABB obstacle push-out, ground snapping with contact shadows, landmarks, and visual HUD feedback.'
       );
     }
-    return applyStyleTone(
+    return finishReply(
       hinglishMode
         ? `**Diagnosis & Upgrade Plan:**\n${flaws.map((f) => `- ${f}`).join('\n')}\n\nNext step: **AI 3D Game Studio** ya **Animated Video Studio** me seedha batao kaunsa upgrade chahiye (jaise *"add damped chase cam, rain, and highway landmarks"*), aur main existing project ko bina reset kiye upgrade kar dunga.`
-        : `**Diagnosis & Concrete Upgrade Fix:**\n${flaws.map((f) => `- ${f}`).join('\n')}\n\nShare your target prompt or ask me to apply these upgrades directly in **AI 3D Game Studio** or **Video Studio**—I will upgrade the existing mechanics rather than repeating the old layout.`,
-      responseStyle
+        : `**Diagnosis & Concrete Upgrade Fix:**\n${flaws.map((f) => `- ${f}`).join('\n')}\n\nShare your target prompt or ask me to apply these upgrades directly in **AI 3D Game Studio** or **Video Studio**—I will upgrade the existing mechanics rather than repeating the old layout.`
     );
   }
 
@@ -1022,7 +1054,7 @@ export function generateNexoraChatReply(params: NexoraChatReplyParams): string {
     /\b(build|create|make|generate|design|write)\b.*\b(game|3d world|open[- ]?world|racing|driving|shooter|rpg|adventure|parkour|platformer|simulator)\b/i.test(q);
   if (asksGameBuild) {
     const cleanSubject = rawQuery.replace(/^(?:please\s+)?(?:build|create|make|generate|design|write)\s+(?:a|an|the)?\s*/i, '').trim() || '3D Adventure World';
-    return applyStyleTone(
+    return finishReply(
       `### Game Blueprint — ${cleanSubject}
 - **Core Loop & Objective:** Explore landmarks, complete checkpoint/combat objectives, earn combo score, and trigger Win/Retry progression.
 - **Controls:** \`WASD\` / Arrow Keys to move, \`Shift\` to sprint/boost, \`Space\` to jump/action, Mouse/Touch-drag to orbit, plus mobile virtual joystick & action buttons.
@@ -1052,8 +1084,7 @@ function updatePlayer(dt, input, obstacles, camera, target) {
 }
 \`\`\`
 
-Open **AI 3D Game Studio** to play and iterate on the full playable 3D build live!`,
-      responseStyle
+Open **AI 3D Game Studio** to play and iterate on the full playable 3D build live!`
     );
   }
 
@@ -1064,7 +1095,7 @@ Open **AI 3D Game Studio** to play and iterate on the full playable 3D build liv
   if (asksVideoStoryboard) {
     const cleanTopic = rawQuery.replace(/^(?:please\s+)?(?:create|make|generate|direct|write|plan)\s+(?:a|an|the)?\s*/i, '').trim() || 'Cinematic Scene';
     const isHindi = language === 'Hindi' || language === 'Hinglish' || /\b(hindi|hinglish|mein|ka|ki)\b/i.test(q);
-    return applyStyleTone(
+    return finishReply(
       `### Multi-Scene Video Storyboard — ${cleanTopic}
 
 1. **Shot 1 (0–4s) · Wide Establishing Orbit**
@@ -1084,46 +1115,44 @@ Open **AI 3D Game Studio** to play and iterate on the full playable 3D build liv
    - **Lighting & Palette:** Balanced twilight gradient, subtle ambient swells, crisp title-safe framing.
    - **Audio / Voiceover:** ${isHindi ? `"Oonchai se aakhiri nazara — ek yaadgar finale ke saath."` : `"Rising overhead into a clean aerial reveal to close the story."`}
 
-Open **Video Studio** to render all 4–6 shots with voiceover and export!`,
-      responseStyle
+Open **Video Studio** to render all 4–6 shots with voiceover and export!`
     );
   }
 
   // Rich multi-domain knowledge base (scored match)
   const topicAns = findBestKnowledgeTopic(q, language);
   if (topicAns) {
-    return applyStyleTone(topicAns, responseStyle);
+    return finishReply(topicAns);
   }
 
   // Code generation requests
   const codeAns = tryGenerateCodeResponse(rawQuery);
   if (codeAns) {
-    return applyStyleTone(codeAns, responseStyle);
+    return finishReply(codeAns);
   }
 
   // Friendly brainstorming & ideas
   if (/\b(ideas?|brainstorm|plan|roadmap|title|youtube)\b/i.test(q)) {
     const subject = rawQuery.replace(/\b(give me|ideas for|brainstorm|make a|plan for|tips for)\b/gi, '').trim() || 'your idea';
-    return applyStyleTone(
+    return finishReply(
       `Here are 3 concrete directions for **${subject}**:
 
 1. **Hook Early:** Lead with a clear problem or striking visual in the first 5 seconds.
 2. **Focus on One Core Feature:** Make the primary mechanic or takeaway unmistakable before adding extras.
-3. **Iterate with Real Feedback:** Ship a minimal pass, test it, and polish the highest-impact detail next.`,
-      responseStyle
+3. **Iterate with Real Feedback:** Ship a minimal pass, test it, and polish the highest-impact detail next.`
     );
   }
 
   // Direct conversational / comparison / how-to handler
   const conversational = tryHandleFriendlyConversation(rawQuery, language);
   if (conversational) {
-    return applyStyleTone(conversational, responseStyle);
+    return finishReply(conversational);
   }
 
   // Clean offline fallback without patronizing filler phrases
   const cleanPhrase = rawQuery.replace(/[?!.]+$/, '').trim();
   if (language === 'Hinglish' || /\b(kya|kaise|kyu|kaun|batao|samjhao|hindi|hinglish)\b/i.test(q)) {
-    return `Offline mode me **"${cleanPhrase}"** ka full live lookup available nahi hai. Kripya apna sawal thoda detail me likhein (jaise maths calculation, code error, ya specific concept), ya live AI connection check karein taaki main turant exact jawab de sakun.`;
+    return finishReply(`Offline mode me **"${cleanPhrase}"** ka full live lookup available nahi hai. Kripya apna sawal thoda detail me likhein (jaise maths calculation, code error, ya specific concept), ya live AI connection check karein taaki main turant exact jawab de sakun.`);
   }
-  return `Live lookup isn't reachable right now for **"${cleanPhrase}"**. Share specific details, code, or numbers you're working with—or retry once connected—and I'll give you a precise answer.`;
+  return finishReply(`Live lookup isn't reachable right now for **"${cleanPhrase}"**. Share specific details, code, or numbers you're working with—or retry once connected—and I'll give you a precise answer.`);
 }
