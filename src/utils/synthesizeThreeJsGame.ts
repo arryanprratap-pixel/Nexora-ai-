@@ -1133,6 +1133,19 @@ import { createGlbSlotManager } from './glbLoader.js';
         ew.receiveShadow = !isSoftwareGl;
         scene.add(ns, ew);
       });
+      // Crisp zebra crosswalk strips at central avenues
+      const zebraMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.72, metalness: 0.06 });
+      const stripeGeo = new THREE.PlaneGeometry(0.95, 2.8);
+      [-18, 18].forEach((ix) => {
+        [-18, 18].forEach((iz) => {
+          for (let s = -2; s <= 2; s++) {
+            const zStripe = new THREE.Mesh(stripeGeo, zebraMat);
+            zStripe.rotation.x = -Math.PI / 2;
+            zStripe.position.set(ix + s * 1.9, 0.032, iz - 6.6);
+            scene.add(zStripe);
+          }
+        });
+      });
       if (gtaLayoutStyle === 0) {
         const ringRoad = new THREE.Mesh(new THREE.RingGeometry(15, 25, 42), aveMat);
         ringRoad.rotation.x = -Math.PI / 2;
@@ -1245,10 +1258,15 @@ import { createGlbSlotManager } from './glbLoader.js';
       if (isSoftwareGl) return;
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uWaterTime = waterTimeUniform;
-        shader.vertexShader = 'uniform float uWaterTime;\\n' + shader.vertexShader;
+        shader.vertexShader = 'uniform float uWaterTime;\\nvarying float vWaveHeight;\\n' + shader.vertexShader;
         shader.vertexShader = shader.vertexShader.replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\\nfloat w1 = sin(position.x * 0.22 + uWaterTime * 2.1) * cos(position.y * 0.19 - uWaterTime * 1.6);\\nfloat w2 = sin((position.x + position.y) * 0.45 - uWaterTime * 2.8) * 0.4;\\ntransformed.z += (w1 + w2) * 0.22;'
+          '#include <begin_vertex>\\nfloat w1 = sin(position.x * 0.22 + uWaterTime * 2.1) * cos(position.y * 0.19 - uWaterTime * 1.6);\\nfloat w2 = sin((position.x + position.y) * 0.45 - uWaterTime * 2.8) * 0.4;\\nfloat wh = (w1 + w2) * 0.22;\\ntransformed.z += wh;\\nvWaveHeight = wh;'
+        );
+        shader.fragmentShader = 'varying float vWaveHeight;\\n' + shader.fragmentShader;
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <dithering_fragment>',
+          'float crestFoam = smoothstep(0.16, 0.30, vWaveHeight);\\nfloat fresnelTerm = pow(1.0 - max(0.0, abs(vNormal.z)), 2.5);\\ngl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.78, 0.94, 1.0), crestFoam * 0.38 + fresnelTerm * 0.22);\\n#include <dithering_fragment>'
         );
       };
     }
@@ -1286,21 +1304,40 @@ import { createGlbSlotManager } from './glbLoader.js';
     function makeWheel() {
       const wg = new THREE.Group();
       const tire = new THREE.Mesh(
-        new THREE.TorusGeometry(0.32, 0.13, 12, 22),
-        new THREE.MeshStandardMaterial({ color: '#141416', roughness: 0.9, metalness: 0.05 })
+        new THREE.TorusGeometry(0.32, 0.13, 14, 24),
+        new THREE.MeshStandardMaterial({ color: '#141416', roughness: 0.88, metalness: 0.08 })
       );
       tire.rotation.y = Math.PI / 2;
+      const barrelMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.2, metalness: 0.94 });
       const rim = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.24, 0.24, 0.2, 14),
-        new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.22, metalness: 0.92 })
+        new THREE.CylinderGeometry(0.245, 0.245, 0.18, 16, 1, true),
+        barrelMat
       );
       rim.rotation.z = Math.PI / 2;
-      const disc = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.14, 0.22, 10),
-        new THREE.MeshStandardMaterial({ color: CFG.accentColor, roughness: 0.35, metalness: 0.8 })
+      // 5-Spoke Sculpted Alloy Spokes
+      for (let s = 0; s < 5; s++) {
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.42, 0.045), barrelMat);
+        spoke.rotation.y = Math.PI / 2;
+        spoke.rotation.x = (s / 5) * Math.PI * 2;
+        wg.add(spoke);
+      }
+      // Perforated Brake Rotor Disc + Sport Red Caliper
+      const rotor = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.18, 0.04, 16),
+        new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.35, metalness: 0.88 })
       );
-      disc.rotation.z = Math.PI / 2;
-      wg.add(tire, rim, disc);
+      rotor.rotation.z = Math.PI / 2;
+      const caliper = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.11, 0.09),
+        new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.3, metalness: 0.65 })
+      );
+      caliper.position.set(0, 0.12, -0.11);
+      const centerCap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.075, 0.22, 12),
+        new THREE.MeshStandardMaterial({ color: CFG.accentColor, roughness: 0.28, metalness: 0.86 })
+      );
+      centerCap.rotation.z = Math.PI / 2;
+      wg.add(tire, rim, rotor, caliper, centerCap);
       return wg;
     }
 
@@ -1371,12 +1408,33 @@ import { createGlbSlotManager } from './glbLoader.js';
         mirror.rotation.z = Math.PI / 2;
         mirror.position.set(mx, 0.88, -0.52);
         chassisGroup.add(mirror);
+        const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 2.2), carbonMat);
+        skirt.position.set(mx * 0.95, 0.25, 0);
+        chassisGroup.add(skirt);
       });
+      // Rear Aero Diffuser Fins + Twin Glowing Exhaust Tips
+      for (let df = -2; df <= 2; df++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.26), carbonMat);
+        fin.position.set(df * 0.22, 0.24, 2.02);
+        chassisGroup.add(fin);
+      }
       [-0.42, 0.42].forEach((ex) => {
         const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.22, 10), chromeMat);
         pipe.rotation.x = Math.PI / 2;
         pipe.position.set(ex, 0.3, 2.08);
-        chassisGroup.add(pipe);
+        const exhaustCore = new THREE.Mesh(
+          new THREE.CircleGeometry(0.048, 10),
+          new THREE.MeshBasicMaterial({ color: '#fb923c' })
+        );
+        exhaustCore.position.set(ex, 0.3, 2.195);
+        chassisGroup.add(pipe, exhaustCore);
+      });
+      // Twin Cabin Bucket Seats visible behind the clearcoat canopy
+      [-0.32, 0.32].forEach((sx) => {
+        const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.1), carbonMat);
+        seatBack.position.set(sx, 0.88, 0.15);
+        seatBack.rotation.x = -0.18;
+        chassisGroup.add(seatBack);
       });
       const spoilerProfile = new THREE.Shape();
       spoilerProfile.moveTo(0, 0); spoilerProfile.lineTo(0.32, 0.03); spoilerProfile.lineTo(0.28, 0.09); spoilerProfile.lineTo(0, 0.05); spoilerProfile.closePath();
@@ -1417,6 +1475,18 @@ import { createGlbSlotManager } from './glbLoader.js';
       tail.rotation.z = Math.PI / 2;
       tail.position.set(0, 0.68, 2.08);
       chassisGroup.add(tail);
+
+      if (!isSoftwareGl) {
+        const headPoolMat = new THREE.MeshBasicMaterial({ color: '#fef9c3', transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false });
+        const headPool = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 5.2), headPoolMat);
+        headPool.rotation.x = -Math.PI / 2;
+        headPool.position.set(0, 0.04, -4.8);
+        const tailPoolMat = new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false });
+        const tailPool = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.2), tailPoolMat);
+        tailPool.rotation.x = -Math.PI / 2;
+        tailPool.position.set(0, 0.04, 3.2);
+        chassisGroup.add(headPool, tailPool);
+      }
 
       let sirenA = null, sirenB = null, sirenLight = null;
       if (isCop) {

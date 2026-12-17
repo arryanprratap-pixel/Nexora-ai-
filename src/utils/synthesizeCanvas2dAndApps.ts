@@ -405,22 +405,47 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
 
       if (CFG.category === 'racing') {
         const horizonY = Math.max(96, canvas.height * 0.24);
+        // Atmospheric twilight/sunrise horizon glow above track
+        const skyGlow = ctx.createLinearGradient(0, 0, 0, horizonY);
+        skyGlow.addColorStop(0, 'rgba(2, 6, 23, 0.2)');
+        skyGlow.addColorStop(1, CFG.accentColor + '33');
+        ctx.fillStyle = skyGlow;
+        ctx.fillRect(0, 0, canvas.width, horizonY);
+
         let sx = -(roadOffset * 0.25) % 140;
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
         for (let i = 0; sx < canvas.width + 120; i++) {
           const b = skyline[i % skyline.length];
-          ctx.fillRect(sx, horizonY - b.h, b.w - 6, b.h);
+          const bx = sx;
+          const by = horizonY - b.h;
+          const bw = b.w - 6;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+          ctx.fillRect(bx, by, bw, b.h);
+          // Warm/cool skyscraper interior window panes
+          for (let wy = by + 6; wy < horizonY - 6; wy += 9) {
+            for (let wx = bx + 4; wx < bx + bw - 6; wx += 7) {
+              if (((i * 13 + wy + wx) % 5) === 0) {
+                ctx.fillStyle = ((wx + wy) % 2 === 0) ? 'rgba(253, 224, 71, 0.55)' : 'rgba(56, 189, 248, 0.45)';
+                ctx.fillRect(wx, wy, 4, 5);
+              }
+            }
+          }
           sx += b.w;
         }
         const roadGrad = ctx.createLinearGradient(0, horizonY, 0, canvas.height);
-        roadGrad.addColorStop(0, CFG.floorTop); roadGrad.addColorStop(1, CFG.floorBottom);
+        roadGrad.addColorStop(0, CFG.floorTop); roadGrad.addColorStop(0.55, CFG.floorBottom); roadGrad.addColorStop(1, '#0b1120');
         ctx.fillStyle = roadGrad;
         ctx.fillRect(0, horizonY, canvas.width, canvas.height - horizonY);
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(0, horizonY, canvas.width, 8);
-        ctx.fillRect(0, canvas.height - 16, canvas.width, 16);
+        // Glossy wet asphalt horizon reflection sheen
+        ctx.fillStyle = CFG.accentColor + '18';
+        ctx.fillRect(0, horizonY + 8, canvas.width, 18);
+        // Alternating red/white rumble kerbs along track shoulders
         roadOffset = (roadOffset + (boost > 0 ? 520 : 320) * dt) % 100;
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        for (let kx = -roadOffset; kx < canvas.width + 40; kx += 40) {
+          ctx.fillStyle = (Math.floor((kx + roadOffset) / 40) % 2 === 0) ? '#ef4444' : '#f8fafc';
+          ctx.fillRect(kx, horizonY, 22, 8);
+          ctx.fillRect(kx, canvas.height - 14, 22, 14);
+        }
+        ctx.fillStyle = 'rgba(255,255,255,0.62)';
         const lanes = 3;
         for (let l = 1; l < lanes; l++) {
           const ly = horizonY + ((canvas.height - horizonY) / lanes) * l;
@@ -633,28 +658,96 @@ export function synthesizeCompleteCanvas2dHtml(state: UniversalProjectState): st
     if (new URLSearchParams(window.location.search).get('autostart') === '1') startGame();
 
     function drawStarfighter(x, y, w, h, col, accent) {
-      ctx.save(); ctx.translate(x + w / 2, y + h / 2);
-      ctx.fillStyle = col;
+      ctx.save();
+      ctx.translate(x + w / 2, y + h / 2);
+      // Thruster plasma flame cone
+      const flameLen = w * (boost > 0 ? 0.58 : 0.34);
+      const flameGrad = ctx.createLinearGradient(-w * 0.24, 0, -w * 0.24 - flameLen, 0);
+      flameGrad.addColorStop(0, '#ffffff');
+      flameGrad.addColorStop(0.45, accent);
+      flameGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = flameGrad;
       ctx.beginPath();
-      ctx.moveTo(w * 0.55, 0);
-      ctx.lineTo(-w * 0.35, -h * 0.5);
-      ctx.lineTo(-w * 0.18, 0);
-      ctx.lineTo(-w * 0.35, h * 0.5);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = accent;
-      ctx.beginPath(); ctx.ellipse(w * 0.08, 0, w * 0.18, h * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.moveTo(-w * 0.22, -h * 0.16);
+      ctx.lineTo(-w * 0.22 - flameLen, 0);
+      ctx.lineTo(-w * 0.22, h * 0.16);
+      ctx.closePath();
+      ctx.fill();
+
+      // Shaded metallic fuselage + wing bevels
+      const hullGrad = ctx.createLinearGradient(0, -h * 0.5, 0, h * 0.5);
+      hullGrad.addColorStop(0, '#f8fafc');
+      hullGrad.addColorStop(0.35, col);
+      hullGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = hullGrad;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.56, 0);
+      ctx.lineTo(-w * 0.35, -h * 0.52);
+      ctx.lineTo(-w * 0.16, 0);
+      ctx.lineTo(-w * 0.35, h * 0.52);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Glass cockpit canopy with specular glint
+      const canopyGrad = ctx.createLinearGradient(0, -h * 0.16, w * 0.2, h * 0.16);
+      canopyGrad.addColorStop(0, '#e0f2fe');
+      canopyGrad.addColorStop(1, accent);
+      ctx.fillStyle = canopyGrad;
+      ctx.beginPath();
+      ctx.ellipse(w * 0.1, 0, w * 0.2, h * 0.15, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
     function drawRaceCar(x, y, w, h, col, accent) {
       ctx.save();
-      ctx.fillStyle = col;
+      // Underglow shadow & headlight projection beam
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+      ctx.beginPath(); ctx.roundRect(x - 2, y + 3, w + 4, h, 9); ctx.fill();
+
+      const headGlow = ctx.createLinearGradient(x + w, y, x + w + 46, y);
+      headGlow.addColorStop(0, 'rgba(254, 249, 195, 0.36)');
+      headGlow.addColorStop(1, 'rgba(254, 249, 195, 0)');
+      ctx.fillStyle = headGlow;
+      ctx.fillRect(x + w - 2, y + 2, 46, h - 4);
+
+      // Wheels peeking out of wheel arches
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(x + 5, y - 3, 11, 4);
+      ctx.fillRect(x + w - 16, y - 3, 11, 4);
+      ctx.fillRect(x + 5, y + h - 1, 11, 4);
+      ctx.fillRect(x + w - 16, y + h - 1, 11, 4);
+
+      // Metallic glossy supercar body gradient + racing stripe
+      const carGrad = ctx.createLinearGradient(x, y, x, y + h);
+      carGrad.addColorStop(0, '#f8fafc');
+      carGrad.addColorStop(0.22, col);
+      carGrad.addColorStop(0.82, col);
+      carGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = carGrad;
       ctx.beginPath(); ctx.roundRect(x, y, w, h, 8); ctx.fill();
+
+      // Rear carbon aero wing + tinted windshield canopy
       ctx.fillStyle = '#0f172a';
-      ctx.beginPath(); ctx.roundRect(x + w * 0.25, y + 4, w * 0.42, h - 8, 5); ctx.fill();
+      ctx.fillRect(x + 2, y + 2, 4, h - 4);
+      const glassGrad = ctx.createLinearGradient(x + w * 0.25, y + 4, x + w * 0.67, y + h - 4);
+      glassGrad.addColorStop(0, '#38bdf8');
+      glassGrad.addColorStop(0.4, '#0f172a');
+      glassGrad.addColorStop(1, '#020617');
+      ctx.fillStyle = glassGrad;
+      ctx.beginPath(); ctx.roundRect(x + w * 0.28, y + 4, w * 0.4, h - 8, 5); ctx.fill();
+
+      // Headlights + Taillights
       ctx.fillStyle = accent;
-      ctx.fillRect(x + w - 5, y + 4, 4, 6);
-      ctx.fillRect(x + w - 5, y + h - 10, 4, 6);
+      ctx.fillRect(x + w - 5, y + 3, 4, 6);
+      ctx.fillRect(x + w - 5, y + h - 9, 4, 6);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(x + 1, y + 4, 3, 6);
+      ctx.fillRect(x + 1, y + h - 10, 3, 6);
       ctx.restore();
     }
 

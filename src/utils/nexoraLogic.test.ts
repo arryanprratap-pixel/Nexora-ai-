@@ -3363,9 +3363,8 @@ test('/api/video/veo directly runs Meta AI, YT AI, Google Vids, ZSky AI with rea
         'base64'
       ).toString('utf8');
       assert.ok(decodedSvg.includes('<svg'));
-      assert.ok(!decodedSvg.includes('feGaussianBlur'));
       assert.ok(!decodedSvg.includes('M-10,-84'));
-      assert.ok(decodedSvg.includes('<polygon') && decodedSvg.includes('<rect'));
+      assert.ok(decodedSvg.includes('<filter') && decodedSvg.includes('<path') && decodedSvg.includes('<polygon') && decodedSvg.includes('<rect'));
     }
 
     // 2. Openverse photography search online -> YT AI returns crisp real raster JPEG photos
@@ -3909,6 +3908,53 @@ test('POST /api/image-pro validates empty prompts and returns generated artwork 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('ultra-realistic upgrade checks: Hinglish video photography prompts, 3D alloy rims/water shaders, Prisma studio presets, and 2D racing polish', async () => {
+  const { getPrismaPresetNodes } = await import('./prismaStudioLogic.ts');
+
+  // 1. Hinglish video prompt expands into rich photography cues without repetitive filler
+  const board = synthesizeLocalVideoStoryboard({
+    topic: 'Dancer ki taiyaari on stage',
+    videoType: 'shorts',
+    style: 'Realistic 3D',
+    aspectRatio: '9:16',
+    durationSeconds: 30,
+    language: 'Hinglish',
+  });
+  assert.ok(board.scenes.length >= 3);
+  assert.match(board.scenes[0].imagePrompt || '', /35mm anamorphic/i);
+  assert.match(board.scenes[0].imagePrompt || '', /volumetric spotlights|rehearsal stage/i);
+
+  // 2. 3D GTA/Racing synthesis contains sculpted brake calipers, Fresnel water crest shader & zebra crosswalks
+  const game3d = synthesizeUniversalProject({
+    prompt: 'ultra-realistic gta coastal city supercar driving',
+    engine: 'threejs',
+    creationKind: 'game',
+    cameraView: 'Chase Cam',
+    difficulty: 'Balanced',
+  });
+  assert.ok(game3d.html.includes('crestFoam') && game3d.html.includes('fresnelTerm'));
+  assert.ok(game3d.html.includes('exhaustCore') && game3d.html.includes('caliper'));
+  assert.ok(game3d.html.includes('zStripe'));
+
+  // 3. Prisma presets include sculpted canopy, front splitter, and mech pauldrons
+  const carNodes = getPrismaPresetNodes('sport_racer');
+  assert.ok(carNodes.some((n) => n.id === 'car_splitter'));
+  assert.equal(carNodes.find((n) => n.id === 'car_cabin')?.shape, 'sphere');
+  const botNodes = getPrismaPresetNodes('mech_bot');
+  assert.ok(botNodes.some((n) => n.id === 'bot_pauldron_l'));
+
+  // 4. 2D Canvas racing game includes lit skyline windows & afterburner/headlight bloom
+  const game2d = synthesizeUniversalProject({
+    prompt: 'night city racing supercar drift',
+    engine: 'canvas2d',
+    creationKind: 'game',
+    cameraView: 'Chase Cam',
+    difficulty: 'Balanced',
+  });
+  assert.ok(game2d.html.includes('headGlow') && game2d.html.includes('flameGrad'));
+});
+
 
 
 

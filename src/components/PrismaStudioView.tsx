@@ -85,6 +85,8 @@ import {
   createParticleSystemHandle,
   createStarfieldPoints,
   getProceduralBrickTexture,
+  getProceduralBrushedMetalNormalTexture,
+  getProceduralStudioFloorSet,
   getProceduralWoodTexture,
   type ParticleSystemHandle,
   updateParticleSystemHandle,
@@ -216,6 +218,8 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
     ambient: THREE.HemisphereLight;
     key: THREE.DirectionalLight;
     rim: THREE.PointLight;
+    softboxKey?: THREE.RectAreaLight;
+    softboxFill?: THREE.RectAreaLight;
   } | null>(null);
   const isSoftwareGlRef = useRef(false);
 
@@ -681,13 +685,19 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       bloomPassRef.current = bloomPass;
     }
 
-    // Studio Floor & Grid
+    // Studio PBR Floor & Grid
+    const floorPbr = getProceduralStudioFloorSet();
     const floorGeo = new THREE.PlaneGeometry(40, 40);
     floorGeo.rotateX(-Math.PI / 2);
     const floorMat = new THREE.MeshStandardMaterial({
-      color: '#0D1322',
-      roughness: 0.88,
-      metalness: 0.12,
+      map: floorPbr.map,
+      roughnessMap: floorPbr.roughnessMap,
+      bumpMap: floorPbr.bumpMap,
+      bumpScale: 0.015,
+      color: '#FFFFFF',
+      roughness: 0.55,
+      metalness: 0.2,
+      envMapIntensity: 0.72,
     });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.receiveShadow = !isSwGl;
@@ -704,7 +714,7 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
     scene.add(stars);
     starfieldRef.current = stars;
 
-    // Studio Lighting Rig
+    // 3-Point Studio Lighting + RectAreaLight Softboxes
     const ambient = new THREE.HemisphereLight('#E0E7FF', '#0F172A', 0.85);
     scene.add(ambient);
     const key = new THREE.DirectionalLight('#FFFFFF', 2.4);
@@ -716,7 +726,22 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
     const rim = new THREE.PointLight('#6366F1', 1.6, 24);
     rim.position.set(-5, 4, -5);
     scene.add(rim);
-    worldLightsRef.current = { ambient, key, rim };
+
+    let softboxKey: THREE.RectAreaLight | undefined;
+    let softboxFill: THREE.RectAreaLight | undefined;
+    if (!isSwGl) {
+      softboxKey = new THREE.RectAreaLight('#F8FAFC', 3.4, 6.5, 4.0);
+      softboxKey.position.set(5.5, 5.2, 4.5);
+      softboxKey.lookAt(0, 1.0, 0);
+      scene.add(softboxKey);
+
+      softboxFill = new THREE.RectAreaLight('#818CF8', 2.2, 6.0, 3.6);
+      softboxFill.position.set(-5.8, 3.6, -4.2);
+      softboxFill.lookAt(0, 1.0, 0);
+      scene.add(softboxFill);
+    }
+
+    worldLightsRef.current = { ambient, key, rim, softboxKey, softboxFill };
 
     // OrbitControls & TransformControls
     const orbit = new OrbitControls(camera, renderer.domElement);
@@ -1036,6 +1061,14 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       lights.key.intensity = 2.4;
       lights.rim.color.set('#6366F1');
       lights.rim.intensity = 1.6;
+      if (lights.softboxKey) {
+        lights.softboxKey.color.set('#F8FAFC');
+        lights.softboxKey.intensity = 3.4;
+      }
+      if (lights.softboxFill) {
+        lights.softboxFill.color.set('#818CF8');
+        lights.softboxFill.intensity = 2.2;
+      }
     } else if (lightingMood === 'daylight') {
       scene.background = new THREE.Color('#93C5FD');
       lights.ambient.intensity = 1.15 * aoBoost;
@@ -1043,6 +1076,14 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       lights.key.intensity = 3.0;
       lights.rim.color.set('#BAE6FD');
       lights.rim.intensity = 0.9;
+      if (lights.softboxKey) {
+        lights.softboxKey.color.set('#FFFBEB');
+        lights.softboxKey.intensity = 2.6;
+      }
+      if (lights.softboxFill) {
+        lights.softboxFill.color.set('#E0F2FE');
+        lights.softboxFill.intensity = 1.5;
+      }
     } else if (lightingMood === 'sunset') {
       scene.background = new THREE.Color('#3B1D2E');
       lights.ambient.intensity = 0.75 * aoBoost;
@@ -1050,6 +1091,14 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       lights.key.intensity = 2.8;
       lights.rim.color.set('#EC4899');
       lights.rim.intensity = 1.8;
+      if (lights.softboxKey) {
+        lights.softboxKey.color.set('#FDBA74');
+        lights.softboxKey.intensity = 3.2;
+      }
+      if (lights.softboxFill) {
+        lights.softboxFill.color.set('#F472B6');
+        lights.softboxFill.intensity = 2.1;
+      }
     } else if (lightingMood === 'neon') {
       scene.background = new THREE.Color('#050814');
       lights.ambient.intensity = 0.55 * aoBoost;
@@ -1057,6 +1106,14 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       lights.key.intensity = 2.2;
       lights.rim.color.set('#EC4899');
       lights.rim.intensity = 2.8;
+      if (lights.softboxKey) {
+        lights.softboxKey.color.set('#22D3EE');
+        lights.softboxKey.intensity = 3.8;
+      }
+      if (lights.softboxFill) {
+        lights.softboxFill.color.set('#EC4899');
+        lights.softboxFill.intensity = 3.2;
+      }
     } else if (lightingMood === 'space') {
       scene.background = new THREE.Color('#02040A');
       lights.ambient.intensity = 0.45 * aoBoost;
@@ -1064,6 +1121,14 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       lights.key.intensity = 2.7;
       lights.rim.color.set('#818CF8');
       lights.rim.intensity = 1.7;
+      if (lights.softboxKey) {
+        lights.softboxKey.color.set('#E0F2FE');
+        lights.softboxKey.intensity = 2.8;
+      }
+      if (lights.softboxFill) {
+        lights.softboxFill.color.set('#6366F1');
+        lights.softboxFill.intensity = 1.8;
+      }
     } else {
       // greenscreen chroma key
       scene.background = new THREE.Color('#00B140');
@@ -1072,6 +1137,8 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       lights.key.intensity = 2.3;
       lights.rim.color.set('#FFFFFF');
       lights.rim.intensity = 0.7;
+      if (lights.softboxKey) lights.softboxKey.intensity = 1.4;
+      if (lights.softboxFill) lights.softboxFill.intensity = 1.0;
     }
 
     if (bloomPassRef.current) {
@@ -1372,6 +1439,12 @@ export const PrismaStudioView: React.FC<PrismaStudioViewProps> = ({ standalone =
       mat.emissiveIntensity = node.emissiveIntensity;
       mat.wireframe = mods.wireframe;
       mat.side = node.shape === 'plane' ? THREE.DoubleSide : THREE.FrontSide;
+      if (node.metalness >= 0.7 && !node.textureKind) {
+        mat.normalMap = getProceduralBrushedMetalNormalTexture();
+        mat.normalScale.set(0.24, 0.24);
+      } else {
+        mat.normalMap = null;
+      }
 
       const opacityVal = node.opacity ?? 1;
       const transmissionVal = node.transmission ?? 0;

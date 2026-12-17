@@ -237,13 +237,21 @@ export function buildPbrTextureLibraryJs(): string {
               const gw = stepX - frameX * 2, gh = stepY - frameY * 1.4;
               const paneTone = rand();
               const gGrad = actx.createLinearGradient(gx, gy, gx, gy + gh);
-              if (paneTone > 0.84) {
+              if (paneTone > 0.87) {
+                // Warm lit interior office/apartment glow
+                gGrad.addColorStop(0, '#fef08a');
+                gGrad.addColorStop(0.65, '#f59e0b');
+                gGrad.addColorStop(1, '#78350f');
+              } else if (paneTone > 0.76) {
+                // Cool cyan/sky modern interior glow
+                gGrad.addColorStop(0, '#bae6fd');
+                gGrad.addColorStop(0.55, '#38bdf8');
+                gGrad.addColorStop(1, '#0c4a6e');
+              } else if (paneTone > 0.62) {
+                // Sky reflection glass pane
                 gGrad.addColorStop(0, '#64748b');
                 gGrad.addColorStop(0.55, '#94a3b8');
                 gGrad.addColorStop(1, '#cbd5e1');
-              } else if (paneTone > 0.72) {
-                gGrad.addColorStop(0, '#3b4252');
-                gGrad.addColorStop(1, '#78684e');
               } else {
                 gGrad.addColorStop(0, '#0f172a');
                 gGrad.addColorStop(0.5, '#1e293b');
@@ -251,12 +259,14 @@ export function buildPbrTextureLibraryJs(): string {
               }
               actx.fillStyle = gGrad;
               actx.fillRect(gx, gy, gw, gh);
-              // Subtle vertical window mullion
+              // Top window frame glint + vertical mullion
+              actx.fillStyle = 'rgba(255,255,255,0.16)';
+              actx.fillRect(gx + 1, gy + 1, gw - 2, 2);
               actx.fillStyle = 'rgba(15,23,42,0.55)';
               actx.fillRect(gx + Math.round(gw * 0.5) - 1, gy, 2, gh);
               hctx.fillStyle = '#4c4c4c';
               hctx.fillRect(gx, gy, gw, gh);
-              rctx.fillStyle = '#202020';
+              rctx.fillStyle = paneTone > 0.76 ? '#141414' : '#242424';
               rctx.fillRect(gx, gy, gw, gh);
             } else {
               const shade = rand();
@@ -607,7 +617,11 @@ export function createWorldEnvironment({
       halo.position.y = height + crownH + 0.12;
       const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.14, 3.4, 10), accentGlowMat);
       spire.position.y = height + crownH + 1.7;
-      grp.add(crown, halo, spire);
+      const lobbyCanopy = new THREE.Mesh(new THREE.BoxGeometry(rad * 0.9, 0.24, rad * 0.55), trimMat);
+      lobbyCanopy.position.set(0, 3.1, rad * 1.15);
+      const hvac = new THREE.Mesh(new THREE.BoxGeometry(rad * 0.45, 0.65, rad * 0.35), trimMat);
+      hvac.position.set(rad * 0.25, height + crownH + 0.32, -rad * 0.2);
+      grp.add(crown, halo, spire, lobbyCanopy, hvac);
       return { group: grp, topY: baseY + height + crownH + 0.3 };
     }
 
@@ -687,7 +701,9 @@ export function createWorldEnvironment({
       const neonRim = new THREE.Mesh(new THREE.TorusGeometry(width * 0.4, 0.12, 8, 24), accentGlowMat);
       neonRim.rotation.x = Math.PI / 2;
       neonRim.position.set(width * 0.12, podH + midH + topH + 0.18, 0);
-      grp.add(neonRim);
+      const mechUnit = new THREE.Mesh(new THREE.BoxGeometry(width * 0.26, 0.72, depth * 0.22), trimMat);
+      mechUnit.position.set(width * 0.08, podH + midH + topH + 0.36, -depth * 0.1);
+      grp.add(neonRim, mechUnit);
       return { group: grp, topY: baseY + podH + midH + topH + 0.35 };
     }
 

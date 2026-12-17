@@ -1505,13 +1505,21 @@ function buildPbrTextureLibraryJs() {
               const gw = stepX - frameX * 2, gh = stepY - frameY * 1.4;
               const paneTone = rand();
               const gGrad = actx.createLinearGradient(gx, gy, gx, gy + gh);
-              if (paneTone > 0.84) {
+              if (paneTone > 0.87) {
+                // Warm lit interior office/apartment glow
+                gGrad.addColorStop(0, '#fef08a');
+                gGrad.addColorStop(0.65, '#f59e0b');
+                gGrad.addColorStop(1, '#78350f');
+              } else if (paneTone > 0.76) {
+                // Cool cyan/sky modern interior glow
+                gGrad.addColorStop(0, '#bae6fd');
+                gGrad.addColorStop(0.55, '#38bdf8');
+                gGrad.addColorStop(1, '#0c4a6e');
+              } else if (paneTone > 0.62) {
+                // Sky reflection glass pane
                 gGrad.addColorStop(0, '#64748b');
                 gGrad.addColorStop(0.55, '#94a3b8');
                 gGrad.addColorStop(1, '#cbd5e1');
-              } else if (paneTone > 0.72) {
-                gGrad.addColorStop(0, '#3b4252');
-                gGrad.addColorStop(1, '#78684e');
               } else {
                 gGrad.addColorStop(0, '#0f172a');
                 gGrad.addColorStop(0.5, '#1e293b');
@@ -1519,12 +1527,14 @@ function buildPbrTextureLibraryJs() {
               }
               actx.fillStyle = gGrad;
               actx.fillRect(gx, gy, gw, gh);
-              // Subtle vertical window mullion
+              // Top window frame glint + vertical mullion
+              actx.fillStyle = 'rgba(255,255,255,0.16)';
+              actx.fillRect(gx + 1, gy + 1, gw - 2, 2);
               actx.fillStyle = 'rgba(15,23,42,0.55)';
               actx.fillRect(gx + Math.round(gw * 0.5) - 1, gy, 2, gh);
               hctx.fillStyle = '#4c4c4c';
               hctx.fillRect(gx, gy, gw, gh);
-              rctx.fillStyle = '#202020';
+              rctx.fillStyle = paneTone > 0.76 ? '#141414' : '#242424';
               rctx.fillRect(gx, gy, gw, gh);
             } else {
               const shade = rand();
@@ -1870,7 +1880,11 @@ export function createWorldEnvironment({
       halo.position.y = height + crownH + 0.12;
       const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.14, 3.4, 10), accentGlowMat);
       spire.position.y = height + crownH + 1.7;
-      grp.add(crown, halo, spire);
+      const lobbyCanopy = new THREE.Mesh(new THREE.BoxGeometry(rad * 0.9, 0.24, rad * 0.55), trimMat);
+      lobbyCanopy.position.set(0, 3.1, rad * 1.15);
+      const hvac = new THREE.Mesh(new THREE.BoxGeometry(rad * 0.45, 0.65, rad * 0.35), trimMat);
+      hvac.position.set(rad * 0.25, height + crownH + 0.32, -rad * 0.2);
+      grp.add(crown, halo, spire, lobbyCanopy, hvac);
       return { group: grp, topY: baseY + height + crownH + 0.3 };
     }
 
@@ -1950,7 +1964,9 @@ export function createWorldEnvironment({
       const neonRim = new THREE.Mesh(new THREE.TorusGeometry(width * 0.4, 0.12, 8, 24), accentGlowMat);
       neonRim.rotation.x = Math.PI / 2;
       neonRim.position.set(width * 0.12, podH + midH + topH + 0.18, 0);
-      grp.add(neonRim);
+      const mechUnit = new THREE.Mesh(new THREE.BoxGeometry(width * 0.26, 0.72, depth * 0.22), trimMat);
+      mechUnit.position.set(width * 0.08, podH + midH + topH + 0.36, -depth * 0.1);
+      grp.add(neonRim, mechUnit);
       return { group: grp, topY: baseY + podH + midH + topH + 0.35 };
     }
 
@@ -4333,6 +4349,19 @@ import { createGlbSlotManager } from './glbLoader.js';
         ew.receiveShadow = !isSoftwareGl;
         scene.add(ns, ew);
       });
+      // Crisp zebra crosswalk strips at central avenues
+      const zebraMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.72, metalness: 0.06 });
+      const stripeGeo = new THREE.PlaneGeometry(0.95, 2.8);
+      [-18, 18].forEach((ix) => {
+        [-18, 18].forEach((iz) => {
+          for (let s = -2; s <= 2; s++) {
+            const zStripe = new THREE.Mesh(stripeGeo, zebraMat);
+            zStripe.rotation.x = -Math.PI / 2;
+            zStripe.position.set(ix + s * 1.9, 0.032, iz - 6.6);
+            scene.add(zStripe);
+          }
+        });
+      });
       if (gtaLayoutStyle === 0) {
         const ringRoad = new THREE.Mesh(new THREE.RingGeometry(15, 25, 42), aveMat);
         ringRoad.rotation.x = -Math.PI / 2;
@@ -4445,10 +4474,15 @@ import { createGlbSlotManager } from './glbLoader.js';
       if (isSoftwareGl) return;
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uWaterTime = waterTimeUniform;
-        shader.vertexShader = 'uniform float uWaterTime;\\n' + shader.vertexShader;
+        shader.vertexShader = 'uniform float uWaterTime;\\nvarying float vWaveHeight;\\n' + shader.vertexShader;
         shader.vertexShader = shader.vertexShader.replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\\nfloat w1 = sin(position.x * 0.22 + uWaterTime * 2.1) * cos(position.y * 0.19 - uWaterTime * 1.6);\\nfloat w2 = sin((position.x + position.y) * 0.45 - uWaterTime * 2.8) * 0.4;\\ntransformed.z += (w1 + w2) * 0.22;'
+          '#include <begin_vertex>\\nfloat w1 = sin(position.x * 0.22 + uWaterTime * 2.1) * cos(position.y * 0.19 - uWaterTime * 1.6);\\nfloat w2 = sin((position.x + position.y) * 0.45 - uWaterTime * 2.8) * 0.4;\\nfloat wh = (w1 + w2) * 0.22;\\ntransformed.z += wh;\\nvWaveHeight = wh;'
+        );
+        shader.fragmentShader = 'varying float vWaveHeight;\\n' + shader.fragmentShader;
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <dithering_fragment>',
+          'float crestFoam = smoothstep(0.16, 0.30, vWaveHeight);\\nfloat fresnelTerm = pow(1.0 - max(0.0, abs(vNormal.z)), 2.5);\\ngl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.78, 0.94, 1.0), crestFoam * 0.38 + fresnelTerm * 0.22);\\n#include <dithering_fragment>'
         );
       };
     }
@@ -4486,21 +4520,40 @@ import { createGlbSlotManager } from './glbLoader.js';
     function makeWheel() {
       const wg = new THREE.Group();
       const tire = new THREE.Mesh(
-        new THREE.TorusGeometry(0.32, 0.13, 12, 22),
-        new THREE.MeshStandardMaterial({ color: '#141416', roughness: 0.9, metalness: 0.05 })
+        new THREE.TorusGeometry(0.32, 0.13, 14, 24),
+        new THREE.MeshStandardMaterial({ color: '#141416', roughness: 0.88, metalness: 0.08 })
       );
       tire.rotation.y = Math.PI / 2;
+      const barrelMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.2, metalness: 0.94 });
       const rim = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.24, 0.24, 0.2, 14),
-        new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.22, metalness: 0.92 })
+        new THREE.CylinderGeometry(0.245, 0.245, 0.18, 16, 1, true),
+        barrelMat
       );
       rim.rotation.z = Math.PI / 2;
-      const disc = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.14, 0.22, 10),
-        new THREE.MeshStandardMaterial({ color: CFG.accentColor, roughness: 0.35, metalness: 0.8 })
+      // 5-Spoke Sculpted Alloy Spokes
+      for (let s = 0; s < 5; s++) {
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.42, 0.045), barrelMat);
+        spoke.rotation.y = Math.PI / 2;
+        spoke.rotation.x = (s / 5) * Math.PI * 2;
+        wg.add(spoke);
+      }
+      // Perforated Brake Rotor Disc + Sport Red Caliper
+      const rotor = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.18, 0.04, 16),
+        new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.35, metalness: 0.88 })
       );
-      disc.rotation.z = Math.PI / 2;
-      wg.add(tire, rim, disc);
+      rotor.rotation.z = Math.PI / 2;
+      const caliper = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.11, 0.09),
+        new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.3, metalness: 0.65 })
+      );
+      caliper.position.set(0, 0.12, -0.11);
+      const centerCap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.075, 0.22, 12),
+        new THREE.MeshStandardMaterial({ color: CFG.accentColor, roughness: 0.28, metalness: 0.86 })
+      );
+      centerCap.rotation.z = Math.PI / 2;
+      wg.add(tire, rim, rotor, caliper, centerCap);
       return wg;
     }
 
@@ -4571,12 +4624,33 @@ import { createGlbSlotManager } from './glbLoader.js';
         mirror.rotation.z = Math.PI / 2;
         mirror.position.set(mx, 0.88, -0.52);
         chassisGroup.add(mirror);
+        const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 2.2), carbonMat);
+        skirt.position.set(mx * 0.95, 0.25, 0);
+        chassisGroup.add(skirt);
       });
+      // Rear Aero Diffuser Fins + Twin Glowing Exhaust Tips
+      for (let df = -2; df <= 2; df++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.26), carbonMat);
+        fin.position.set(df * 0.22, 0.24, 2.02);
+        chassisGroup.add(fin);
+      }
       [-0.42, 0.42].forEach((ex) => {
         const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.22, 10), chromeMat);
         pipe.rotation.x = Math.PI / 2;
         pipe.position.set(ex, 0.3, 2.08);
-        chassisGroup.add(pipe);
+        const exhaustCore = new THREE.Mesh(
+          new THREE.CircleGeometry(0.048, 10),
+          new THREE.MeshBasicMaterial({ color: '#fb923c' })
+        );
+        exhaustCore.position.set(ex, 0.3, 2.195);
+        chassisGroup.add(pipe, exhaustCore);
+      });
+      // Twin Cabin Bucket Seats visible behind the clearcoat canopy
+      [-0.32, 0.32].forEach((sx) => {
+        const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.1), carbonMat);
+        seatBack.position.set(sx, 0.88, 0.15);
+        seatBack.rotation.x = -0.18;
+        chassisGroup.add(seatBack);
       });
       const spoilerProfile = new THREE.Shape();
       spoilerProfile.moveTo(0, 0); spoilerProfile.lineTo(0.32, 0.03); spoilerProfile.lineTo(0.28, 0.09); spoilerProfile.lineTo(0, 0.05); spoilerProfile.closePath();
@@ -4617,6 +4691,18 @@ import { createGlbSlotManager } from './glbLoader.js';
       tail.rotation.z = Math.PI / 2;
       tail.position.set(0, 0.68, 2.08);
       chassisGroup.add(tail);
+
+      if (!isSoftwareGl) {
+        const headPoolMat = new THREE.MeshBasicMaterial({ color: '#fef9c3', transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false });
+        const headPool = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 5.2), headPoolMat);
+        headPool.rotation.x = -Math.PI / 2;
+        headPool.position.set(0, 0.04, -4.8);
+        const tailPoolMat = new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false });
+        const tailPool = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.2), tailPoolMat);
+        tailPool.rotation.x = -Math.PI / 2;
+        tailPool.position.set(0, 0.04, 3.2);
+        chassisGroup.add(headPool, tailPool);
+      }
 
       let sirenA = null, sirenB = null, sirenLight = null;
       if (isCop) {
@@ -7827,22 +7913,47 @@ function synthesizeCompleteCanvas2dHtml(state) {
 
       if (CFG.category === 'racing') {
         const horizonY = Math.max(96, canvas.height * 0.24);
+        // Atmospheric twilight/sunrise horizon glow above track
+        const skyGlow = ctx.createLinearGradient(0, 0, 0, horizonY);
+        skyGlow.addColorStop(0, 'rgba(2, 6, 23, 0.2)');
+        skyGlow.addColorStop(1, CFG.accentColor + '33');
+        ctx.fillStyle = skyGlow;
+        ctx.fillRect(0, 0, canvas.width, horizonY);
+
         let sx = -(roadOffset * 0.25) % 140;
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
         for (let i = 0; sx < canvas.width + 120; i++) {
           const b = skyline[i % skyline.length];
-          ctx.fillRect(sx, horizonY - b.h, b.w - 6, b.h);
+          const bx = sx;
+          const by = horizonY - b.h;
+          const bw = b.w - 6;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+          ctx.fillRect(bx, by, bw, b.h);
+          // Warm/cool skyscraper interior window panes
+          for (let wy = by + 6; wy < horizonY - 6; wy += 9) {
+            for (let wx = bx + 4; wx < bx + bw - 6; wx += 7) {
+              if (((i * 13 + wy + wx) % 5) === 0) {
+                ctx.fillStyle = ((wx + wy) % 2 === 0) ? 'rgba(253, 224, 71, 0.55)' : 'rgba(56, 189, 248, 0.45)';
+                ctx.fillRect(wx, wy, 4, 5);
+              }
+            }
+          }
           sx += b.w;
         }
         const roadGrad = ctx.createLinearGradient(0, horizonY, 0, canvas.height);
-        roadGrad.addColorStop(0, CFG.floorTop); roadGrad.addColorStop(1, CFG.floorBottom);
+        roadGrad.addColorStop(0, CFG.floorTop); roadGrad.addColorStop(0.55, CFG.floorBottom); roadGrad.addColorStop(1, '#0b1120');
         ctx.fillStyle = roadGrad;
         ctx.fillRect(0, horizonY, canvas.width, canvas.height - horizonY);
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(0, horizonY, canvas.width, 8);
-        ctx.fillRect(0, canvas.height - 16, canvas.width, 16);
+        // Glossy wet asphalt horizon reflection sheen
+        ctx.fillStyle = CFG.accentColor + '18';
+        ctx.fillRect(0, horizonY + 8, canvas.width, 18);
+        // Alternating red/white rumble kerbs along track shoulders
         roadOffset = (roadOffset + (boost > 0 ? 520 : 320) * dt) % 100;
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        for (let kx = -roadOffset; kx < canvas.width + 40; kx += 40) {
+          ctx.fillStyle = (Math.floor((kx + roadOffset) / 40) % 2 === 0) ? '#ef4444' : '#f8fafc';
+          ctx.fillRect(kx, horizonY, 22, 8);
+          ctx.fillRect(kx, canvas.height - 14, 22, 14);
+        }
+        ctx.fillStyle = 'rgba(255,255,255,0.62)';
         const lanes = 3;
         for (let l = 1; l < lanes; l++) {
           const ly = horizonY + ((canvas.height - horizonY) / lanes) * l;
@@ -8055,28 +8166,96 @@ function synthesizeCompleteCanvas2dHtml(state) {
     if (new URLSearchParams(window.location.search).get('autostart') === '1') startGame();
 
     function drawStarfighter(x, y, w, h, col, accent) {
-      ctx.save(); ctx.translate(x + w / 2, y + h / 2);
-      ctx.fillStyle = col;
+      ctx.save();
+      ctx.translate(x + w / 2, y + h / 2);
+      // Thruster plasma flame cone
+      const flameLen = w * (boost > 0 ? 0.58 : 0.34);
+      const flameGrad = ctx.createLinearGradient(-w * 0.24, 0, -w * 0.24 - flameLen, 0);
+      flameGrad.addColorStop(0, '#ffffff');
+      flameGrad.addColorStop(0.45, accent);
+      flameGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = flameGrad;
       ctx.beginPath();
-      ctx.moveTo(w * 0.55, 0);
-      ctx.lineTo(-w * 0.35, -h * 0.5);
-      ctx.lineTo(-w * 0.18, 0);
-      ctx.lineTo(-w * 0.35, h * 0.5);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = accent;
-      ctx.beginPath(); ctx.ellipse(w * 0.08, 0, w * 0.18, h * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.moveTo(-w * 0.22, -h * 0.16);
+      ctx.lineTo(-w * 0.22 - flameLen, 0);
+      ctx.lineTo(-w * 0.22, h * 0.16);
+      ctx.closePath();
+      ctx.fill();
+
+      // Shaded metallic fuselage + wing bevels
+      const hullGrad = ctx.createLinearGradient(0, -h * 0.5, 0, h * 0.5);
+      hullGrad.addColorStop(0, '#f8fafc');
+      hullGrad.addColorStop(0.35, col);
+      hullGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = hullGrad;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.56, 0);
+      ctx.lineTo(-w * 0.35, -h * 0.52);
+      ctx.lineTo(-w * 0.16, 0);
+      ctx.lineTo(-w * 0.35, h * 0.52);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Glass cockpit canopy with specular glint
+      const canopyGrad = ctx.createLinearGradient(0, -h * 0.16, w * 0.2, h * 0.16);
+      canopyGrad.addColorStop(0, '#e0f2fe');
+      canopyGrad.addColorStop(1, accent);
+      ctx.fillStyle = canopyGrad;
+      ctx.beginPath();
+      ctx.ellipse(w * 0.1, 0, w * 0.2, h * 0.15, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
     function drawRaceCar(x, y, w, h, col, accent) {
       ctx.save();
-      ctx.fillStyle = col;
+      // Underglow shadow & headlight projection beam
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+      ctx.beginPath(); ctx.roundRect(x - 2, y + 3, w + 4, h, 9); ctx.fill();
+
+      const headGlow = ctx.createLinearGradient(x + w, y, x + w + 46, y);
+      headGlow.addColorStop(0, 'rgba(254, 249, 195, 0.36)');
+      headGlow.addColorStop(1, 'rgba(254, 249, 195, 0)');
+      ctx.fillStyle = headGlow;
+      ctx.fillRect(x + w - 2, y + 2, 46, h - 4);
+
+      // Wheels peeking out of wheel arches
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(x + 5, y - 3, 11, 4);
+      ctx.fillRect(x + w - 16, y - 3, 11, 4);
+      ctx.fillRect(x + 5, y + h - 1, 11, 4);
+      ctx.fillRect(x + w - 16, y + h - 1, 11, 4);
+
+      // Metallic glossy supercar body gradient + racing stripe
+      const carGrad = ctx.createLinearGradient(x, y, x, y + h);
+      carGrad.addColorStop(0, '#f8fafc');
+      carGrad.addColorStop(0.22, col);
+      carGrad.addColorStop(0.82, col);
+      carGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = carGrad;
       ctx.beginPath(); ctx.roundRect(x, y, w, h, 8); ctx.fill();
+
+      // Rear carbon aero wing + tinted windshield canopy
       ctx.fillStyle = '#0f172a';
-      ctx.beginPath(); ctx.roundRect(x + w * 0.25, y + 4, w * 0.42, h - 8, 5); ctx.fill();
+      ctx.fillRect(x + 2, y + 2, 4, h - 4);
+      const glassGrad = ctx.createLinearGradient(x + w * 0.25, y + 4, x + w * 0.67, y + h - 4);
+      glassGrad.addColorStop(0, '#38bdf8');
+      glassGrad.addColorStop(0.4, '#0f172a');
+      glassGrad.addColorStop(1, '#020617');
+      ctx.fillStyle = glassGrad;
+      ctx.beginPath(); ctx.roundRect(x + w * 0.28, y + 4, w * 0.4, h - 8, 5); ctx.fill();
+
+      // Headlights + Taillights
       ctx.fillStyle = accent;
-      ctx.fillRect(x + w - 5, y + 4, 4, 6);
-      ctx.fillRect(x + w - 5, y + h - 10, 4, 6);
+      ctx.fillRect(x + w - 5, y + 3, 4, 6);
+      ctx.fillRect(x + w - 5, y + h - 9, 4, 6);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(x + 1, y + 4, 3, 6);
+      ctx.fillRect(x + 1, y + h - 10, 3, 6);
       ctx.restore();
     }
 
@@ -16822,11 +17001,46 @@ function synthesizeLocalVideoStoryboard(params) {
     { start: [4.8, -4.6], end: [-5.6, 3.6] },
     { start: [-6, 2.2], end: [5.5, -2.4] }
   ];
+  const expandVisualTopicForPrompt = (topicText) => {
+    const clean = String(topicText || "").trim();
+    const lc = clean.toLowerCase();
+    const cues = [];
+    if (/\b(dancer|dance|naach|nach|taiyaari|taiyari|rehearsal|choreo|hip hop|party)\b/.test(lc)) {
+      cues.push(
+        "dynamic dancer mid-motion on a moody concert rehearsal stage, sweat sheen, theatrical volumetric spotlights, floating stage haze, crisp footwork reflections on glossy wood floor"
+      );
+    }
+    if (/\b(car|gaadi|gadi|supercar|racing|drift|gt|ferrari|lambo)\b/.test(lc)) {
+      cues.push(
+        "sleek aerodynamic metallic supercar with glowing LED headlights reflecting on rain-slicked neon city asphalt, brake disc heat shimmer, shallow motion blur"
+      );
+    }
+    if (/\b(shehar|city|mumbai|delhi|cyber|street|bazaar)\b/.test(lc)) {
+      cues.push("rain-slicked metropolis boulevard at twilight with neon signage bokeh and glowing skyscrapers");
+    }
+    if (/\b(pahad|mountain|snow|barf|himalaya)\b/.test(lc)) {
+      cues.push("majestic snow-dusted alpine peaks bathed in golden sunrise mist and atmospheric clouds");
+    }
+    if (/\b(samundar|ocean|sea|beach|underwater|paani)\b/.test(lc)) {
+      cues.push("deep turquoise ocean swells with sunlit caustic rays and sea spray mist");
+    }
+    if (/\b(chai|coffee|cafe|kitchen|food|khana)\b/.test(lc)) {
+      cues.push("steaming artisanal chai poured in warm tungsten cafe lighting, macro steam wisps, shallow depth of field");
+    }
+    if (/\b(khiladi|player|cricket|football|stadium|training|gym|fitness|workout)\b/.test(lc)) {
+      cues.push("athletic champion training under dramatic stadium floodlights with dust particles and sharp rim light");
+    }
+    if (cues.length > 0) {
+      return `${clean} (${cues.join("; ")})`;
+    }
+    return clean;
+  };
+  const expandedSubject = expandVisualTopicForPrompt(rawTopic);
   const scenesRaw = beats.map((beat, idx) => {
     const plan = sceneMotionPlans[idx % sceneMotionPlans.length];
     const arc = actArcs[idx];
     const shot = params.cameraOverride && params.cameraOverride !== "auto" ? params.cameraOverride : CAMERA_SEQUENCE[idx % CAMERA_SEQUENCE.length];
-    const wantsDance = /\b(dance|dancing|party|disco|club|concert|dj|hip hop|tiktok)\b/.test(lower);
+    const wantsDance = /\b(dance|dancing|dancer|naach|nach|taiyaari|taiyari|party|disco|club|concert|dj|hip hop|tiktok)\b/.test(lower);
     const actors = actorTemplates.map((t, aIdx) => {
       const action = isSlideshow ? aIdx === 0 ? "talk" : "wave" : t.role === "car" ? "drive" : t.role === "drone" || t.role === "bird" || t.role === "dragon" || t.role === "rocket" ? "fly" : wantsDance && (t.role === "human" || t.role === "robot" || t.role === "student") ? "dance" : t.role === "wizard" && idx === sceneCount - 2 ? "cast-spell" : idx === 1 || idx === 3 ? "run" : idx === sceneCount - 1 && t.role !== "robot" ? "wave" : "walk";
       const offsetZ = (aIdx - 0.5) * 2.1;
@@ -16867,7 +17081,7 @@ function synthesizeLocalVideoStoryboard(params) {
       actors,
       props: buildPropsForAct(arc.biome, idx, lower),
       elements: [],
-      imagePrompt: `${beat.title} (${shot.replace(/-/g, " ")}, ${isSlideshow ? "pan-right" : idx % 2 === 0 ? "orbiting wide" : "dolly-in"} framing): ${beat.narration} Hero subject: ${rawTopic} in active motion, ${arc.biome.replace("_", " ")} environment, ${arc.mood.replace("_", " ")} lighting & ${arc.weather} atmosphere, rich cinematic color palette.`
+      imagePrompt: `Ultra-realistic 35mm anamorphic cinema still, ${shot.replace(/-/g, " ")} framing, ${isSlideshow ? "editorial studio composition" : idx % 2 === 0 ? "sweeping orbit tracking shot" : "dramatic shallow-DOF dolly-in"}: ${expandedSubject}. Scene moment: ${beat.title} \u2014 ${beat.narration}. Environment: ${arc.biome.replace("_", " ")} setting, ${arc.mood.replace("_", " ")} volumetric rim lighting, ${arc.weather} atmosphere, rich surface micro-textures, natural skin/metal specular highlights, optical bokeh depth, zero embedded text or watermark.`
     };
   });
   const normalizedScenes = normalizeStoryboardDurations(
@@ -18149,6 +18363,23 @@ ${payload.text}`;
     res.status(info.status).json({ error: info.message });
   }
 });
+function sanitizeCompleteSvg(rawSvg) {
+  const trimmed = (rawSvg || "").trim();
+  const start = trimmed.search(/<svg\b/i);
+  if (start < 0) return "";
+  const endMatch = trimmed.match(/<\/svg>/i);
+  if (!endMatch || endMatch.index === void 0 || endMatch.index <= start) {
+    return "";
+  }
+  let svg = trimmed.slice(start, endMatch.index + "</svg>".length);
+  svg = svg.replace(/<script\b[\s\S]*?<\/script>/gi, "").replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "").replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[\da-fA-F]+;)/gi, "&amp;");
+  if (!/\bxmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/i.test(svg)) {
+    svg = svg.replace(/^<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  const shapeCount = (svg.match(/<(?:path|rect|circle|ellipse|polygon|polyline|line)\b/gi) || []).length;
+  if (shapeCount < 2) return "";
+  return svg;
+}
 function extractVectorArtworkPayload(rawText, fallbackTitle) {
   const cleaned = (rawText || "").trim().replace(/^```(?:json|svg|xml)?\s*/i, "").replace(/\s*```$/i, "").trim();
   const tryJson = (str) => {
@@ -18167,24 +18398,30 @@ function extractVectorArtworkPayload(rawText, fallbackTitle) {
       obj = tryJson(cleaned.slice(first, last + 1));
     }
   }
-  if (obj && typeof obj.svgMarkup === "string" && obj.svgMarkup.includes("<svg")) {
-    return {
-      title: typeof obj.title === "string" && obj.title.trim() ? obj.title.trim() : fallbackTitle,
-      svgMarkup: obj.svgMarkup,
-      palette: Array.isArray(obj.palette) ? obj.palette.filter((p) => typeof p === "string") : [],
-      artDirectionNotes: typeof obj.artDirectionNotes === "string" ? obj.artDirectionNotes : ""
-    };
+  if (obj && typeof obj.svgMarkup === "string") {
+    const validSvg = sanitizeCompleteSvg(obj.svgMarkup);
+    if (validSvg) {
+      return {
+        title: typeof obj.title === "string" && obj.title.trim() ? obj.title.trim() : fallbackTitle,
+        svgMarkup: validSvg,
+        palette: Array.isArray(obj.palette) ? obj.palette.filter((p) => typeof p === "string") : [],
+        artDirectionNotes: typeof obj.artDirectionNotes === "string" ? obj.artDirectionNotes : ""
+      };
+    }
   }
   const unescaped = cleaned.replace(/\\"/g, '"').replace(/\\n/g, "\n");
   const svgMatch = unescaped.match(/<svg[\s\S]*?<\/svg>/i);
   if (svgMatch) {
-    const titleMatch = unescaped.match(/"title"\s*:\s*"([^"]+)"/);
-    return {
-      title: titleMatch?.[1] || fallbackTitle,
-      svgMarkup: svgMatch[0],
-      palette: [],
-      artDirectionNotes: "Recovered layered vector illustration."
-    };
+    const validSvg = sanitizeCompleteSvg(svgMatch[0]);
+    if (validSvg) {
+      const titleMatch = unescaped.match(/"title"\s*:\s*"([^"]+)"/);
+      return {
+        title: titleMatch?.[1] || fallbackTitle,
+        svgMarkup: validSvg,
+        palette: [],
+        artDirectionNotes: "Recovered layered vector illustration."
+      };
+    }
   }
   return { title: fallbackTitle, svgMarkup: "", palette: [], artDirectionNotes: "" };
 }
@@ -18225,13 +18462,50 @@ app.post("/api/image", async (req, res) => {
       }
       const [vw, vh] = aspectRatio === "16:9" ? [1280, 720] : aspectRatio === "9:16" ? [720, 1280] : aspectRatio === "4:3" ? [960, 720] : [800, 800];
       const safeTitle = (cleanPrompt || style).slice(0, 48);
-      const proceduralSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${vw} ${vh}"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0f172a"/><stop offset="55%" stop-color="#1e3a8a"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient><radialGradient id="sun" cx="50%" cy="38%" r="32%"><stop offset="0%" stop-color="#fde68a"/><stop offset="60%" stop-color="#f59e0b" stop-opacity="0.55"/><stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/></radialGradient></defs><rect width="${vw}" height="${vh}" fill="url(#sky)"/><circle cx="${Math.round(vw * 0.5)}" cy="${Math.round(vh * 0.36)}" r="${Math.round(Math.min(vw, vh) * 0.24)}" fill="url(#sun)"/><path d="M0 ${Math.round(vh * 0.72)} L${Math.round(vw * 0.22)} ${Math.round(vh * 0.5)} L${Math.round(vw * 0.45)} ${Math.round(vh * 0.66)} L${Math.round(vw * 0.72)} ${Math.round(vh * 0.44)} L${vw} ${Math.round(vh * 0.68)} L${vw} ${vh} L0 ${vh} Z" fill="#0f172a" opacity="0.88"/><path d="M0 ${Math.round(vh * 0.8)} L${Math.round(vw * 0.35)} ${Math.round(vh * 0.64)} L${Math.round(vw * 0.68)} ${Math.round(vh * 0.78)} L${vw} ${Math.round(vh * 0.62)} L${vw} ${vh} L0 ${vh} Z" fill="#020617"/><rect x="${Math.round(vw * 0.08)}" y="${Math.round(vh * 0.86)}" width="${Math.round(vw * 0.84)}" height="4" rx="2" fill="#22d3ee" opacity="0.65"/></svg>`;
+      if (mode === "pixel") {
+        const photoSubject = expandHinglishVisualSubject(effectivePrompt);
+        const seed = Math.floor(1e4 + Date.now() % 89999);
+        const enc = encodeURIComponent(`${photoSubject}, ${style}, photorealistic photography, dramatic lighting, ultra detailed`.slice(0, 280));
+        for (const pModel of ["flux", "turbo"]) {
+          try {
+            const pResp = await fetch(
+              `https://image.pollinations.ai/prompt/${enc}?model=${pModel}&width=${vw}&height=${vh}&nologo=true&seed=${seed}`,
+              { headers: { Accept: "image/jpeg,image/png,image/webp,image/*" }, signal: AbortSignal.timeout(22e3) }
+            );
+            if (pResp.ok) {
+              const ctype = (pResp.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+              if (ctype.startsWith("image/")) {
+                const buf = Buffer.from(await pResp.arrayBuffer());
+                if (buf.length >= 2048) {
+                  res.json({
+                    mode: "pixel",
+                    title: safeTitle,
+                    svgMarkup: "",
+                    imageUrl: `data:${ctype};base64,${buf.toString("base64")}`,
+                    palette: [],
+                    artDirectionNotes: `Synthesized with FLUX (${pModel}) photorealistic diffusion.`
+                  });
+                  return;
+                }
+              }
+            }
+          } catch {
+          }
+        }
+      }
+      const richDataUrl = buildEditorialSceneSvgDataUrl(
+        { id: "img_local", title: safeTitle, prompt: effectivePrompt },
+        Math.floor(Date.now() % 4),
+        { width: vw, height: vh },
+        style
+      );
+      const richSvg = Buffer.from(richDataUrl.replace(/^data:image\/svg\+xml;base64,/, ""), "base64").toString("utf8");
       res.json({
         mode: "vector",
         title: safeTitle,
-        svgMarkup: proceduralSvg,
+        svgMarkup: richSvg,
         palette: ["#0f172a", "#1e3a8a", "#38bdf8", "#f59e0b"],
-        artDirectionNotes: "Synthesized via NEXORA built-in vector renderer."
+        artDirectionNotes: "Synthesized via NEXORA layered studio vector renderer."
       });
       return;
     }
@@ -18414,6 +18688,38 @@ Respond ONLY with JSON matching this schema so our high-resolution canvas compos
           } catch {
           }
         }
+        if (validRefs.length === 0) {
+          const [pw, ph] = aspectRatio === "16:9" ? [1280, 720] : aspectRatio === "9:16" ? [720, 1280] : aspectRatio === "4:3" ? [1024, 768] : [1024, 1024];
+          const photoSubject = expandHinglishVisualSubject(effectivePrompt);
+          const enc = encodeURIComponent(`${photoSubject}. ${style}, photorealistic lighting, shallow depth of field`.slice(0, 280));
+          const seed = Math.floor(1e4 + Date.now() % 89999);
+          for (const pModel of ["flux", "turbo"]) {
+            try {
+              const pResp = await fetch(
+                `https://image.pollinations.ai/prompt/${enc}?model=${pModel}&width=${pw}&height=${ph}&nologo=true&seed=${seed}`,
+                { headers: { Accept: "image/jpeg,image/png,image/webp,image/*" }, signal: AbortSignal.timeout(22e3) }
+              );
+              if (pResp.ok) {
+                const ctype = (pResp.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+                if (ctype.startsWith("image/")) {
+                  const buf = Buffer.from(await pResp.arrayBuffer());
+                  if (buf.length >= 2048) {
+                    res.json({
+                      mode: "pixel",
+                      title: cleanPrompt ? cleanPrompt.slice(0, 48) : `${style} Render`,
+                      svgMarkup: "",
+                      imageUrl: `data:${ctype};base64,${buf.toString("base64")}`,
+                      palette: [],
+                      artDirectionNotes: `Rendered via FLUX (${pModel}) diffusion pipeline.`
+                    });
+                    return;
+                  }
+                }
+              }
+            } catch {
+            }
+          }
+        }
         const info = extractErrorInfo(pixelErr);
         const lower = info.message.toLowerCase();
         const isBillingOrQuota = info.status === 401 || info.status === 402 || info.status === 403 || info.status === 429 || /billing|paid|tier|quota|permission|not enabled|found|unavailable/.test(lower);
@@ -18578,7 +18884,7 @@ Style: ${style}
 Aspect ratio: ${validRatio}${cleanNeg ? `
 Negative constraints: ${cleanNeg}` : ""}`,
             config: {
-              abortSignal: AbortSignal.timeout(9e3),
+              abortSignal: AbortSignal.timeout(6500),
               systemInstruction: refinerSys,
               ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {},
               responseMimeType: "application/json",
@@ -18752,26 +19058,40 @@ Negative constraints: ${cleanNeg}` : ""}`,
     }
     if (!generatedImageUrl && !hasValidRef) {
       const pUrls = [];
+      const photoPrompt = expandHinglishVisualSubject(refinedPrompt);
+      const encodedPrompt = encodeURIComponent(photoPrompt.slice(0, 320));
       if (pollinationsKey) {
         pUrls.push({
-          url: `https://gen.pollinations.ai/image/${encodeURIComponent(refinedPrompt.slice(0, 420))}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${resolvedSeed}`,
+          url: `https://gen.pollinations.ai/image/${encodedPrompt}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${resolvedSeed}`,
+          modelTag: "pollinations/flux",
           headers: {
             Authorization: `Bearer ${pollinationsKey}`,
             Accept: "image/jpeg,image/png,image/webp,image/*"
-          }
+          },
+          timeoutMs: 12e3
         });
       }
       pUrls.push({
-        url: `https://image.pollinations.ai/prompt/${encodeURIComponent(refinedPrompt.slice(0, 420))}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${resolvedSeed}`,
+        url: `https://image.pollinations.ai/prompt/${encodedPrompt}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${resolvedSeed}`,
+        modelTag: "pollinations/flux",
         headers: {
           Accept: "image/jpeg,image/png,image/webp,image/*"
-        }
+        },
+        timeoutMs: 11e3
+      });
+      pUrls.push({
+        url: `https://image.pollinations.ai/prompt/${encodedPrompt}?model=turbo&width=${dims.width}&height=${dims.height}&nologo=true&seed=${resolvedSeed + 7}`,
+        modelTag: "pollinations/turbo",
+        headers: {
+          Accept: "image/jpeg,image/png,image/webp,image/*"
+        },
+        timeoutMs: 9e3
       });
       for (const candidate of pUrls) {
         try {
           const pResp = await fetch(candidate.url, {
             headers: candidate.headers,
-            signal: AbortSignal.timeout(18e3)
+            signal: AbortSignal.timeout(candidate.timeoutMs)
           });
           if (pResp.ok) {
             const ctype = (pResp.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
@@ -18779,15 +19099,32 @@ Negative constraints: ${cleanNeg}` : ""}`,
               const buf = Buffer.from(await pResp.arrayBuffer());
               if (buf.length >= 2048) {
                 generatedImageUrl = `data:${ctype};base64,${buf.toString("base64")}`;
-                generatedModel = "pollinations/flux";
-                providerLabel = "FLUX Diffusion AI";
-                notes = "Generated directly using FLUX AI diffusion.";
+                generatedModel = candidate.modelTag;
+                providerLabel = candidate.modelTag.includes("turbo") ? "FLUX Turbo Diffusion" : "FLUX Diffusion AI";
+                notes = "Generated in high detail via FLUX diffusion pipeline.";
                 break;
               }
             }
           }
         } catch {
         }
+      }
+    }
+    if (!generatedImageUrl && !hasValidRef && /photoreal|cinematic|product|architect|studio|portrait|real/i.test(`${style} ${baseSubject}`)) {
+      try {
+        const photoHit = await tryRealPhotographySearch(
+          baseSubject,
+          resolvedSeed % 4,
+          validRatio,
+          /* @__PURE__ */ new Set()
+        );
+        if (photoHit?.imageUrl) {
+          generatedImageUrl = photoHit.imageUrl;
+          generatedModel = photoHit.model;
+          providerLabel = "NEXORA Photoreal Studio";
+          notes = "Resolved with real studio photography matching your directed scene.";
+        }
+      } catch {
       }
     }
     if (!generatedImageUrl && ai) {
@@ -18802,7 +19139,7 @@ Negative constraints: ${cleanNeg}` : ""}`,
         });
       }
       svgParts.push({
-        text: `Generate a rich, museum-grade multi-layered SVG artwork (<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">) with at least 30+ layered shapes, <defs> linear/radial gradients, ambient lighting, atmospheric depth, foreground hero silhouette/details, and balanced color palette for: "${refinedPrompt}". Visual Style: ${style}. Never return a crude 2-shape placeholder or external URLs.`
+        text: `Generate a complete, valid multi-layered SVG artwork (<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">...</svg>) with 18 to 32 compact, crisp vector paths/shapes, <defs> linear/radial gradients, ambient lighting, foreground focal silhouette/details, and balanced color palette for: "${refinedPrompt}". Visual Style: ${style}. Always close cleanly with </svg>.`
       });
       try {
         const svgResp = await generateContentWithFallback(
@@ -18810,9 +19147,10 @@ Negative constraints: ${cleanNeg}` : ""}`,
             model: modelName,
             contents: hasValidRef ? { parts: svgParts } : svgParts[0],
             config: {
-              abortSignal: AbortSignal.timeout(26e3),
+              abortSignal: AbortSignal.timeout(22e3),
+              maxOutputTokens: 8192,
               systemInstruction: appendCustomInstructions(
-                "You are a master digital illustrator. Output intricate, richly shaded layered SVG artwork with 30+ paths/shapes, radial/linear gradients, highlights, shadows, and clear focal composition.",
+                "You are a master digital illustrator. Output complete, valid layered SVG artwork closing cleanly with </svg>, with rich gradients, highlights, shadows, and crisp compact geometry.",
                 cleanCustom
               ),
               ...modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {},
@@ -18831,7 +19169,7 @@ Negative constraints: ${cleanNeg}` : ""}`,
           })
         );
         const extractedSvg = extractVectorArtworkPayload(svgResp.text || "", derivedTitle);
-        if (extractedSvg.svgMarkup.includes("<svg")) {
+        if (extractedSvg.svgMarkup.includes("<svg") && extractedSvg.svgMarkup.includes("</svg>")) {
           derivedTitle = extractedSvg.title || derivedTitle;
           generatedSvgMarkup = extractedSvg.svgMarkup;
           generatedImageUrl = `data:image/svg+xml;base64,${Buffer.from(
@@ -19547,34 +19885,66 @@ ${sourceText}`;
     res.status(info.status).json({ error: info.message });
   }
 });
+function expandHinglishVisualSubject(rawText) {
+  const input = (rawText || "").trim();
+  const lower = input.toLowerCase();
+  const hints = [];
+  if (/\b(dance|dancer|dancing|taiyaari|taiyari|naach|choreo|hiphop|breakdance|bollywood|bhangra|stage|performance|groove)\b/.test(lower)) {
+    hints.push("athletic stage dancer in mid-motion rehearsal under dramatic volumetric spotlights, studio mirrors, backlit mist, 35mm cinema still");
+  }
+  if (/\b(supercar|car|gaadi|gadi|lamborghini|ferrari|racing|drift|highway|bike|motorcycle|turbo|porsche)\b/.test(lower)) {
+    hints.push("glossy aerodynamic supercar speeding along rain-slick neon highway at night, realistic reflections, headlight beams, motion blur");
+  }
+  if (/\b(shehar|city|street|tokyo|neon|skyline|night|bazaar|mumbai|delhi|downtown)\b/.test(lower)) {
+    hints.push("cinematic metropolitan skyline with illuminated skyscrapers, wet asphalt reflections, dramatic atmospheric haze");
+  }
+  if (/\b(pahad|mountain|alpine|peak|jungle|forest|sunrise|sunset|nature|himalaya|barf|snow)\b/.test(lower)) {
+    hints.push("majestic snow-dusted mountain peaks bathed in golden hour sunlight, drifting alpine mist, crisp natural photography");
+  }
+  if (/\b(samundar|ocean|sea|water|coral|reef|wave|beach|island|underwater)\b/.test(lower)) {
+    hints.push("crystal clear ocean water with volumetric underwater sunbeams, dramatic coastal waves, ultra realistic nature photography");
+  }
+  if (/\b(chai|tea|coffee|espresso|latte|food|khana|kitchen|chef|cafe|pizza|burger)\b/.test(lower)) {
+    hints.push("artisan steaming cup on warm oak table, golden rim lighting, rich dark espresso bokeh, commercial food photography");
+  }
+  if (/\b(cricket|football|soccer|stadium|sport|gym|workout|fitness|athlete|khiladi|match)\b/.test(lower)) {
+    hints.push("dramatic night stadium floodlights, intense athletic action, flying turf spray, ultra sharp sports photography");
+  }
+  if (/\b(space|cosmos|galaxy|planet|nebula|rocket|chand|taare|astronaut|mars)\b/.test(lower)) {
+    hints.push("deep space nebula and ringed planet illuminated by warm stellar corona, realistic spacecraft silhouette");
+  }
+  if (hints.length === 0) return input;
+  const cleanAscii = input.replace(/[^\x20-\x7E]/g, " ").replace(/\s+/g, " ").trim();
+  return `${hints.join(", ")}, concept: ${cleanAscii}`.slice(0, 320);
+}
 function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
   const { width: w, height: h } = dims;
   const text = `${sc.title || ""} ${sc.prompt || ""} ${sc.narration || ""} ${style}`.toLowerCase();
   const palettes = [
-    { top: "#050816", mid: "#12183A", bot: "#1E1138", accent: "#38BDF8", warm: "#F59E0B", rim: "#EC4899" },
-    { top: "#090418", mid: "#231048", bot: "#350F3D", accent: "#F472B6", warm: "#22D3EE", rim: "#A855F7" },
-    { top: "#031217", mid: "#092B3A", bot: "#0A1628", accent: "#2DD4BF", warm: "#FBBF24", rim: "#38BDF8" },
-    { top: "#12080A", mid: "#2D1418", bot: "#0E172A", accent: "#FB923C", warm: "#FACC15", rim: "#F43F5E" }
+    { top: "#040612", mid: "#0E1736", bot: "#190E30", accent: "#38BDF8", warm: "#F59E0B", rim: "#EC4899" },
+    { top: "#070316", mid: "#1D0C3C", bot: "#2A0D35", accent: "#F472B6", warm: "#22D3EE", rim: "#A855F7" },
+    { top: "#020F16", mid: "#072738", bot: "#091426", accent: "#2DD4BF", warm: "#FBBF24", rim: "#38BDF8" },
+    { top: "#100609", mid: "#281117", bot: "#0B1426", accent: "#FB923C", warm: "#FACC15", rim: "#F43F5E" }
   ];
   let pal = palettes[idx % palettes.length];
   let motif = "studio";
-  if (/\b(dance|dancer|dancing|taiyaari|taiyari|choreo|hiphop|breakdance|bollywood|bhangra|disco|party|concert|stage|music|dj|club|groove|performance|beat|rhythm)\b/.test(
+  if (/\b(dance|dancer|dancing|taiyaari|taiyari|naach|choreo|hiphop|breakdance|bollywood|bhangra|disco|party|concert|stage|music|dj|club|groove|performance|beat|rhythm)\b/.test(
     text
   )) {
     motif = "dance";
-    pal = idx % 2 === 0 ? { top: "#070316", mid: "#1E0B3B", bot: "#090D1F", accent: "#22D3EE", warm: "#F43F5E", rim: "#A855F7" } : { top: "#080414", mid: "#2B0B32", bot: "#0C1226", accent: "#FACC15", warm: "#EC4899", rim: "#38BDF8" };
-  } else if (/\b(supercar|car|lamborghini|ferrari|racing|drift|driftings|highway|motorcycle|bike|turbo|asphalt|f1)\b/.test(
+    pal = idx % 2 === 0 ? { top: "#050212", mid: "#180932", bot: "#070B1A", accent: "#22D3EE", warm: "#F43F5E", rim: "#A855F7" } : { top: "#070312", mid: "#250A2D", bot: "#0A1022", accent: "#FACC15", warm: "#EC4899", rim: "#38BDF8" };
+  } else if (/\b(supercar|car|gaadi|lamborghini|ferrari|racing|drift|highway|motorcycle|bike|turbo|asphalt|f1)\b/.test(
     text
   )) {
     motif = "car";
-    pal = { top: "#040610", mid: "#141738", bot: "#1B0C2B", accent: "#22D3EE", warm: "#F43F5E", rim: "#F59E0B" };
-  } else if (/\b(ocean|sea|water|coral|reef|manta|wave|marine|island|underwater|whale)\b/.test(text)) {
+    pal = { top: "#03050D", mid: "#101432", bot: "#170A24", accent: "#22D3EE", warm: "#F43F5E", rim: "#F59E0B" };
+  } else if (/\b(ocean|sea|samundar|water|coral|reef|manta|wave|marine|island|underwater|whale)\b/.test(text)) {
     motif = "ocean";
-    pal = { top: "#021224", mid: "#063458", bot: "#03192C", accent: "#22D3EE", warm: "#38BDF8", rim: "#2DD4BF" };
+    pal = { top: "#021020", mid: "#063254", bot: "#021628", accent: "#22D3EE", warm: "#38BDF8", rim: "#2DD4BF" };
   } else if (/\b(space|cosmos|galaxy|planet|nebula|orbit|rocket|star|lunar|astronaut|mars)\b/.test(text)) {
     motif = "space";
     pal = { top: "#03040E", mid: "#130D32", bot: "#1D0F3B", accent: "#A855F7", warm: "#38BDF8", rim: "#F472B6" };
-  } else if (/\b(mountain|alpine|peak|forest|sunset|sunrise|valley|snow|nature|desert|himalaya)\b/.test(text)) {
+  } else if (/\b(mountain|pahad|alpine|peak|forest|sunset|sunrise|valley|snow|nature|desert|himalaya)\b/.test(text)) {
     motif = "mountain";
     pal = { top: "#0A0D1E", mid: "#27234B", bot: "#10172A", accent: "#F59E0B", warm: "#FB7185", rim: "#38BDF8" };
   } else if (/\b(espresso|coffee|latte|cafe|food|chef|kitchen|pizza|burger|cooking|cake|tea|chai)\b/.test(text)) {
@@ -19586,7 +19956,7 @@ function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
   } else if (/\b(ai|tech|robot|cyber|gadget|smartphone|chip|hud|drone|futuristic|hologram|matrix|code)\b/.test(text)) {
     motif = "tech";
     pal = { top: "#030816", mid: "#0B1E3D", bot: "#100E2B", accent: "#06B6D4", warm: "#818CF8", rim: "#22D3EE" };
-  } else if (/\b(city|street|tokyo|neon|skyline|night|downtown|metropolis)\b/.test(text)) {
+  } else if (/\b(city|shehar|street|tokyo|neon|skyline|night|downtown|metropolis)\b/.test(text)) {
     motif = "city";
     pal = { top: "#050612", mid: "#121536", bot: "#1E1033", accent: "#06B6D4", warm: "#F43F5E", rim: "#A855F7" };
   } else if (/\b(slide|deck|startup|analytics|kpi|roadmap|business|growth|chart|finance|presentation|google vids)\b/.test(text)) {
@@ -19594,77 +19964,84 @@ function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
     pal = { top: "#050914", mid: "#0E1B38", bot: "#081022", accent: "#38BDF8", warm: "#818CF8", rim: "#2DD4BF" };
   }
   const gid = `s${idx}_${Math.abs((sc.id || "x").split("").reduce((a, c) => a + c.charCodeAt(0), 0)) % 999}`;
-  const cx = Math.round(w * (0.5 + (idx % 3 - 1) * 0.08));
+  const cx = Math.round(w * (0.5 + (idx % 3 - 1) * 0.06));
   const cy = Math.round(h * 0.44);
   const rOrb = Math.round(Math.min(w, h) * 0.28);
   let motifLayer = "";
   if (motif === "dance") {
     const floorY = Math.round(h * 0.72);
     const dx = Math.round(w * (0.5 + (idx % 3 - 1) * 0.05));
-    const dy = Math.round(h * 0.48);
+    const dy = Math.round(floorY - h * 0.24);
     const scale = Math.min(w, h) / 640;
-    const eqCount = 14;
-    const eqStep = w / eqCount;
-    const eqBars = Array.from({ length: eqCount }, (_, k) => {
-      const barH = Math.round((0.06 + (k * 37 + idx * 19) % 10 * 0.018) * h);
-      const bx = Math.round(k * eqStep + eqStep * 0.16);
-      const bw = Math.max(8, Math.round(eqStep * 0.68));
-      const fill = k % 2 === 0 ? pal.accent : pal.warm;
-      return `<rect x="${bx}" y="${floorY - barH}" width="${bw}" height="${barH}" rx="3" fill="${fill}" opacity="0.28"/>`;
+    const floorGrid = Array.from({ length: 9 }, (_, g) => {
+      const gxTop = Math.round(w * (0.06 + g * 0.11));
+      const gxBot = Math.round(w * (-0.3 + g * 0.2));
+      return `<line x1="${gxTop}" y1="${floorY}" x2="${gxBot}" y2="${h}" stroke="${pal.accent}" stroke-width="1.3" opacity="0.28"/>`;
     }).join("");
-    const floorGrid = Array.from({ length: 7 }, (_, g) => {
-      const gxTop = Math.round(w * (0.14 + g * 0.12));
-      const gxBot = Math.round(w * (-0.15 + g * 0.22));
-      return `<line x1="${gxTop}" y1="${floorY}" x2="${gxBot}" y2="${h}" stroke="${pal.accent}" stroke-width="1.5" opacity="0.34"/>`;
+    const eqBars = Array.from({ length: 16 }, (_, k) => {
+      const barH = Math.round((0.05 + (k * 37 + idx * 19) % 9 * 0.016) * h);
+      const bx = Math.round(k * w / 16 + w * 0.01);
+      const bw = Math.max(8, Math.round(w / 16 * 0.64));
+      return `<rect x="${bx}" y="${floorY - barH}" width="${bw}" height="${barH}" rx="2" fill="${k % 2 === 0 ? pal.accent : pal.warm}" opacity="0.22"/>`;
     }).join("");
-    const floorHoriz = [0.77, 0.83, 0.91].map((r) => {
-      const ry = Math.round(h * r);
-      return `<line x1="0" y1="${ry}" x2="${w}" y2="${ry}" stroke="${pal.rim}" stroke-width="1.2" opacity="0.26"/>`;
-    }).join("");
-    const act = idx % 4;
+    const poseArmL = idx % 2 === 0 ? "M-18,-58 L-68,-98 L-96,-126" : "M-18,-58 L-74,-46 L-102,-78";
+    const poseArmR = idx % 2 === 0 ? "M18,-58 L72,-78 L104,-42" : "M18,-58 L64,-108 L84,-142";
+    const poseLegL = idx % 2 === 0 ? "M-12,18 L-42,88 L-54,148" : "M-12,18 L-28,92 L-18,150";
+    const poseLegR = idx % 2 === 0 ? "M12,18 L48,84 L62,148" : "M12,18 L58,76 L88,136";
     motifLayer = `
-      <rect x="0" y="0" width="${w}" height="${Math.round(h * 0.045)}" fill="#040712" opacity="0.9"/>
-      <line x1="0" y1="${Math.round(h * 0.045)}" x2="${w}" y2="${Math.round(h * 0.045)}" stroke="${pal.accent}" stroke-width="2" opacity="0.72"/>
-      <polygon points="${Math.round(w * 0.16)},${Math.round(h * 0.045)} ${Math.round(w * 0.24)},${Math.round(h * 0.045)} ${Math.round(w * 0.72)},${floorY} ${Math.round(w * 0.26)},${floorY}" fill="${pal.accent}" opacity="0.18"/>
-      <polygon points="${Math.round(w * 0.76)},${Math.round(h * 0.045)} ${Math.round(w * 0.84)},${Math.round(h * 0.045)} ${Math.round(w * 0.74)},${floorY} ${Math.round(w * 0.28)},${floorY}" fill="${pal.warm}" opacity="0.17"/>
-      <polygon points="${Math.round(w * 0.46)},${Math.round(h * 0.045)} ${Math.round(w * 0.54)},${Math.round(h * 0.045)} ${Math.round(w * 0.65)},${floorY} ${Math.round(w * 0.35)},${floorY}" fill="${pal.rim}" opacity="0.2"/>
-      <circle cx="${Math.round(w * 0.2)}" cy="${Math.round(h * 0.05)}" r="${Math.round(12 * scale)}" fill="#E0F2FE"/>
-      <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.05)}" r="${Math.round(13 * scale)}" fill="#FDE68A"/>
-      <circle cx="${Math.round(w * 0.8)}" cy="${Math.round(h * 0.05)}" r="${Math.round(12 * scale)}" fill="#FBCFE8"/>
-      <circle cx="${dx}" cy="${dy}" r="${Math.round(148 * scale)}" fill="none" stroke="${pal.rim}" stroke-width="2.5" stroke-dasharray="${act === 2 ? "16 10" : "28 12"}" opacity="0.46"/>
+      <rect x="0" y="0" width="${w}" height="${Math.round(h * 0.048)}" fill="#040712" opacity="0.92"/>
+      <polygon points="${Math.round(w * 0.15)},${Math.round(h * 0.05)} ${Math.round(w * 0.25)},${Math.round(h * 0.05)} ${Math.round(w * 0.78)},${floorY} ${Math.round(w * 0.22)},${floorY}" fill="url(#beam_${gid})"/>
+      <polygon points="${Math.round(w * 0.75)},${Math.round(h * 0.05)} ${Math.round(w * 0.85)},${Math.round(h * 0.05)} ${Math.round(w * 0.78)},${floorY} ${Math.round(w * 0.22)},${floorY}" fill="url(#beamWarm_${gid})"/>
       ${eqBars}
-      <rect x="0" y="${floorY}" width="${w}" height="${h - floorY}" fill="#050713" opacity="0.92"/>
-      <line x1="0" y1="${floorY}" x2="${w}" y2="${floorY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.85"/>
+      <rect x="0" y="${floorY}" width="${w}" height="${h - floorY}" fill="url(#floor_${gid})"/>
+      <line x1="0" y1="${floorY}" x2="${w}" y2="${floorY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.82"/>
       ${floorGrid}
-      ${floorHoriz}
-      <ellipse cx="${dx}" cy="${Math.round(floorY + h * 0.03)}" rx="${Math.round(128 * scale)}" ry="${Math.round(22 * scale)}" fill="${pal.accent}" opacity="0.38"/>
-      <ellipse cx="${dx}" cy="${Math.round(floorY + h * 0.03)}" rx="${Math.round(72 * scale)}" ry="${Math.round(11 * scale)}" fill="${pal.warm}" opacity="0.5"/>
-      <polygon points="${Math.round(w * 0.08)},${floorY} ${Math.round(w * 0.28)},${Math.round(h * 0.14)} ${Math.round(w * 0.36)},${Math.round(h * 0.14)} ${Math.round(w * 0.56)},${floorY}" fill="${pal.accent}" opacity="0.1"/>
-      <polygon points="${Math.round(w * 0.44)},${floorY} ${Math.round(w * 0.64)},${Math.round(h * 0.14)} ${Math.round(w * 0.72)},${Math.round(h * 0.14)} ${Math.round(w * 0.92)},${floorY}" fill="${pal.warm}" opacity="0.1"/>
-      <circle cx="${Math.round(w * 0.16)}" cy="${Math.round(h * 0.28)}" r="4" fill="#FFFFFF" opacity="0.85"/>
-      <circle cx="${Math.round(w * 0.84)}" cy="${Math.round(h * 0.34)}" r="3.5" fill="${pal.warm}" opacity="0.9"/>
-      <circle cx="${Math.round(w * 0.28)}" cy="${Math.round(h * 0.62)}" r="3" fill="${pal.accent}" opacity="0.9"/>
-      <circle cx="${Math.round(w * 0.74)}" cy="${Math.round(h * 0.58)}" r="4" fill="#FDE68A" opacity="0.85"/>
+      <ellipse cx="${dx}" cy="${Math.round(floorY + 18 * scale)}" rx="${Math.round(145 * scale)}" ry="${Math.round(24 * scale)}" fill="${pal.accent}" opacity="0.32" filter="url(#blur_${gid})"/>
+      <ellipse cx="${dx}" cy="${Math.round(floorY + 12 * scale)}" rx="${Math.round(78 * scale)}" ry="${Math.round(11 * scale)}" fill="${pal.warm}" opacity="0.52"/>
+      <g transform="translate(${dx}, ${Math.round(dy + 22 * scale)}) scale(${(scale * 1.15).toFixed(2)})" filter="url(#glow_${gid})">
+        <path d="M-24,-64 Q0,-76 24,-64 L18,18 L-18,18 Z" fill="#090D1C" stroke="${pal.accent}" stroke-width="3"/>
+        <circle cx="0" cy="-94" r="20" fill="#090D1C" stroke="${pal.warm}" stroke-width="3"/>
+        <path d="${poseArmL}" fill="none" stroke="${pal.accent}" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="${poseArmR}" fill="none" stroke="${pal.warm}" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="${poseLegL}" fill="none" stroke="${pal.rim}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="${poseLegR}" fill="none" stroke="${pal.accent}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="${poseArmL}" fill="none" stroke="#090D1C" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="${poseArmR}" fill="none" stroke="#090D1C" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="${poseLegL}" fill="none" stroke="#090D1C" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="${poseLegR}" fill="none" stroke="#090D1C" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <circle cx="${Math.round(w * 0.16)}" cy="${Math.round(h * 0.34)}" r="${Math.round(28 * scale)}" fill="${pal.warm}" opacity="0.22" filter="url(#blur_${gid})"/>
+      <circle cx="${Math.round(w * 0.84)}" cy="${Math.round(h * 0.28)}" r="${Math.round(36 * scale)}" fill="${pal.accent}" opacity="0.22" filter="url(#blur_${gid})"/>
     `;
   } else if (motif === "car") {
-    const roadY = Math.round(h * 0.64);
-    const towers = [0.06, 0.15, 0.25, 0.68, 0.78, 0.88].map((rx, k) => {
+    const roadY = Math.round(h * 0.62);
+    const scale = Math.min(w, h) / 640;
+    const towers = [0.05, 0.15, 0.26, 0.67, 0.77, 0.88].map((rx, k) => {
       const tx = Math.round(w * rx);
       const tw = Math.round(w * 0.085);
       const th = Math.round(h * (0.22 + k % 3 * 0.09));
       const ty = roadY - th;
-      return `<rect x="${tx}" y="${ty}" width="${tw}" height="${th}" fill="#090D1F" stroke="${k % 2 === 0 ? pal.accent : pal.warm}" stroke-width="1.5" opacity="0.92"/>
+      return `<rect x="${tx}" y="${ty}" width="${tw}" height="${th}" fill="#070B18" stroke="${k % 2 === 0 ? pal.accent : pal.warm}" stroke-width="1.2" opacity="0.92"/>
               <line x1="${tx + 6}" y1="${ty + 18}" x2="${tx + tw - 6}" y2="${ty + 18}" stroke="${pal.accent}" stroke-width="2" opacity="0.55"/>
               <line x1="${tx + 6}" y1="${ty + 36}" x2="${tx + tw - 6}" y2="${ty + 36}" stroke="${pal.warm}" stroke-width="2" opacity="0.45"/>`;
     }).join("");
+    const carX = Math.round(w * 0.5);
+    const carY = Math.round(h * 0.73);
     motifLayer = `
       ${towers}
-      <rect x="0" y="${roadY}" width="${w}" height="${h - roadY}" fill="#04060E"/>
-      <line x1="0" y1="${roadY}" x2="${w}" y2="${roadY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.75"/>
-      <line x1="${Math.round(w * 0.5)}" y1="${roadY}" x2="${Math.round(w * 0.1)}" y2="${h}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.5"/>
-      <line x1="${Math.round(w * 0.5)}" y1="${roadY}" x2="${Math.round(w * 0.9)}" y2="${h}" stroke="${pal.warm}" stroke-width="2.5" opacity="0.5"/>
-      <polygon points="${Math.round(w * 0.5)},${roadY} ${Math.round(w * 0.34)},${h} ${Math.round(w * 0.66)},${h}" fill="${pal.accent}" opacity="0.14"/>
-      <ellipse cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.78)}" rx="${Math.round(w * 0.24)}" ry="${Math.round(h * 0.04)}" fill="${pal.warm}" opacity="0.24"/>
+      <rect x="0" y="${roadY}" width="${w}" height="${h - roadY}" fill="url(#floor_${gid})"/>
+      <line x1="0" y1="${roadY}" x2="${w}" y2="${roadY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.8"/>
+      <line x1="${Math.round(w * 0.5)}" y1="${roadY}" x2="${Math.round(w * 0.06)}" y2="${h}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.45"/>
+      <line x1="${Math.round(w * 0.5)}" y1="${roadY}" x2="${Math.round(w * 0.94)}" y2="${h}" stroke="${pal.warm}" stroke-width="2.5" opacity="0.45"/>
+      <ellipse cx="${carX}" cy="${Math.round(carY + 34 * scale)}" rx="${Math.round(165 * scale)}" ry="${Math.round(28 * scale)}" fill="${pal.accent}" opacity="0.35" filter="url(#blur_${gid})"/>
+      <g transform="translate(${carX}, ${carY}) scale(${(scale * 1.15).toFixed(2)})" filter="url(#glow_${gid})">
+        <path d="M-155,10 L-138,-22 L-65,-34 L-12,-66 L76,-64 L132,-26 L160,-6 L152,22 L-148,22 Z" fill="#0B132B" stroke="${pal.accent}" stroke-width="3"/>
+        <path d="M-42,-32 L-4,-58 L64,-56 L108,-26 Z" fill="#1E293B" stroke="${pal.warm}" stroke-width="2"/>
+        <circle cx="-94" cy="20" r="24" fill="#050812" stroke="#CBD5E1" stroke-width="4"/>
+        <circle cx="96" cy="20" r="24" fill="#050812" stroke="#CBD5E1" stroke-width="4"/>
+        <ellipse cx="145" cy="-6" rx="14" ry="6" fill="#E0F2FE"/>
+        <ellipse cx="-146" cy="-4" rx="10" ry="5" fill="#F43F5E"/>
+      </g>
     `;
   } else if (motif === "sports") {
     const fieldY = Math.round(h * 0.66);
@@ -19672,12 +20049,12 @@ function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
     motifLayer = `
       <rect x="${Math.round(w * 0.12)}" y="${Math.round(h * 0.12)}" width="${Math.round(14 * scale)}" height="${fieldY - Math.round(h * 0.12)}" fill="#0B1324"/>
       <rect x="${Math.round(w * 0.86)}" y="${Math.round(h * 0.12)}" width="${Math.round(14 * scale)}" height="${fieldY - Math.round(h * 0.12)}" fill="#0B1324"/>
-      <polygon points="${Math.round(w * 0.13)},${Math.round(h * 0.14)} ${Math.round(w * 0.68)},${fieldY} ${Math.round(w * 0.2)},${fieldY}" fill="#E0F2FE" opacity="0.14"/>
-      <polygon points="${Math.round(w * 0.87)},${Math.round(h * 0.14)} ${Math.round(w * 0.8)},${fieldY} ${Math.round(w * 0.32)},${fieldY}" fill="#FEF08A" opacity="0.14"/>
+      <polygon points="${Math.round(w * 0.13)},${Math.round(h * 0.14)} ${Math.round(w * 0.72)},${fieldY} ${Math.round(w * 0.18)},${fieldY}" fill="url(#beam_${gid})"/>
+      <polygon points="${Math.round(w * 0.87)},${Math.round(h * 0.14)} ${Math.round(w * 0.82)},${fieldY} ${Math.round(w * 0.28)},${fieldY}" fill="url(#beamWarm_${gid})"/>
       <path d="M0,${fieldY} Q${Math.round(w * 0.5)},${Math.round(h * 0.52)} ${w},${fieldY} L${w},${h} L0,${h} Z" fill="#041F19"/>
       <line x1="0" y1="${fieldY}" x2="${w}" y2="${fieldY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.75"/>
       <ellipse cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.8)}" rx="${Math.round(w * 0.28)}" ry="${Math.round(h * 0.08)}" fill="none" stroke="${pal.accent}" stroke-width="2.5" opacity="0.48"/>
-      <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.45)}" r="${Math.round(42 * scale)}" fill="#0B1324" stroke="${pal.warm}" stroke-width="3.5"/>
+      <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.45)}" r="${Math.round(42 * scale)}" fill="#0B1324" stroke="${pal.warm}" stroke-width="3.5" filter="url(#glow_${gid})"/>
       <circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.45)}" r="${Math.round(18 * scale)}" fill="${pal.accent}" opacity="0.35"/>
     `;
   } else if (motif === "food") {
@@ -19686,12 +20063,12 @@ function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
     const cupX = Math.round(w * 0.5);
     const cupY = Math.round(h * 0.6);
     motifLayer = `
-      <circle cx="${cupX}" cy="${Math.round(h * 0.44)}" r="${Math.round(170 * scale)}" fill="${pal.accent}" opacity="0.18"/>
+      <circle cx="${cupX}" cy="${Math.round(h * 0.44)}" r="${Math.round(170 * scale)}" fill="${pal.accent}" opacity="0.2" filter="url(#blur_${gid})"/>
       <path d="M${cupX - Math.round(28 * scale)},${cupY - Math.round(70 * scale)} Q${cupX - Math.round(52 * scale)},${cupY - Math.round(145 * scale)} ${cupX - Math.round(14 * scale)},${cupY - Math.round(215 * scale)}" fill="none" stroke="#FDE68A" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
       <path d="M${cupX + Math.round(18 * scale)},${cupY - Math.round(75 * scale)} Q${cupX + Math.round(48 * scale)},${cupY - Math.round(150 * scale)} ${cupX + Math.round(12 * scale)},${cupY - Math.round(225 * scale)}" fill="none" stroke="${pal.accent}" stroke-width="3.5" stroke-linecap="round" opacity="0.5"/>
       <rect x="0" y="${tableY}" width="${w}" height="${h - tableY}" fill="#140B06"/>
       <line x1="0" y1="${tableY}" x2="${w}" y2="${tableY}" stroke="${pal.accent}" stroke-width="2" opacity="0.6"/>
-      <g transform="translate(${cupX}, ${cupY}) scale(${scale.toFixed(2)})">
+      <g transform="translate(${cupX}, ${cupY}) scale(${scale.toFixed(2)})" filter="url(#glow_${gid})">
         <ellipse cx="0" cy="95" rx="135" ry="22" fill="#291408" stroke="${pal.accent}" stroke-width="2.5"/>
         <path d="M-85,-42 L85,-42 L62,78 C54,96 -54,96 -62,78 Z" fill="#1C100B" stroke="${pal.warm}" stroke-width="3"/>
         <path d="M80,-20 C125,-20 125,42 72,42" fill="none" stroke="${pal.warm}" stroke-width="10" stroke-linecap="round"/>
@@ -19710,32 +20087,33 @@ function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
       </g>
       <circle cx="${cx}" cy="${cy}" r="${Math.round(145 * scale)}" fill="none" stroke="${pal.accent}" stroke-width="3" stroke-dasharray="18 10" opacity="0.72"/>
       <circle cx="${cx}" cy="${cy}" r="${Math.round(105 * scale)}" fill="none" stroke="${pal.warm}" stroke-width="2" opacity="0.65"/>
-      <polygon points="${cx},${cy - Math.round(78 * scale)} ${cx + Math.round(72 * scale)},${cy} ${cx},${cy + Math.round(78 * scale)} ${cx - Math.round(72 * scale)},${cy}" fill="#0C1732" stroke="${pal.accent}" stroke-width="3.5"/>
-      <circle cx="${cx}" cy="${cy}" r="${Math.round(24 * scale)}" fill="${pal.accent}" opacity="0.8"/>
+      <polygon points="${cx},${cy - Math.round(78 * scale)} ${cx + Math.round(72 * scale)},${cy} ${cx},${cy + Math.round(78 * scale)} ${cx - Math.round(72 * scale)},${cy}" fill="#0C1732" stroke="${pal.accent}" stroke-width="3.5" filter="url(#glow_${gid})"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(24 * scale)}" fill="${pal.accent}" opacity="0.85"/>
     `;
   } else if (motif === "mountain") {
     motifLayer = `
-      <circle cx="${cx}" cy="${Math.round(h * 0.34)}" r="${Math.round(rOrb * 0.56)}" fill="${pal.warm}" opacity="0.28"/>
-      <circle cx="${cx}" cy="${Math.round(h * 0.34)}" r="${Math.round(rOrb * 0.28)}" fill="#FDE68A" opacity="0.86"/>
+      <circle cx="${cx}" cy="${Math.round(h * 0.34)}" r="${Math.round(rOrb * 0.65)}" fill="${pal.warm}" opacity="0.34" filter="url(#blur_${gid})"/>
+      <circle cx="${cx}" cy="${Math.round(h * 0.34)}" r="${Math.round(rOrb * 0.28)}" fill="#FDE68A" opacity="0.9"/>
       <polygon points="0,${Math.round(h * 0.74)} ${Math.round(w * 0.24)},${Math.round(h * 0.4)} ${Math.round(w * 0.48)},${Math.round(h * 0.65)} ${Math.round(w * 0.72)},${Math.round(h * 0.34)} ${w},${Math.round(h * 0.62)} ${w},${h} 0,${h}" fill="#111A36"/>
-      <polygon points="${Math.round(w * 0.24)},${Math.round(h * 0.4)} ${Math.round(w * 0.31)},${Math.round(h * 0.49)} ${Math.round(w * 0.22)},${Math.round(h * 0.48)} ${Math.round(w * 0.17)},${Math.round(h * 0.52)}" fill="#E0F2FE" opacity="0.75"/>
-      <polygon points="${Math.round(w * 0.72)},${Math.round(h * 0.34)} ${Math.round(w * 0.8)},${Math.round(h * 0.45)} ${Math.round(w * 0.71)},${Math.round(h * 0.44)} ${Math.round(w * 0.65)},${Math.round(h * 0.47)}" fill="#FDE68A" opacity="0.7"/>
+      <polygon points="${Math.round(w * 0.24)},${Math.round(h * 0.4)} ${Math.round(w * 0.31)},${Math.round(h * 0.49)} ${Math.round(w * 0.22)},${Math.round(h * 0.48)} ${Math.round(w * 0.17)},${Math.round(h * 0.52)}" fill="#E0F2FE" opacity="0.78"/>
+      <polygon points="${Math.round(w * 0.72)},${Math.round(h * 0.34)} ${Math.round(w * 0.8)},${Math.round(h * 0.45)} ${Math.round(w * 0.71)},${Math.round(h * 0.44)} ${Math.round(w * 0.65)},${Math.round(h * 0.47)}" fill="#FDE68A" opacity="0.74"/>
       <path d="M0,${Math.round(h * 0.8)} Q${Math.round(w * 0.34)},${Math.round(h * 0.62)} ${Math.round(w * 0.62)},${Math.round(h * 0.76)} T${w},${Math.round(h * 0.68)} L${w},${h} L0,${h} Z" fill="#050914"/>
     `;
   } else if (motif === "ocean") {
     motifLayer = `
-      <ellipse cx="${cx}" cy="${Math.round(h * 0.16)}" rx="${Math.round(w * 0.42)}" ry="${Math.round(h * 0.14)}" fill="${pal.accent}" opacity="0.22"/>
-      <polygon points="${Math.round(w * 0.26)},0 ${Math.round(w * 0.42)},0 ${Math.round(w * 0.66)},${h} ${Math.round(w * 0.16)},${h}" fill="${pal.accent}" opacity="0.12"/>
-      <polygon points="${Math.round(w * 0.56)},0 ${Math.round(w * 0.72)},0 ${Math.round(w * 0.92)},${h} ${Math.round(w * 0.46)},${h}" fill="${pal.warm}" opacity="0.09"/>
+      <ellipse cx="${cx}" cy="${Math.round(h * 0.16)}" rx="${Math.round(w * 0.42)}" ry="${Math.round(h * 0.14)}" fill="${pal.accent}" opacity="0.24" filter="url(#blur_${gid})"/>
+      <polygon points="${Math.round(w * 0.26)},0 ${Math.round(w * 0.42)},0 ${Math.round(w * 0.66)},${h} ${Math.round(w * 0.16)},${h}" fill="url(#beam_${gid})"/>
+      <polygon points="${Math.round(w * 0.56)},0 ${Math.round(w * 0.72)},0 ${Math.round(w * 0.92)},${h} ${Math.round(w * 0.46)},${h}" fill="url(#beamWarm_${gid})"/>
       <path d="M${Math.round(w * 0.36)},${Math.round(h * 0.46)} Q${Math.round(w * 0.5)},${Math.round(h * 0.36)} ${Math.round(w * 0.64)},${Math.round(h * 0.44)} Q${Math.round(w * 0.52)},${Math.round(h * 0.52)} ${Math.round(w * 0.36)},${Math.round(h * 0.46)} Z" fill="#0B3B5A" stroke="${pal.accent}" stroke-width="2.5"/>
       <path d="M0,${Math.round(h * 0.72)} C${Math.round(w * 0.3)},${Math.round(h * 0.6)} ${Math.round(w * 0.65)},${Math.round(h * 0.78)} ${w},${Math.round(h * 0.66)} L${w},${h} L0,${h} Z" fill="#04263D"/>
       <path d="M0,${Math.round(h * 0.82)} C${Math.round(w * 0.28)},${Math.round(h * 0.74)} ${Math.round(w * 0.72)},${Math.round(h * 0.88)} ${w},${Math.round(h * 0.78)} L${w},${h} L0,${h} Z" fill="#02101D"/>
     `;
   } else if (motif === "space") {
     motifLayer = `
-      <circle cx="${cx}" cy="${cy}" r="${rOrb}" fill="url(#orb_${gid})" opacity="0.92"/>
-      <ellipse cx="${cx}" cy="${cy}" rx="${Math.round(rOrb * 1.65)}" ry="${Math.round(rOrb * 0.34)}" transform="rotate(-18 ${cx} ${cy})" fill="none" stroke="${pal.accent}" stroke-width="3" opacity="0.62"/>
-      <ellipse cx="${cx}" cy="${cy}" rx="${Math.round(rOrb * 1.92)}" ry="${Math.round(rOrb * 0.44)}" transform="rotate(-18 ${cx} ${cy})" fill="none" stroke="${pal.warm}" stroke-width="1.5" opacity="0.4"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(rOrb * 1.15)}" fill="${pal.accent}" opacity="0.22" filter="url(#blur_${gid})"/>
+      <circle cx="${cx}" cy="${cy}" r="${rOrb}" fill="url(#orb_${gid})" opacity="0.96"/>
+      <ellipse cx="${cx}" cy="${cy}" rx="${Math.round(rOrb * 1.65)}" ry="${Math.round(rOrb * 0.34)}" transform="rotate(-18 ${cx} ${cy})" fill="none" stroke="${pal.accent}" stroke-width="3" opacity="0.72"/>
+      <ellipse cx="${cx}" cy="${cy}" rx="${Math.round(rOrb * 1.92)}" ry="${Math.round(rOrb * 0.44)}" transform="rotate(-18 ${cx} ${cy})" fill="none" stroke="${pal.warm}" stroke-width="1.5" opacity="0.45"/>
       <circle cx="${Math.round(w * 0.16)}" cy="${Math.round(h * 0.2)}" r="2.5" fill="#FFFFFF" opacity="0.9"/>
       <circle cx="${Math.round(w * 0.84)}" cy="${Math.round(h * 0.18)}" r="3" fill="#FFFFFF" opacity="0.85"/>
       <circle cx="${Math.round(w * 0.24)}" cy="${Math.round(h * 0.74)}" r="2" fill="${pal.warm}" opacity="0.9"/>
@@ -19746,13 +20124,16 @@ function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
     const towers = [0.05, 0.16, 0.28, 0.44, 0.62, 0.76, 0.88].map((rx, k) => {
       const tx = Math.round(w * rx);
       const tw = Math.round(w * 0.09);
-      const th = Math.round(h * (0.2 + (k + idx) % 3 * 0.1));
-      return `<rect x="${tx}" y="${roadY - th}" width="${tw}" height="${th}" fill="#090D20" stroke="${k % 2 === 0 ? pal.accent : pal.warm}" stroke-width="1.5"/>`;
+      const th = Math.round(h * (0.22 + (k + idx) % 3 * 0.1));
+      const ty = roadY - th;
+      return `<rect x="${tx}" y="${ty}" width="${tw}" height="${th}" fill="#080C1E" stroke="${k % 2 === 0 ? pal.accent : pal.warm}" stroke-width="1.4"/>
+              <rect x="${tx + 8}" y="${ty + 14}" width="${Math.max(8, tw - 16)}" height="5" fill="${k % 2 === 0 ? pal.accent : pal.warm}" opacity="0.55"/>
+              <rect x="${tx + 8}" y="${ty + 28}" width="${Math.max(8, tw - 16)}" height="5" fill="#FDE68A" opacity="0.45"/>`;
     }).join("");
     motifLayer = `
       ${towers}
-      <path d="M0,${roadY} L${w},${roadY} L${w},${h} L0,${h} Z" fill="#060814"/>
-      <line x1="0" y1="${roadY}" x2="${w}" y2="${roadY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.78"/>
+      <path d="M0,${roadY} L${w},${roadY} L${w},${h} L0,${h} Z" fill="url(#floor_${gid})"/>
+      <line x1="0" y1="${roadY}" x2="${w}" y2="${roadY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.82"/>
       <path d="M${Math.round(w * 0.5)},${roadY} L${Math.round(w * 0.14)},${h} M${Math.round(w * 0.5)},${roadY} L${Math.round(w * 0.86)},${h}" stroke="${pal.warm}" stroke-width="2.5" opacity="0.55"/>
     `;
   } else if (motif === "deck") {
@@ -19766,21 +20147,22 @@ function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
         <line x1="0" y1="${Math.round(h * 0.66)}" x2="${w}" y2="${Math.round(h * 0.66)}"/>
       </g>
       <circle cx="${cxCard}" cy="${cyCard}" r="${Math.round(rOrb * 0.96)}" fill="none" stroke="${pal.accent}" stroke-width="2.5" opacity="0.45"/>
-      <rect x="${cxCard - 95}" y="${cyCard - 70}" width="190" height="140" rx="14" fill="#0C1732" stroke="${pal.accent}" stroke-width="2" opacity="0.88"/>
+      <rect x="${cxCard - 95}" y="${cyCard - 70}" width="190" height="140" rx="14" fill="#0C1732" stroke="${pal.accent}" stroke-width="2" opacity="0.92" filter="url(#glow_${gid})"/>
       <polyline points="${cxCard - 70},${cyCard + 36} ${cxCard - 25},${cyCard + 8} ${cxCard + 18},${cyCard + 20} ${cxCard + 68},${cyCard - 34}" fill="none" stroke="${pal.warm}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
       <circle cx="${cxCard + 68}" cy="${cyCard - 34}" r="6" fill="${pal.accent}"/>
     `;
   } else {
-    const floorY = Math.round(h * 0.74);
+    const floorY = Math.round(h * 0.72);
     const scale = Math.min(w, h) / 680;
     motifLayer = `
-      <polygon points="${Math.round(w * 0.2)},0 ${Math.round(w * 0.35)},0 ${Math.round(w * 0.64)},${floorY} ${Math.round(w * 0.28)},${floorY}" fill="${pal.accent}" opacity="0.14"/>
-      <polygon points="${Math.round(w * 0.65)},0 ${Math.round(w * 0.8)},0 ${Math.round(w * 0.72)},${floorY} ${Math.round(w * 0.36)},${floorY}" fill="${pal.warm}" opacity="0.12"/>
-      <rect x="0" y="${floorY}" width="${w}" height="${h - floorY}" fill="#050814"/>
-      <line x1="0" y1="${floorY}" x2="${w}" y2="${floorY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.72"/>
-      <circle cx="${cx}" cy="${cy}" r="${Math.round(135 * scale)}" fill="none" stroke="${pal.accent}" stroke-width="3" opacity="0.58"/>
-      <circle cx="${cx}" cy="${cy}" r="${Math.round(88 * scale)}" fill="#0C1732" stroke="${pal.warm}" stroke-width="2.5" opacity="0.92"/>
-      <polygon points="${cx - Math.round(22 * scale)},${cy - Math.round(30 * scale)} ${cx + Math.round(34 * scale)},${cy} ${cx - Math.round(22 * scale)},${cy + Math.round(30 * scale)}" fill="${pal.accent}"/>
+      <polygon points="${Math.round(w * 0.16)},0 ${Math.round(w * 0.34)},0 ${Math.round(w * 0.68)},${floorY} ${Math.round(w * 0.24)},${floorY}" fill="url(#beam_${gid})"/>
+      <polygon points="${Math.round(w * 0.66)},0 ${Math.round(w * 0.84)},0 ${Math.round(w * 0.76)},${floorY} ${Math.round(w * 0.32)},${floorY}" fill="url(#beamWarm_${gid})"/>
+      <rect x="0" y="${floorY}" width="${w}" height="${h - floorY}" fill="url(#floor_${gid})"/>
+      <line x1="0" y1="${floorY}" x2="${w}" y2="${floorY}" stroke="${pal.accent}" stroke-width="2.5" opacity="0.78"/>
+      <ellipse cx="${cx}" cy="${Math.round(floorY + 12 * scale)}" rx="${Math.round(135 * scale)}" ry="${Math.round(20 * scale)}" fill="${pal.accent}" opacity="0.28" filter="url(#blur_${gid})"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(125 * scale)}" fill="none" stroke="${pal.accent}" stroke-width="2.5" stroke-dasharray="22 10" opacity="0.58"/>
+      <polygon points="${cx},${cy - Math.round(86 * scale)} ${cx + Math.round(82 * scale)},${cy} ${cx},${cy + Math.round(86 * scale)} ${cx - Math.round(82 * scale)},${cy}" fill="#091328" stroke="${pal.warm}" stroke-width="3" filter="url(#glow_${gid})"/>
+      <circle cx="${cx}" cy="${cy}" r="${Math.round(32 * scale)}" fill="${pal.accent}" opacity="0.85"/>
     `;
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
@@ -19790,11 +20172,30 @@ function buildEditorialSceneSvgDataUrl(sc, idx, dims, style) {
       <stop offset="52%" stop-color="${pal.mid}"/>
       <stop offset="100%" stop-color="${pal.bot}"/>
     </linearGradient>
+    <linearGradient id="floor_${gid}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0B1328"/>
+      <stop offset="45%" stop-color="#050814"/>
+      <stop offset="100%" stop-color="#020309"/>
+    </linearGradient>
+    <linearGradient id="beam_${gid}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="${pal.accent}" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="${pal.accent}" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="beamWarm_${gid}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="${pal.warm}" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="${pal.warm}" stop-opacity="0.02"/>
+    </linearGradient>
     <radialGradient id="orb_${gid}" cx="38%" cy="35%" r="65%">
       <stop offset="0%" stop-color="${pal.warm}"/>
       <stop offset="55%" stop-color="${pal.accent}"/>
       <stop offset="100%" stop-color="${pal.bot}"/>
     </radialGradient>
+    <filter id="blur_${gid}" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <filter id="glow_${gid}" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="0" stdDeviation="10" flood-color="${pal.accent}" flood-opacity="0.45"/>
+    </filter>
   </defs>
   <rect width="${w}" height="${h}" fill="url(#bg_${gid})"/>
   ${motifLayer}
@@ -19805,15 +20206,15 @@ function extractVisualPhotoQueries(rawText, sceneIdx) {
   const lower = (rawText || "").toLowerCase();
   const domainGroups = [
     {
-      re: /\b(dance|dancer|dancing|taiyaari|taiyari|choreo|hiphop|breakdance|bollywood|bhangra|disco|party|concert|stage|dj|club|groove|performance|beat|rhythm)\b/,
+      re: /\b(dance|dancer|dancing|taiyaari|taiyari|naach|choreo|hiphop|breakdance|bollywood|bhangra|disco|party|concert|stage|dj|club|groove|performance|beat|rhythm)\b/,
       queries: ["stage dancer", "hip hop dance", "concert spotlight", "modern dance"]
     },
     {
-      re: /\b(supercar|car|lamborghini|ferrari|racing|drift|highway|motorcycle|bike|turbo|asphalt|f1|porsche|bugatti)\b/,
+      re: /\b(supercar|car|gaadi|lamborghini|ferrari|racing|drift|highway|motorcycle|bike|turbo|asphalt|f1|porsche|bugatti)\b/,
       queries: ["sports car", "racing car", "supercar night", "highway road"]
     },
     {
-      re: /\b(ocean|sea|water|coral|reef|manta|wave|marine|island|underwater|whale|coastal)\b/,
+      re: /\b(ocean|sea|samundar|water|coral|reef|manta|wave|marine|island|underwater|whale|coastal)\b/,
       queries: ["coral reef", "ocean wave", "underwater sea", "tropical coast"]
     },
     {
@@ -19821,7 +20222,7 @@ function extractVisualPhotoQueries(rawText, sceneIdx) {
       queries: ["rocket launch", "galaxy nebula", "satellite earth", "astronaut space"]
     },
     {
-      re: /\b(mountain|alpine|peak|forest|sunset|sunrise|valley|snow|nature|desert|himalaya)\b/,
+      re: /\b(mountain|pahad|alpine|peak|forest|sunset|sunrise|valley|snow|nature|desert|himalaya)\b/,
       queries: ["mountain peak", "snowy alps", "sunset valley", "forest sunlight"]
     },
     {
@@ -19833,7 +20234,7 @@ function extractVisualPhotoQueries(rawText, sceneIdx) {
       queries: ["stadium lights", "football match", "athlete training", "cricket stadium"]
     },
     {
-      re: /\b(tokyo|cyberpunk|neon|city|skyline|night|downtown|metropolis|street)\b/,
+      re: /\b(tokyo|cyberpunk|neon|city|shehar|skyline|night|downtown|metropolis|street)\b/,
       queries: ["neon city", "tokyo night", "city skyline", "urban street"]
     },
     {
@@ -20104,33 +20505,58 @@ app.post("/api/video/scene-images", async (req, res) => {
       return null;
     };
     const tryPollinationsFlux = async (fullPrompt, seed) => {
-      if (!pollinationsKey || pollinationsBlocked) return null;
-      const url = `https://gen.pollinations.ai/image/${encodeURIComponent(fullPrompt)}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed}`;
-      try {
-        const resp = await fetch(url, {
-          method: "GET",
+      const translated = expandHinglishVisualSubject(fullPrompt).slice(0, 260);
+      const enc = encodeURIComponent(translated);
+      const candidates = [];
+      if (pollinationsKey && !pollinationsBlocked) {
+        candidates.push({
+          url: `https://gen.pollinations.ai/image/${enc}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed}`,
+          modelTag: "pollinations/flux",
           headers: {
             Authorization: `Bearer ${pollinationsKey}`,
             Accept: "image/jpeg,image/png,image/webp,image/*"
           },
-          signal: AbortSignal.timeout(28e3)
+          timeoutMs: 24e3
         });
-        if (resp.status === 402 || resp.status === 401 || resp.status === 403) {
-          pollinationsBlocked = true;
-          return null;
-        }
-        if (!resp.ok) return null;
-        const contentType = (resp.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
-        if (!contentType.startsWith("image/")) return null;
-        const bytes = Buffer.from(await resp.arrayBuffer());
-        if (bytes.length < 1024) return null;
-        return {
-          imageUrl: `data:${contentType};base64,${bytes.toString("base64")}`,
-          model: "pollinations/flux"
-        };
-      } catch {
-        return null;
       }
+      candidates.push({
+        url: `https://image.pollinations.ai/prompt/${enc}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed}`,
+        modelTag: "pollinations/flux",
+        headers: { Accept: "image/jpeg,image/png,image/webp,image/*" },
+        timeoutMs: 22e3
+      });
+      candidates.push({
+        url: `https://image.pollinations.ai/prompt/${enc}?model=turbo&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seed + 13}`,
+        modelTag: "pollinations/turbo",
+        headers: { Accept: "image/jpeg,image/png,image/webp,image/*" },
+        timeoutMs: 16e3
+      });
+      for (const candidate of candidates) {
+        try {
+          const resp = await fetch(candidate.url, {
+            method: "GET",
+            headers: candidate.headers,
+            signal: AbortSignal.timeout(candidate.timeoutMs)
+          });
+          if (resp.status === 402 || resp.status === 401 || resp.status === 403) {
+            if (candidate.url.includes("gen.pollinations.ai")) {
+              pollinationsBlocked = true;
+            }
+            continue;
+          }
+          if (!resp.ok) continue;
+          const contentType = (resp.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+          if (!contentType.startsWith("image/")) continue;
+          const bytes = Buffer.from(await resp.arrayBuffer());
+          if (bytes.length < 1024) continue;
+          return {
+            imageUrl: `data:${contentType};base64,${bytes.toString("base64")}`,
+            model: candidate.modelTag
+          };
+        } catch {
+        }
+      }
+      return null;
     };
     const generateOneSceneFrame = async (sc, idx) => {
       const sceneId = sc.id || `scene_${idx + 1}`;
@@ -20453,19 +20879,41 @@ Return ONLY valid JSON:
           }
         }
       }
+      const encScene = encodeURIComponent(expandHinglishVisualSubject(scenePrompt).slice(0, 260));
+      const veoPollinations = [];
       if (pollinationsKey && !pollinationsBlocked) {
+        veoPollinations.push({
+          url: `https://gen.pollinations.ai/image/${encScene}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seedBase + idx * 131}`,
+          headers: {
+            Authorization: `Bearer ${pollinationsKey}`,
+            Accept: "image/jpeg,image/png,image/webp,image/*"
+          },
+          timeoutMs: 2e4
+        });
+      }
+      veoPollinations.push({
+        url: `https://image.pollinations.ai/prompt/${encScene}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seedBase + idx * 131}`,
+        headers: { Accept: "image/jpeg,image/png,image/webp,image/*" },
+        timeoutMs: 2e4
+      });
+      veoPollinations.push({
+        url: `https://image.pollinations.ai/prompt/${encScene}?model=turbo&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seedBase + idx * 131 + 19}`,
+        headers: { Accept: "image/jpeg,image/png,image/webp,image/*" },
+        timeoutMs: 14e3
+      });
+      for (const candidate of veoPollinations) {
         try {
-          const url = `https://gen.pollinations.ai/image/${encodeURIComponent(scenePrompt)}?model=flux&width=${dims.width}&height=${dims.height}&nologo=true&seed=${seedBase + idx * 131}`;
-          const resp = await fetch(url, {
-            headers: {
-              Authorization: `Bearer ${pollinationsKey}`,
-              Accept: "image/jpeg,image/png,image/webp,image/*"
-            },
-            signal: AbortSignal.timeout(2e4)
+          const resp = await fetch(candidate.url, {
+            headers: candidate.headers,
+            signal: AbortSignal.timeout(candidate.timeoutMs)
           });
           if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
-            pollinationsBlocked = true;
-          } else if (resp.ok) {
+            if (candidate.url.includes("gen.pollinations.ai")) {
+              pollinationsBlocked = true;
+            }
+            continue;
+          }
+          if (resp.ok) {
             const ctype = (resp.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
             if (ctype.startsWith("image/")) {
               const buf = Buffer.from(await resp.arrayBuffer());

@@ -77,6 +77,7 @@ export class Motion2DEngine implements VideoEngineController {
   private disposed = false;
   private onTimeAdvance?: (nextTime: number, finished: boolean) => void;
   private imageCache = new Map<string, CachedSceneImage>();
+  private filmGrainPattern: CanvasPattern | null = null;
   private renderOptions: CinemaRenderOptions = {
     cameraOverride: 'auto',
     animationIntensity: 'dynamic',
@@ -360,30 +361,127 @@ export class Motion2DEngine implements VideoEngineController {
       return true;
     }
 
-    // Clean cinema beam + architectural grid fallback when offline / loading
+    // Sleek cinema studio stage & volumetric floor reflection fallback when offline / loading
     const accent = scene.background?.accentColor || '#38BDF8';
     ctx.save();
-    ctx.strokeStyle = `${accent}26`;
-    ctx.lineWidth = 1.25;
-    for (let i = 1; i < 4; i++) {
+    const horizonY = h * 0.66;
+    const floorGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+    floorGrad.addColorStop(0, '#070C1A');
+    floorGrad.addColorStop(1, '#03050B');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, horizonY, w, h - horizonY);
+
+    // Perspective studio floor lines converging to vanishing point
+    ctx.strokeStyle = `${accent}24`;
+    ctx.lineWidth = 1;
+    for (let i = -5; i <= 5; i++) {
       ctx.beginPath();
-      ctx.moveTo(0, (h * i) / 4);
-      ctx.lineTo(w, (h * i) / 4);
+      ctx.moveTo(w * 0.5 + i * (w * 0.045), horizonY);
+      ctx.lineTo(w * 0.5 + i * (w * 0.24), h);
       ctx.stroke();
     }
-    const beam = ctx.createLinearGradient(w * 0.25, 0, w * 0.75, h * 0.85);
-    beam.addColorStop(0, `${accent}30`);
-    beam.addColorStop(1, 'rgba(5, 8, 18, 0)');
-    ctx.fillStyle = beam;
+    for (let r = 1; r <= 4; r++) {
+      const ry = horizonY + Math.pow(r / 4, 1.55) * (h - horizonY);
+      ctx.beginPath();
+      ctx.moveTo(0, ry);
+      ctx.lineTo(w, ry);
+      ctx.stroke();
+    }
+
+    // Twin overhead volumetric spotlight cones + floor pool highlight
+    const beamLeft = ctx.createLinearGradient(w * 0.18, 0, w * 0.56, horizonY + 35);
+    beamLeft.addColorStop(0, `${accent}36`);
+    beamLeft.addColorStop(0.7, `${accent}12`);
+    beamLeft.addColorStop(1, 'rgba(5, 8, 18, 0)');
+    ctx.fillStyle = beamLeft;
     ctx.beginPath();
-    ctx.moveTo(w * 0.22, 0);
-    ctx.lineTo(w * 0.78, 0);
-    ctx.lineTo(w * 0.92, h * 0.88);
-    ctx.lineTo(w * 0.08, h * 0.88);
+    ctx.moveTo(w * 0.16, 0);
+    ctx.lineTo(w * 0.34, 0);
+    ctx.lineTo(w * 0.68, horizonY + 36);
+    ctx.lineTo(w * 0.24, horizonY + 36);
     ctx.closePath();
     ctx.fill();
+
+    const poolGlow = ctx.createRadialGradient(w * 0.5, horizonY + 24, 6, w * 0.5, horizonY + 24, w * 0.36);
+    poolGlow.addColorStop(0, `${accent}38`);
+    poolGlow.addColorStop(1, 'rgba(5, 8, 18, 0)');
+    ctx.fillStyle = poolGlow;
+    ctx.fillRect(0, horizonY - 20, w, h - horizonY + 20);
     ctx.restore();
     return false;
+  }
+
+  private getOrCreateFilmGrainPattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+    if (this.filmGrainPattern) return this.filmGrainPattern;
+    if (typeof document === 'undefined') return null;
+    const tile = document.createElement('canvas');
+    tile.width = 96;
+    tile.height = 96;
+    const gctx = tile.getContext('2d');
+    if (!gctx) return null;
+    const imgData = gctx.createImageData(96, 96);
+    const data = imgData.data;
+    let seed = 1337;
+    for (let i = 0; i < data.length; i += 4) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const v = (seed >>> 24) & 255;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 18;
+    }
+    gctx.putImageData(imgData, 0, 0);
+    this.filmGrainPattern = ctx.createPattern(tile, 'repeat');
+    return this.filmGrainPattern;
+  }
+
+  private drawAtmosphericParticles(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    scene: VideoScene,
+    timeSeconds: number
+  ) {
+    if (this.mode === 'presentation_slideshow') return;
+    const accent = scene.background?.accentColor || '#38BDF8';
+    const isNight = scene.mood === 'night_neon' || scene.biome === 'cyber_arena' || scene.biome === 'space';
+    const isWarm = scene.mood === 'golden_hour' || scene.biome === 'desert';
+    const particleColor = isWarm ? 'rgba(253, 186, 116, 0.55)' : isNight ? 'rgba(103, 232, 249, 0.5)' : 'rgba(248, 250, 252, 0.42)';
+
+    ctx.save();
+    // Subtle kinetic bokeh & ember dust depth
+    const count = 16;
+    for (let i = 0; i < count; i++) {
+      const seedA = ((i * 73 + 19) % 100) / 100;
+      const seedB = ((i * 41 + 7) % 100) / 100;
+      const speed = 0.04 + (i % 4) * 0.018;
+      const px = ((seedA + timeSeconds * speed * (i % 2 === 0 ? 1 : -0.6)) % 1.14 + 1.14) % 1.14 - 0.07;
+      const py = ((seedB - timeSeconds * (0.025 + (i % 3) * 0.015)) % 1.14 + 1.14) % 1.14 - 0.07;
+      const x = px * w;
+      const y = py * h;
+      const radius = 1.4 + (i % 5) * 1.4;
+      const alpha = 0.16 + 0.14 * Math.sin(timeSeconds * 1.9 + i);
+
+      ctx.globalAlpha = Math.max(0.05, alpha);
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, radius * 3.2);
+      glow.addColorStop(0, particleColor);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle anamorphic optical streak accent
+    const flareY = h * (0.24 + 0.04 * Math.sin(timeSeconds * 0.65));
+    const flareGrad = ctx.createLinearGradient(0, flareY, w, flareY);
+    flareGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    flareGrad.addColorStop(0.5, `${accent}18`);
+    flareGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.globalAlpha = 0.7;
+    ctx.fillStyle = flareGrad;
+    ctx.fillRect(0, flareY - 1.5, w, 3);
+    ctx.restore();
   }
 
   private drawSceneToContext(
@@ -408,6 +506,8 @@ export class Motion2DEngine implements VideoEngineController {
       sceneProgress,
       storyboard
     );
+
+    this.drawAtmosphericParticles(ctx, w, h, scene, timeSeconds);
 
     if (this.mode === 'presentation_slideshow') {
       this.drawPresentationSlideshow(
@@ -447,7 +547,7 @@ export class Motion2DEngine implements VideoEngineController {
       );
     }
 
-    // Film grade optical polish & vignette
+    // Film grade optical polish, subtle sensor grain & vignette
     const grade = this.renderOptions.filmGrade;
     if (grade !== 'clean' && this.mode !== 'presentation_slideshow') {
       ctx.save();
@@ -461,9 +561,16 @@ export class Motion2DEngine implements VideoEngineController {
         ctx.fillStyle = 'rgba(56, 189, 248, 0.07)';
         ctx.fillRect(0, 0, w, h);
       }
+      const grain = this.getOrCreateFilmGrainPattern(ctx);
+      if (grain) {
+        ctx.globalAlpha = 0.28;
+        ctx.fillStyle = grain;
+        ctx.fillRect(0, 0, w, h);
+        ctx.globalAlpha = 1;
+      }
       const vig = ctx.createRadialGradient(w / 2, h / 2, w * 0.28, w / 2, h / 2, w * 0.78);
       vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      vig.addColorStop(1, 'rgba(3, 6, 14, 0.36)');
+      vig.addColorStop(1, 'rgba(3, 6, 14, 0.38)');
       ctx.fillStyle = vig;
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
@@ -624,7 +731,7 @@ export class Motion2DEngine implements VideoEngineController {
     ctx.lineWidth = 1.2;
     const pillW = Math.min(132, w * 0.3);
     ctx.beginPath();
-    ctx.roundRect(padX, padTop, pillW, 24, 999);
+    ctx.roundRect(padX, padTop, pillW, 24, 6);
     ctx.fill();
     ctx.stroke();
 
@@ -826,7 +933,7 @@ export class Motion2DEngine implements VideoEngineController {
     ctx.strokeStyle = pillGrad;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(hookX, hookY, hookW, 30, 999);
+    ctx.roundRect(hookX, hookY, hookW, 30, 6);
     ctx.fill();
     ctx.stroke();
 

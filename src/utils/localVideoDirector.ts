@@ -623,6 +623,43 @@ export function synthesizeLocalVideoStoryboard(
     { start: [-6.0, 2.2], end: [5.5, -2.4] },
   ];
 
+  const expandVisualTopicForPrompt = (topicText: string): string => {
+    const clean = String(topicText || '').trim();
+    const lc = clean.toLowerCase();
+    const cues: string[] = [];
+    if (/\b(dancer|dance|naach|nach|taiyaari|taiyari|rehearsal|choreo|hip hop|party)\b/.test(lc)) {
+      cues.push(
+        'dynamic dancer mid-motion on a moody concert rehearsal stage, sweat sheen, theatrical volumetric spotlights, floating stage haze, crisp footwork reflections on glossy wood floor'
+      );
+    }
+    if (/\b(car|gaadi|gadi|supercar|racing|drift|gt|ferrari|lambo)\b/.test(lc)) {
+      cues.push(
+        'sleek aerodynamic metallic supercar with glowing LED headlights reflecting on rain-slicked neon city asphalt, brake disc heat shimmer, shallow motion blur'
+      );
+    }
+    if (/\b(shehar|city|mumbai|delhi|cyber|street|bazaar)\b/.test(lc)) {
+      cues.push('rain-slicked metropolis boulevard at twilight with neon signage bokeh and glowing skyscrapers');
+    }
+    if (/\b(pahad|mountain|snow|barf|himalaya)\b/.test(lc)) {
+      cues.push('majestic snow-dusted alpine peaks bathed in golden sunrise mist and atmospheric clouds');
+    }
+    if (/\b(samundar|ocean|sea|beach|underwater|paani)\b/.test(lc)) {
+      cues.push('deep turquoise ocean swells with sunlit caustic rays and sea spray mist');
+    }
+    if (/\b(chai|coffee|cafe|kitchen|food|khana)\b/.test(lc)) {
+      cues.push('steaming artisanal chai poured in warm tungsten cafe lighting, macro steam wisps, shallow depth of field');
+    }
+    if (/\b(khiladi|player|cricket|football|stadium|training|gym|fitness|workout)\b/.test(lc)) {
+      cues.push('athletic champion training under dramatic stadium floodlights with dust particles and sharp rim light');
+    }
+    if (cues.length > 0) {
+      return `${clean} (${cues.join('; ')})`;
+    }
+    return clean;
+  };
+
+  const expandedSubject = expandVisualTopicForPrompt(rawTopic);
+
   const scenesRaw: VideoScene[] = beats.map((beat, idx) => {
     const plan = sceneMotionPlans[idx % sceneMotionPlans.length];
     const arc = actArcs[idx];
@@ -631,7 +668,7 @@ export function synthesizeLocalVideoStoryboard(
         ? params.cameraOverride
         : CAMERA_SEQUENCE[idx % CAMERA_SEQUENCE.length];
 
-    const wantsDance = /\b(dance|dancing|party|disco|club|concert|dj|hip hop|tiktok)\b/.test(lower);
+    const wantsDance = /\b(dance|dancing|dancer|naach|nach|taiyaari|taiyari|party|disco|club|concert|dj|hip hop|tiktok)\b/.test(lower);
     const actors: VideoActorSpec[] = actorTemplates.map((t, aIdx) => {
       const action = isSlideshow
         ? aIdx === 0
@@ -703,7 +740,7 @@ export function synthesizeLocalVideoStoryboard(
       actors,
       props: buildPropsForAct(arc.biome, idx, lower),
       elements: [],
-      imagePrompt: `${beat.title} (${shot.replace(/-/g, ' ')}, ${isSlideshow ? 'pan-right' : idx % 2 === 0 ? 'orbiting wide' : 'dolly-in'} framing): ${beat.narration} Hero subject: ${rawTopic} in active motion, ${arc.biome.replace('_', ' ')} environment, ${arc.mood.replace('_', ' ')} lighting & ${arc.weather} atmosphere, rich cinematic color palette.`,
+      imagePrompt: `Ultra-realistic 35mm anamorphic cinema still, ${shot.replace(/-/g, ' ')} framing, ${isSlideshow ? 'editorial studio composition' : idx % 2 === 0 ? 'sweeping orbit tracking shot' : 'dramatic shallow-DOF dolly-in'}: ${expandedSubject}. Scene moment: ${beat.title} — ${beat.narration}. Environment: ${arc.biome.replace('_', ' ')} setting, ${arc.mood.replace('_', ' ')} volumetric rim lighting, ${arc.weather} atmosphere, rich surface micro-textures, natural skin/metal specular highlights, optical bokeh depth, zero embedded text or watermark.`,
     };
   });
 

@@ -11,6 +11,12 @@ import { DEFAULT_PRISMA_MODIFIERS } from './prismaStudioLogic';
 let cachedWoodTexture: THREE.CanvasTexture | null = null;
 let cachedBrickTexture: THREE.CanvasTexture | null = null;
 let cachedGridCanvasTexture: THREE.CanvasTexture | null = null;
+let cachedStudioFloorSet: {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} | null = null;
+let cachedBrushedMetalNormal: THREE.CanvasTexture | null = null;
 
 export function getProceduralWoodTexture(): THREE.CanvasTexture {
   if (cachedWoodTexture) return cachedWoodTexture;
@@ -78,24 +84,136 @@ export function getProceduralBrickTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export function getStudioFloorGridTexture(): THREE.CanvasTexture {
-  if (cachedGridCanvasTexture) return cachedGridCanvasTexture;
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#0B1020';
-  ctx.fillRect(0, 0, 512, 512);
-  ctx.strokeStyle = 'rgba(99, 102, 241, 0.16)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(1, 1, 510, 510);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+export function getProceduralStudioFloorSet(): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  if (cachedStudioFloorSet) return cachedStudioFloorSet;
+  const sz = 512;
+  const albedoCv = document.createElement('canvas');
+  const roughCv = document.createElement('canvas');
+  const bumpCv = document.createElement('canvas');
+  albedoCv.width = roughCv.width = bumpCv.width = sz;
+  albedoCv.height = roughCv.height = bumpCv.height = sz;
+
+  const actx = albedoCv.getContext('2d')!;
+  const rctx = roughCv.getContext('2d')!;
+  const bctx = bumpCv.getContext('2d')!;
+
+  // Radial studio cyclorama spotlight gradient
+  const radA = actx.createRadialGradient(sz * 0.5, sz * 0.5, 24, sz * 0.5, sz * 0.5, sz * 0.5);
+  radA.addColorStop(0, '#1C253B');
+  radA.addColorStop(0.45, '#111827');
+  radA.addColorStop(1, '#070A12');
+  actx.fillStyle = radA;
+  actx.fillRect(0, 0, sz, sz);
+
+  const radR = rctx.createRadialGradient(sz * 0.5, sz * 0.5, 20, sz * 0.5, sz * 0.5, sz * 0.5);
+  radR.addColorStop(0, '#444444'); // glossy center reflection pool
+  radR.addColorStop(0.55, '#787878');
+  radR.addColorStop(1, '#C4C4C4');
+  rctx.fillStyle = radR;
+  rctx.fillRect(0, 0, sz, sz);
+
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, sz, sz);
+
+  // Subtle architectural tile seams + brushed concrete micro-grain
+  let seed = 9187;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 3200; i++) {
+    const x = rand() * sz;
+    const y = rand() * sz;
+    const s = 1 + rand() * 2;
+    const bright = rand() > 0.5;
+    actx.fillStyle = bright ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.06)';
+    actx.fillRect(x, y, s, s);
+    rctx.fillStyle = bright ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
+    rctx.fillRect(x, y, s + 1, s + 1);
+    bctx.fillStyle = bright ? '#888888' : '#767676';
+    bctx.fillRect(x, y, s, s);
+  }
+
+  actx.strokeStyle = 'rgba(99, 102, 241, 0.12)';
+  actx.lineWidth = 1.5;
+  bctx.strokeStyle = '#585858';
+  bctx.lineWidth = 2;
+  const step = sz / 8;
+  for (let p = step; p < sz; p += step) {
+    actx.beginPath();
+    actx.moveTo(p, 0);
+    actx.lineTo(p, sz);
+    actx.stroke();
+    actx.beginPath();
+    actx.moveTo(0, p);
+    actx.lineTo(sz, p);
+    actx.stroke();
+
+    bctx.beginPath();
+    bctx.moveTo(p, 0);
+    bctx.lineTo(p, sz);
+    bctx.stroke();
+    bctx.beginPath();
+    bctx.moveTo(0, p);
+    bctx.lineTo(sz, p);
+    bctx.stroke();
+  }
+
+  const map = new THREE.CanvasTexture(albedoCv);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const roughnessMap = new THREE.CanvasTexture(roughCv);
+  const bumpMap = new THREE.CanvasTexture(bumpCv);
+  [map, roughnessMap, bumpMap].forEach((t) => {
+    t.wrapS = THREE.ClampToEdgeWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    t.anisotropy = 4;
+  });
+
+  cachedStudioFloorSet = { map, roughnessMap, bumpMap };
+  return cachedStudioFloorSet;
+}
+
+export function getProceduralBrushedMetalNormalTexture(): THREE.CanvasTexture {
+  if (cachedBrushedMetalNormal) return cachedBrushedMetalNormal;
+  const sz = 256;
+  const cv = document.createElement('canvas');
+  cv.width = sz;
+  cv.height = sz;
+  const ctx = cv.getContext('2d')!;
+  const img = ctx.createImageData(sz, sz);
+  const d = img.data;
+  let seed = 4049;
+  for (let y = 0; y < sz; y++) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const rowStreak = ((seed >>> 24) - 128) * 0.14;
+    for (let x = 0; x < sz; x++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const micro = ((seed >>> 24) - 128) * 0.08;
+      const idx = (y * sz + x) * 4;
+      d[idx] = Math.max(96, Math.min(160, Math.round(128 + micro)));
+      d[idx + 1] = Math.max(96, Math.min(160, Math.round(128 + rowStreak)));
+      d[idx + 2] = 250;
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(16, 16);
-  cachedGridCanvasTexture = tex;
+  tex.repeat.set(3, 3);
+  tex.anisotropy = 4;
+  cachedBrushedMetalNormal = tex;
   return tex;
+}
+
+export function getStudioFloorGridTexture(): THREE.CanvasTexture {
+  if (cachedGridCanvasTexture) return cachedGridCanvasTexture;
+  cachedGridCanvasTexture = getProceduralStudioFloorSet().map;
+  return cachedGridCanvasTexture;
 }
 
 function subdivideTriangles(geo: THREE.BufferGeometry, levels: number): THREE.BufferGeometry {
