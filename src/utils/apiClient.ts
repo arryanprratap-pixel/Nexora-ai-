@@ -19,6 +19,9 @@ import type {
   HomeworkMode,
   HomeworkSubject,
   ImageGenerationMode,
+  MusicBlueprint,
+  MusicGenre,
+  MusicMood,
   PhotoRemixRecipe,
   ProviderStatus,
   StudioCreationMode,
@@ -469,6 +472,21 @@ export async function synthesizeSpeech(
     return postJson('/api/tts', params, signal);
   }
   return withCreditRefund('tts', () => postJson('/api/tts', params, signal));
+}
+
+export async function generateMusicTrack(params: {
+  prompt: string;
+  genre?: MusicGenre | 'Auto';
+  mood?: MusicMood | 'Auto';
+  bpm?: number | 'Auto';
+  musicalKey?: string | 'Auto';
+  durationSeconds?: number;
+  instrumentalOnly?: boolean;
+  language?: AppLanguage;
+}): Promise<{ blueprint: MusicBlueprint }> {
+  return withCreditRefund('music', () =>
+    postJson('/api/music', withCustomInstructions(params))
+  );
 }
 
 export async function transcribeAudio(params: {

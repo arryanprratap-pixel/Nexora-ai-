@@ -10,6 +10,7 @@ import { EditorStudioView } from './components/EditorStudioView';
 import { HistoryView } from './components/HistoryView';
 import { ImageStudioView } from './components/ImageStudioView';
 import { AiImageProView } from './components/AiImageProView';
+import { MusicGeneratorView } from './components/MusicGeneratorView';
 import { HomeworkHelperView } from './components/HomeworkHelperView';
 import { YoutubeSeoView } from './components/YoutubeSeoView';
 import { CodingAssistantView } from './components/CodingAssistantView';
@@ -729,6 +730,12 @@ export default function App() {
                 });
                 setActiveTool('editor');
               }}
+            />
+          )}
+          {activeTool === 'music' && (
+            <MusicGeneratorView
+              language={settings.language}
+              isUnlimited={Boolean(accountRecord?.isUnlimited)}
             />
           )}
           {activeTool === 'coding' && (

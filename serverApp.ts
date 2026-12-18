@@ -36,11 +36,19 @@ import {
   extendLocalVideoStoryboard,
   synthesizeLocalVideoStoryboard,
 } from './src/utils/localVideoDirector.ts';
+import {
+  composeMusicBlueprint,
+  MUSIC_GENRES,
+  MUSIC_MOODS,
+  sanitizeMusicBlueprint,
+} from './src/utils/musicDirector.ts';
 import type {
   AiProviderId,
   AppLanguage,
   GameCameraView,
   GameTargetEngine,
+  MusicGenre,
+  MusicMood,
   StudioCreationMode,
   StudioScriptFile,
   UniversalProjectState,
@@ -2905,6 +2913,141 @@ app.get('/api/elevenlabs/voices', async (_req, res) => {
     res.json({ configured: true, voices: live });
   } catch {
     res.json({ configured: true, voices: ELEVENLABS_FALLBACK_VOICES });
+  }
+});
+
+// 6c. AI Music Studio Composition Endpoint (Gemini Interactions Director + Local Multi-Stem Fallback)
+app.post('/api/music', async (req, res) => {
+  try {
+    const {
+      prompt = '',
+      genre = 'Auto',
+      mood = 'Auto',
+      bpm = 'Auto',
+      musicalKey = 'Auto',
+      durationSeconds = 30,
+      instrumentalOnly = false,
+      language = 'English',
+      customInstructions = '',
+    } = req.body as {
+      prompt?: string;
+      genre?: MusicGenre | 'Auto';
+      mood?: MusicMood | 'Auto';
+      bpm?: number | 'Auto';
+      musicalKey?: string | 'Auto';
+      durationSeconds?: number;
+      instrumentalOnly?: boolean;
+      language?: AppLanguage;
+      customInstructions?: string;
+    };
+
+    const cleanPrompt = (prompt || '').replace(/\r\n/g, ' ').trim();
+    if (!cleanPrompt) {
+      res.status(400).json({ error: 'Describe the song, mood, instruments, or beat you want to create.' });
+      return;
+    }
+
+    const baseBlueprint = composeMusicBlueprint({
+      prompt: cleanPrompt,
+      genre,
+      mood,
+      bpm,
+      musicalKey,
+      durationSeconds,
+      instrumentalOnly,
+      language,
+    });
+
+    const hasGeminiKey = isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY');
+    if (hasGeminiKey) {
+      try {
+        const ai = getGeminiClient();
+        const cleanCustom = sanitizeCustomInstructions(customInstructions);
+        const sysPrompt = appendCustomInstructions(
+          'You are an award-winning music producer, composer, and lyricist. Output crisp JSON musical direction matching the requested genre, language, and mood without repetitive filler lines.',
+          cleanCustom
+        );
+
+        const interaction = await Promise.race([
+          ai.interactions.create({
+            model: TEXT_MODEL,
+            input: `Compose a song direction for: "${cleanPrompt}".
+Target genre: ${genre === 'Auto' ? baseBlueprint.genre : genre}
+Target mood: ${mood === 'Auto' ? baseBlueprint.mood : mood}
+Duration: ${baseBlueprint.durationSeconds}s
+Instrumental only: ${baseBlueprint.instrumentalOnly ? 'yes' : 'no'}
+Language for lyrics (if vocal): ${language}`,
+            system_instruction: sysPrompt,
+            generation_config: { thinking_level: 'low' },
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                required: ['title', 'genre', 'mood', 'bpm', 'musicalKey', 'chordLabels', 'productionNotes'],
+                properties: {
+                  title: { type: 'string' },
+                  genre: { type: 'string', enum: MUSIC_GENRES },
+                  mood: { type: 'string', enum: MUSIC_MOODS },
+                  bpm: { type: 'integer' },
+                  musicalKey: { type: 'string' },
+                  chordLabels: { type: 'array', items: { type: 'string' } },
+                  lyrics: { type: 'string' },
+                  productionNotes: { type: 'string' },
+                },
+              },
+            },
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Music director timeout')), 8000)
+          ),
+        ]);
+
+        const rawJson = (interaction.output_text || '').trim();
+        if (rawJson) {
+          const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+          const merged = sanitizeMusicBlueprint(
+            {
+              title: typeof parsed.title === 'string' ? parsed.title : undefined,
+              genre:
+                genre === 'Auto' && typeof parsed.genre === 'string'
+                  ? (parsed.genre as MusicGenre)
+                  : baseBlueprint.genre,
+              mood:
+                mood === 'Auto' && typeof parsed.mood === 'string'
+                  ? (parsed.mood as MusicMood)
+                  : baseBlueprint.mood,
+              bpm:
+                bpm === 'Auto' && typeof parsed.bpm === 'number'
+                  ? parsed.bpm
+                  : baseBlueprint.bpm,
+              musicalKey:
+                musicalKey === 'Auto' && typeof parsed.musicalKey === 'string'
+                  ? parsed.musicalKey
+                  : baseBlueprint.musicalKey,
+              chordLabels: Array.isArray(parsed.chordLabels)
+                ? parsed.chordLabels.map((c) => String(c))
+                : undefined,
+              lyrics: typeof parsed.lyrics === 'string' ? parsed.lyrics : undefined,
+              productionNotes:
+                typeof parsed.productionNotes === 'string' ? parsed.productionNotes : undefined,
+              modelLabel: 'Gemini 4 Director + Multi-Stem DSP',
+            },
+            baseBlueprint
+          );
+          res.json({ blueprint: merged });
+          return;
+        }
+      } catch {
+        // Fall through cleanly to local MusicDirector composition
+      }
+    }
+
+    res.json({ blueprint: baseBlueprint });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
   }
 });
 

@@ -9,6 +9,7 @@ import {
   History,
   Image as ImageIcon,
   MessageSquare,
+  Music,
   Search,
   Trash2,
   Volume2,
@@ -56,6 +57,7 @@ const FILTER_TABS: Array<{ id: HistoryCategory; label: string }> = [
   { id: 'published', label: 'GitHub Sites' },
   { id: 'chat', label: 'AI Chats' },
   { id: 'image', label: 'Images' },
+  { id: 'music', label: 'Music' },
   { id: 'coding', label: 'Code' },
   { id: 'tts', label: 'Voice' },
 ];
@@ -70,6 +72,8 @@ function getCategoryIcon(cat: Exclude<HistoryCategory, 'all'>) {
       return Globe;
     case 'image':
       return ImageIcon;
+    case 'music':
+      return Music;
     case 'coding':
       return Code2;
     case 'tts':
@@ -168,6 +172,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       published: 0,
       chat: 0,
       image: 0,
+      music: 0,
       coding: 0,
       tts: 0,
     };
@@ -205,6 +210,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       }
       case 'image':
         onSwitchTool('image');
+        break;
+      case 'music':
+        onSwitchTool('music');
         break;
       case 'coding':
         onSwitchTool('coding');

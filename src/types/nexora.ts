@@ -7,6 +7,7 @@ export type ToolId =
   | 'history'
   | 'image'
   | 'image_pro'
+  | 'music'
   | 'coding'
   | 'homework'
   | 'story'
@@ -85,6 +86,84 @@ export interface TtsClipRecord {
   audioUrl: string;
   mimeType: string;
   createdAt: number;
+}
+
+export type MusicGenre =
+  | 'Lo-Fi Chill'
+  | 'Desi Pop / Bollywood'
+  | 'Synthwave'
+  | 'Cinematic Orchestral'
+  | 'Trap / Hip-Hop'
+  | 'EDM / House'
+  | 'Acoustic Indie'
+  | 'Ambient Meditation';
+
+export type MusicMood =
+  | 'Uplifting'
+  | 'Melancholic'
+  | 'Energetic'
+  | 'Romantic'
+  | 'Dark & Suspense'
+  | 'Peaceful'
+  | 'Heroic';
+
+export type MusicScale = 'major' | 'minor' | 'dorian' | 'pentatonic' | 'harmonicMinor';
+
+export type MusicDrumPattern =
+  | 'boom_bap'
+  | 'desi_dholak'
+  | 'synthwave'
+  | 'orchestral'
+  | 'trap_808'
+  | 'four_on_floor'
+  | 'acoustic'
+  | 'ambient';
+
+export type MusicLeadVoice = 'piano' | 'synth' | 'pluck' | 'sitar' | 'bells' | 'strings';
+
+export interface MusicSectionPlan {
+  name: 'Intro' | 'Verse' | 'Chorus' | 'Bridge' | 'Outro';
+  bars: number;
+  energy: number;
+  layers: Array<'drums' | 'bass' | 'chords' | 'melody'>;
+}
+
+export interface MusicBlueprint {
+  id: string;
+  title: string;
+  prompt: string;
+  genre: MusicGenre;
+  mood: MusicMood;
+  bpm: number;
+  musicalKey: string;
+  scale: MusicScale;
+  chords: number[][];
+  chordLabels: string[];
+  motifOffsets: number[];
+  bassRootOffsets: number[];
+  drumPattern: MusicDrumPattern;
+  leadVoice: MusicLeadVoice;
+  sections: MusicSectionPlan[];
+  durationSeconds: number;
+  instrumentalOnly: boolean;
+  lyrics: string;
+  productionNotes: string;
+  palette: [string, string];
+  modelLabel: string;
+  createdAt: number;
+}
+
+export interface MusicStemGains {
+  drums: number;
+  bass: number;
+  chords: number;
+  melody: number;
+}
+
+export interface GeneratedMusicTrack extends MusicBlueprint {
+  audioUrl?: string;
+  mimeType: string;
+  durationActual: number;
 }
 
 export type AiProviderId =

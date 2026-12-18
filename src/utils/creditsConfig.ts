@@ -8,6 +8,7 @@ export const STARTER_CREDIT_TENTHS = 150; // 15.0 starter credits
 export const CHAT_COST_TENTHS = 1; // 0.1 credit per chat/text AI request -> 10 credits = 100 chats
 export const APP_GEN_COST_TENTHS = 50; // 5.0 credits per app/game/website generation or upgrade
 export const IMAGE_GEN_COST_TENTHS = 20; // 2.0 credits per AI Image Generator run
+export const MUSIC_GEN_COST_TENTHS = 20; // 2.0 credits per AI Music Generator track
 export const AI_IMAGE_PRO_COST_TENTHS = 50; // 5.0 credits per AI Image Studio Pro generation
 export const VIDEO_BASE_DURATION_SECONDS = 30;
 export const VIDEO_GEN_COST_TENTHS = 150; // 15.0 credits per 30s AI video generation (0.5 cr/sec)
@@ -105,6 +106,9 @@ export function getToolCreditCostTenths(
   }
   if (tool === 'image') {
     return IMAGE_GEN_COST_TENTHS;
+  }
+  if (tool === 'music') {
+    return MUSIC_GEN_COST_TENTHS;
   }
   // Chat + Coding snippets + Homework + Story + YouTube + Translator + Summarizer + TTS + Voice + Brainstorming
   return CHAT_COST_TENTHS;

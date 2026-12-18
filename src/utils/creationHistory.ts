@@ -3,6 +3,7 @@ import type {
   GameTargetEngine,
   GeneratedArtwork,
   GeneratedGameProject,
+  GeneratedMusicTrack,
   PublishedGithubSite,
   SavedCodingProject,
   StudioCreationMode,
@@ -15,6 +16,7 @@ export const STORAGE_KEYS = {
   games: 'nexora_games_v1',
   videos: 'nexora_videos_v1',
   images: 'nexora_images_v1',
+  music: 'nexora_music_v1',
   coding: 'nexora_coding_v1',
   tts: 'nexora_tts_v1',
   published: 'nexora_published_sites_v1',
@@ -26,6 +28,7 @@ export type HistoryCategory =
   | 'video'
   | 'chat'
   | 'image'
+  | 'music'
   | 'coding'
   | 'tts'
   | 'published';
@@ -44,6 +47,7 @@ export interface UnifiedHistoryItem {
     | VideoStoryboard
     | ChatSession
     | GeneratedArtwork
+    | GeneratedMusicTrack
     | SavedCodingProject
     | TtsClipRecord
     | PublishedGithubSite;
@@ -54,6 +58,7 @@ export interface HistoryRawStores {
   games?: GeneratedGameProject[];
   videos?: VideoStoryboard[];
   images?: GeneratedArtwork[];
+  music?: GeneratedMusicTrack[];
   coding?: SavedCodingProject[];
   tts?: TtsClipRecord[];
   published?: PublishedGithubSite[];
@@ -156,6 +161,19 @@ export function buildUnifiedHistory(stores: HistoryRawStores): UnifiedHistoryIte
     });
   }
 
+  for (const m of stores.music || []) {
+    if (!m || !m.id) continue;
+    items.push({
+      id: `hist_mus_${m.id}`,
+      rawId: m.id,
+      category: 'music',
+      title: m.title || 'AI Music Track',
+      subtitle: `${m.genre} · ${m.bpm} BPM · ${m.durationSeconds}s`,
+      timestamp: m.createdAt || 0,
+      payload: m,
+    });
+  }
+
   for (const t of stores.tts || []) {
     if (!t || !t.id) continue;
     items.push({
@@ -228,10 +246,22 @@ export function loadAllHistoryStores(): HistoryRawStores {
     games: safeReadArray<GeneratedGameProject>(STORAGE_KEYS.games),
     videos: safeReadArray<VideoStoryboard>(STORAGE_KEYS.videos),
     images: safeReadArray<GeneratedArtwork>(STORAGE_KEYS.images),
+    music: safeReadArray<GeneratedMusicTrack>(STORAGE_KEYS.music),
     coding: safeReadArray<SavedCodingProject>(STORAGE_KEYS.coding),
     tts: safeReadArray<TtsClipRecord>(STORAGE_KEYS.tts),
     published: safeReadArray<PublishedGithubSite>(STORAGE_KEYS.published),
   };
+}
+
+export function saveMusicToHistory(track: GeneratedMusicTrack): void {
+  const compact: GeneratedMusicTrack = {
+    ...track,
+    audioUrl: undefined,
+  };
+  const existing = safeReadArray<GeneratedMusicTrack>(STORAGE_KEYS.music).filter(
+    (m) => m.id !== track.id
+  );
+  safeWriteArray(STORAGE_KEYS.music, [compact, ...existing], 12);
 }
 
 export function saveVideoToHistory(board: VideoStoryboard): void {
@@ -286,6 +316,7 @@ export function deleteHistoryEntry(category: Exclude<HistoryCategory, 'all'>, ra
     game: STORAGE_KEYS.games,
     video: STORAGE_KEYS.videos,
     image: STORAGE_KEYS.images,
+    music: STORAGE_KEYS.music,
     coding: STORAGE_KEYS.coding,
     tts: STORAGE_KEYS.tts,
     published: STORAGE_KEYS.published,

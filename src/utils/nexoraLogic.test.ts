@@ -105,6 +105,14 @@ import {
   splitHtmlIntoModularFiles,
 } from './projectFileTree';
 import {
+  composeMusicBlueprint,
+  sanitizeMusicBlueprint,
+} from './musicDirector';
+import {
+  renderMusicStems,
+  mixMusicStemsToWavBytes,
+} from './musicSynthEngine';
+import {
   FREE_AI_TOOLS,
   getFreeAiToolsByCategory,
 } from './freeAiTools';
@@ -3953,6 +3961,107 @@ test('ultra-realistic upgrade checks: Hinglish video photography prompts, 3D all
     difficulty: 'Balanced',
   });
   assert.ok(game2d.html.includes('headGlow') && game2d.html.includes('flameGrad'));
+});
+
+test('AI Music Generator: credit cost, blueprint inference, stereo WAV stem mixer, and /api/music + credit deduction', async () => {
+  // 1. Credit cost is 2.0 Cr (20 tenths)
+  assert.equal(getToolCreditCostTenths('music'), 20);
+
+  // 2. Prompt-aware genre inference & Hindi/Hinglish lyric adaptation
+  const desiTrack = composeMusicBlueprint({
+    prompt: 'Bollywood dholak dil romantic sunset groove',
+    language: 'Hinglish',
+    durationSeconds: 15,
+  });
+  assert.equal(desiTrack.genre, 'Desi Pop / Bollywood');
+  assert.ok(desiTrack.lyrics.includes('Dil') || desiTrack.lyrics.includes('Ishq') || desiTrack.lyrics.includes('Verse'));
+  assert.ok(desiTrack.sections.length >= 3);
+
+  const synthTrack = composeMusicBlueprint({
+    prompt: 'Neon midnight retro synthwave cyberpunk highway drive',
+    durationSeconds: 15,
+  });
+  assert.equal(synthTrack.genre, 'Synthwave');
+  assert.equal(synthTrack.drumPattern, 'synthwave');
+
+  const sanitized = sanitizeMusicBlueprint(
+    { title: '  Neon Drift  ', bpm: 999 },
+    synthTrack
+  );
+  assert.equal(sanitized.title, 'Neon Drift');
+  assert.equal(sanitized.bpm, 172);
+
+  // 3. Multi-stem PCM synthesis & live mixer muting
+  const stems = renderMusicStems(desiTrack);
+  assert.ok(stems.numSamples > 44100 * 10);
+
+  const fullMix = mixMusicStemsToWavBytes(stems, { drums: 1, bass: 1, chords: 1, melody: 1 });
+  assert.equal(String.fromCharCode(...fullMix.wavBytes.slice(0, 4)), 'RIFF');
+  assert.equal(String.fromCharCode(...fullMix.wavBytes.slice(8, 12)), 'WAVE');
+  assert.equal(fullMix.waveformPeaks.length, 64);
+  assert.ok(fullMix.waveformPeaks.some((p) => p > 0.05));
+
+  const mutedDrumsMix = mixMusicStemsToWavBytes(stems, { drums: 0, bass: 1, chords: 1, melody: 1 });
+  assert.notDeepEqual(fullMix.waveformPeaks, mutedDrumsMix.waveformPeaks);
+
+  // 4. Server /api/music endpoint + credit consumption
+  const server = http.createServer(serverApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const emptyRes = await fetch(`${baseUrl}/api/music`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '   ' }),
+    });
+    assert.equal(emptyRes.status, 400);
+
+    const genRes = await fetch(`${baseUrl}/api/music`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Chill rainy night lo-fi hip hop study beats with Rhodes piano',
+        genre: 'Lo-Fi Chill',
+        durationSeconds: 15,
+        instrumentalOnly: false,
+      }),
+    });
+    assert.equal(genRes.status, 200);
+    const body = (await genRes.json()) as {
+      blueprint: { title: string; genre: string; bpm: number; sections: unknown[]; chordLabels: string[] };
+    };
+    assert.ok(body.blueprint.title.length > 0);
+    assert.equal(body.blueprint.genre, 'Lo-Fi Chill');
+    assert.ok(body.blueprint.bpm >= 58 && body.blueprint.bpm <= 172);
+    assert.ok(body.blueprint.sections.length >= 2);
+    assert.ok(body.blueprint.chordLabels.length >= 2);
+
+    // 5. Credit deduction for 'music' consumes 20 tenths (15.0 -> 13.0 Cr)
+    const uid = `u_music_${Date.now()}`;
+    const syncRes = await fetch(`${baseUrl}/api/account/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, email: `${uid}@example.com`, displayName: 'Music Tester' }),
+    });
+    assert.equal(syncRes.status, 200);
+    const syncData = (await syncRes.json()) as { account: { creditTenths: number }; ledgerToken: string };
+    assert.equal(syncData.account.creditTenths, 150);
+
+    const consumeRes = await fetch(`${baseUrl}/api/credits/consume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, tool: 'music', ledgerToken: syncData.ledgerToken }),
+    });
+    assert.equal(consumeRes.status, 200);
+    const consumeData = (await consumeRes.json()) as { account: { creditTenths: number }; deductedTenths: number };
+    assert.equal(consumeData.deductedTenths, 20);
+    assert.equal(consumeData.account.creditTenths, 130);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 
