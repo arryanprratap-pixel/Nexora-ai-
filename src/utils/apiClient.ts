@@ -6,6 +6,9 @@ import {
 import type {
   AiProviderId,
   AppLanguage,
+  BookCoverTheme,
+  BookFormatMode,
+  BookGenre,
   BrainstormResult,
   ChatMessage,
   CodingLanguage,
@@ -16,12 +19,15 @@ import type {
   GameSpeedMode,
   GameTargetEngine,
   GameVisualAtmosphere,
+  GeneratedBookProject,
   HomeworkMode,
   HomeworkSubject,
   ImageGenerationMode,
   MusicBlueprint,
   MusicGenre,
   MusicMood,
+  PaperbackPaperType,
+  PaperbackTrimSize,
   PhotoRemixRecipe,
   ProviderStatus,
   StudioCreationMode,
@@ -487,6 +493,33 @@ export async function generateMusicTrack(params: {
   return withCreditRefund('music', () =>
     postJson('/api/music', withCustomInstructions(params))
   );
+}
+
+export async function generateKindleBook(params: {
+  prompt: string;
+  formatMode?: BookFormatMode;
+  genre?: BookGenre | 'Auto';
+  language?: AppLanguage;
+  targetPages?: number;
+  targetChapters?: number;
+  penName?: string;
+  trimSize?: PaperbackTrimSize;
+  paperType?: PaperbackPaperType;
+  coverTheme?: BookCoverTheme;
+  primaryMarketplace?: 'Amazon.com' | 'Amazon.in' | 'Amazon.co.uk';
+}): Promise<{ book: GeneratedBookProject }> {
+  return withCreditRefund('ebook', () =>
+    postJson('/api/ebook', withCustomInstructions(params))
+  );
+}
+
+export async function generateEbookCoverArt(params: {
+  prompt: string;
+  title: string;
+  theme: BookCoverTheme;
+  seed?: number;
+}): Promise<{ coverArtUrl: string; providerLabel: string }> {
+  return postJson('/api/ebook/cover', params);
 }
 
 export async function transcribeAudio(params: {

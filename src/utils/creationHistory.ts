@@ -2,6 +2,7 @@ import type {
   ChatSession,
   GameTargetEngine,
   GeneratedArtwork,
+  GeneratedBookProject,
   GeneratedGameProject,
   GeneratedMusicTrack,
   PublishedGithubSite,
@@ -17,6 +18,7 @@ export const STORAGE_KEYS = {
   videos: 'nexora_videos_v1',
   images: 'nexora_images_v1',
   music: 'nexora_music_v1',
+  ebooks: 'nexora_ebooks_v1',
   coding: 'nexora_coding_v1',
   tts: 'nexora_tts_v1',
   published: 'nexora_published_sites_v1',
@@ -29,6 +31,7 @@ export type HistoryCategory =
   | 'chat'
   | 'image'
   | 'music'
+  | 'ebook'
   | 'coding'
   | 'tts'
   | 'published';
@@ -48,6 +51,7 @@ export interface UnifiedHistoryItem {
     | ChatSession
     | GeneratedArtwork
     | GeneratedMusicTrack
+    | GeneratedBookProject
     | SavedCodingProject
     | TtsClipRecord
     | PublishedGithubSite;
@@ -59,6 +63,7 @@ export interface HistoryRawStores {
   videos?: VideoStoryboard[];
   images?: GeneratedArtwork[];
   music?: GeneratedMusicTrack[];
+  ebooks?: GeneratedBookProject[];
   coding?: SavedCodingProject[];
   tts?: TtsClipRecord[];
   published?: PublishedGithubSite[];
@@ -174,6 +179,19 @@ export function buildUnifiedHistory(stores: HistoryRawStores): UnifiedHistoryIte
     });
   }
 
+  for (const b of stores.ebooks || []) {
+    if (!b || !b.id) continue;
+    items.push({
+      id: `hist_ebook_${b.id}`,
+      rawId: b.id,
+      category: 'ebook',
+      title: b.kdp?.title || 'Kindle Book',
+      subtitle: `${b.genre} · ${b.chapters?.length || 0} chapters · KDP ${b.kdp?.trimSize || '6x9'}`,
+      timestamp: b.updatedAt || b.createdAt || 0,
+      payload: b,
+    });
+  }
+
   for (const t of stores.tts || []) {
     if (!t || !t.id) continue;
     items.push({
@@ -247,6 +265,7 @@ export function loadAllHistoryStores(): HistoryRawStores {
     videos: safeReadArray<VideoStoryboard>(STORAGE_KEYS.videos),
     images: safeReadArray<GeneratedArtwork>(STORAGE_KEYS.images),
     music: safeReadArray<GeneratedMusicTrack>(STORAGE_KEYS.music),
+    ebooks: safeReadArray<GeneratedBookProject>(STORAGE_KEYS.ebooks),
     coding: safeReadArray<SavedCodingProject>(STORAGE_KEYS.coding),
     tts: safeReadArray<TtsClipRecord>(STORAGE_KEYS.tts),
     published: safeReadArray<PublishedGithubSite>(STORAGE_KEYS.published),
@@ -262,6 +281,24 @@ export function saveMusicToHistory(track: GeneratedMusicTrack): void {
     (m) => m.id !== track.id
   );
   safeWriteArray(STORAGE_KEYS.music, [compact, ...existing], 12);
+}
+
+export function saveEbookToHistory(book: GeneratedBookProject): void {
+  const compact: GeneratedBookProject = {
+    ...book,
+    renderedPaperbackWrapDataUrl:
+      book.renderedPaperbackWrapDataUrl && book.renderedPaperbackWrapDataUrl.length > 200000
+        ? undefined
+        : book.renderedPaperbackWrapDataUrl,
+    renderedEbookCoverDataUrl:
+      book.renderedEbookCoverDataUrl && book.renderedEbookCoverDataUrl.length > 200000
+        ? undefined
+        : book.renderedEbookCoverDataUrl,
+  };
+  const existing = safeReadArray<GeneratedBookProject>(STORAGE_KEYS.ebooks).filter(
+    (b) => b.id !== book.id
+  );
+  safeWriteArray(STORAGE_KEYS.ebooks, [compact, ...existing], 10);
 }
 
 export function saveVideoToHistory(board: VideoStoryboard): void {
@@ -317,6 +354,7 @@ export function deleteHistoryEntry(category: Exclude<HistoryCategory, 'all'>, ra
     video: STORAGE_KEYS.videos,
     image: STORAGE_KEYS.images,
     music: STORAGE_KEYS.music,
+    ebook: STORAGE_KEYS.ebooks,
     coding: STORAGE_KEYS.coding,
     tts: STORAGE_KEYS.tts,
     published: STORAGE_KEYS.published,

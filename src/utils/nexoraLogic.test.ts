@@ -113,6 +113,18 @@ import {
   mixMusicStemsToWavBytes,
 } from './musicSynthEngine';
 import {
+  computeKdpPaperbackDimensions,
+  computeTargetBookStructure,
+  inferBookGenreFromPrompt,
+  synthesizeLocalBookManuscript,
+} from './ebookBuilder';
+import {
+  buildBookDocxBytes,
+  buildBookInteriorPdfBytes,
+  buildEpubBytes,
+  buildKdpCopySheetText,
+} from './ebookExporters';
+import {
   FREE_AI_TOOLS,
   getFreeAiToolsByCategory,
 } from './freeAiTools';
@@ -4059,6 +4071,173 @@ test('AI Music Generator: credit cost, blueprint inference, stereo WAV stem mixe
     const consumeData = (await consumeRes.json()) as { account: { creditTenths: number }; deductedTenths: number };
     assert.equal(consumeData.deductedTenths, 20);
     assert.equal(consumeData.account.creditTenths, 130);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Kindle & Book Studio: targetPages math, deep prose without template loops, PDF page matching, EPUB/DOCX, /api/ebook, and credit deduction', async () => {
+  // 1. Credit pricing is 3.0 Cr (30 tenths)
+  assert.equal(getToolCreditCostTenths('ebook'), 30);
+
+  // 2. Target page count -> word count -> auto chapter structure math (250-300 words/page)
+  const plan50 = computeTargetBookStructure(50, '5x8');
+  assert.equal(plan50.wordsPerPage, 250);
+  assert.equal(plan50.targetWordCount, 12500);
+  assert.equal(plan50.autoChapterCount, 10);
+
+  const plan100 = computeTargetBookStructure(100, '6x9');
+  assert.equal(plan100.wordsPerPage, 275);
+  assert.equal(plan100.targetWordCount, 27500);
+  assert.equal(plan100.autoChapterCount, 16);
+
+  // 3. KDP Paperback dimensions & genre inference
+  assert.equal(inferBookGenreFromPrompt('Cyberpunk detective thriller in Neo Tokyo'), 'Sci-Fi & Cyberpunk');
+  const kdpDims = computeKdpPaperbackDimensions(25000, '6x9', 'cream', true);
+  assert.ok(kdpDims.estimatedPageCount >= 90);
+  assert.ok(kdpDims.spineWidthInches > 0.2);
+  assert.ok(kdpDims.coverWrapWidthInches > 12.25);
+  assert.equal(kdpDims.coverWrapHeightInches, 9.25);
+
+  // 4. Fiction book generated for targetPages=50 uses literary title (not "Blueprint"), rich non-looping sections, and accurate PDF length
+  const fictionBook = synthesizeLocalBookManuscript({
+    prompt: 'Fast-paced cyberpunk detective thriller set in Neo-Mumbai 2094 where a memory archivist uncovers a corporate skyline conspiracy',
+    genre: 'Sci-Fi & Cyberpunk',
+    targetPages: 50,
+    penName: 'A. R. Sterling',
+    trimSize: '6x9',
+    paperType: 'cream',
+    language: 'English',
+  });
+  assert.equal(fictionBook.targetPages, 50);
+  assert.ok(!fictionBook.kdp.title.includes('Blueprint'));
+  assert.ok(!fictionBook.kdp.subtitle.includes('Cyberpunk Detective Cyberpunk'));
+  assert.equal(fictionBook.chapters.length, 10);
+  const totalFictionWords = fictionBook.chapters.reduce((s, c) => s + c.wordCount, 0);
+  assert.ok(totalFictionWords >= 11500, `Expected >= 11,500 words for 50 pages, got ${totalFictionWords}`);
+  // Never paste raw prompt verbatim inside chapter prose or emit repetitive Beat counters
+  assert.ok(!fictionBook.chapters[0].content.includes('Fast-paced cyberpunk detective thriller set in Neo-Mumbai'));
+  assert.ok(!fictionBook.chapters[0].content.includes('(Beat '));
+  // Every chapter uses unique structured subsections with zero duplicate headings
+  for (const ch of fictionBook.chapters) {
+    const headings = ch.content.split('\n').filter((line) => line.startsWith('## '));
+    assert.ok(headings.length >= 4);
+    assert.equal(new Set(headings).size, headings.length, `Duplicate heading inside Chapter ${ch.number}`);
+  }
+  assert.notEqual(fictionBook.chapters[0].content, fictionBook.chapters[1].content);
+
+  // Verify KDP metadata fields are completely populated
+  assert.equal(fictionBook.kdp.keywords.length, 7);
+  assert.ok(fictionBook.kdp.keywords.every((kw) => kw.length > 0 && kw.length <= 50));
+  assert.equal(fictionBook.kdp.bisacCategories.length, 2);
+  assert.ok(fictionBook.kdp.descriptionHtml.includes('<ul>'));
+  assert.ok(fictionBook.kdp.seriesName.length > 0);
+
+  // Verify EPUB 3 ZIP structure (PK header + uncompressed mimetype first)
+  const epubBytes = buildEpubBytes(fictionBook);
+  assert.equal(String.fromCharCode(epubBytes[0], epubBytes[1]), 'PK');
+  const epubText = Buffer.from(epubBytes).toString('latin1');
+  assert.ok(epubText.includes('mimetypeapplication/epub+zip'));
+  assert.ok(epubText.includes('OEBPS/content.opf'));
+  assert.ok(epubText.includes('OEBPS/chapter-1.xhtml'));
+
+  // Verify Print Interior PDF binary header, EOF, and real multi-page pagination matching ~50 pages
+  const pdfBytes = buildBookInteriorPdfBytes(fictionBook);
+  const pdfStr = Buffer.from(pdfBytes).toString('latin1');
+  assert.ok(pdfStr.startsWith('%PDF-1.4'));
+  assert.ok(pdfStr.includes('%%EOF'));
+  const pdfCountMatch = pdfStr.match(/\/Type \/Pages \/Kids \[[^\]]+\] \/Count (\d+)/);
+  assert.ok(pdfCountMatch);
+  const renderedPdfPages = Number(pdfCountMatch[1]);
+  assert.ok(renderedPdfPages >= 40 && renderedPdfPages <= 70, `Expected ~50 PDF pages, got ${renderedPdfPages}`);
+
+  // Verify DOCX OpenXML archive
+  const docxBytes = buildBookDocxBytes(fictionBook);
+  assert.equal(String.fromCharCode(docxBytes[0], docxBytes[1]), 'PK');
+  assert.ok(Buffer.from(docxBytes).toString('latin1').includes('word/document.xml'));
+
+  // Verify KDP copy sheet includes everything except Pricing & AI disclosure
+  const sheet = buildKdpCopySheetText(fictionBook);
+  assert.ok(sheet.includes(fictionBook.kdp.title));
+  assert.ok(sheet.includes('7 BACKEND SEARCH KEYWORDS'));
+  assert.ok(sheet.includes('AI-Generated / AI-Assisted Content Declaration'));
+  assert.ok(sheet.includes('Pricing & Royalties'));
+
+  // 5. Server endpoints (/api/ebook with targetPages, /api/ebook/cover) + credit consumption
+  const server = http.createServer(serverApp);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const emptyRes = await fetch(`${baseUrl}/api/ebook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: '  ' }),
+    });
+    assert.equal(emptyRes.status, 400);
+
+    const bookRes = await fetch(`${baseUrl}/api/ebook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Cyberpunk city mystery about lost timekeepers',
+        genre: 'Sci-Fi & Cyberpunk',
+        targetPages: 50,
+        penName: 'N. K. Rao',
+      }),
+    });
+    assert.equal(bookRes.status, 200);
+    const bookData = (await bookRes.json()) as {
+      book: {
+        targetPages: number;
+        chapters: Array<{ wordCount: number }>;
+        kdp: { title: string; keywords: string[]; bisacCategories: string[]; estimatedPageCount: number };
+      };
+    };
+    assert.equal(bookData.book.targetPages, 50);
+    assert.ok(bookData.book.kdp.title.length > 0);
+    assert.ok(bookData.book.chapters.length >= 6);
+    assert.equal(bookData.book.kdp.keywords.length, 7);
+    assert.equal(bookData.book.kdp.bisacCategories.length, 2);
+    assert.ok(bookData.book.kdp.estimatedPageCount >= 40);
+
+    const coverRes = await fetch(`${baseUrl}/api/ebook/cover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Glowing neon clocktower over rainy skyline',
+        title: 'Echoes of Neo Chronos',
+        theme: 'Cyberpunk Neon',
+        seed: 777,
+      }),
+    });
+    assert.equal(coverRes.status, 200);
+    const coverData = (await coverRes.json()) as { coverArtUrl: string };
+    assert.ok(
+      coverData.coverArtUrl.startsWith('data:image/') ||
+        coverData.coverArtUrl.startsWith('https://')
+    );
+
+    const uid = `u_ebook_${Date.now()}`;
+    const syncRes = await fetch(`${baseUrl}/api/account/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, email: `${uid}@example.com`, displayName: 'Book Author' }),
+    });
+    const syncData = (await syncRes.json()) as { account: { creditTenths: number }; ledgerToken: string };
+    assert.equal(syncData.account.creditTenths, 150);
+
+    const consumeRes = await fetch(`${baseUrl}/api/credits/consume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid, tool: 'ebook', ledgerToken: syncData.ledgerToken }),
+    });
+    assert.equal(consumeRes.status, 200);
+    const consumeData = (await consumeRes.json()) as { account: { creditTenths: number }; deductedTenths: number };
+    assert.equal(consumeData.deductedTenths, 30);
+    assert.equal(consumeData.account.creditTenths, 120);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

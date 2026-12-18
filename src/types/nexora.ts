@@ -8,6 +8,7 @@ export type ToolId =
   | 'image'
   | 'image_pro'
   | 'music'
+  | 'ebook'
   | 'coding'
   | 'homework'
   | 'story'
@@ -164,6 +165,102 @@ export interface GeneratedMusicTrack extends MusicBlueprint {
   audioUrl?: string;
   mimeType: string;
   durationActual: number;
+}
+
+export type BookFormatMode = 'ebook_and_paperback' | 'kindle_ebook' | 'paperback';
+
+export type BookGenre =
+  | 'Self-Help & Mindset'
+  | 'Business & Entrepreneurship'
+  | 'Sci-Fi & Cyberpunk'
+  | 'Fantasy & Adventure'
+  | 'Romance & Drama'
+  | 'Thriller & Mystery'
+  | 'Biography & Memoir'
+  | 'Children & Illustrated'
+  | 'Academic & Study Guide'
+  | 'Poetry & Literature';
+
+export type PaperbackTrimSize = '5x8' | '5.5x8.5' | '6x9' | '8.5x11';
+
+export type PaperbackPaperType = 'white' | 'cream' | 'color';
+
+export type BookCoverTheme =
+  | 'Editorial Noir'
+  | 'Minimalist Serif'
+  | 'Golden Horizon'
+  | 'Cyberpunk Neon'
+  | 'Botanical Sage'
+  | 'Royal Crimson';
+
+export interface BookChapter {
+  id: string;
+  number: number;
+  title: string;
+  summary: string;
+  content: string;
+  wordCount: number;
+}
+
+export interface BookTitleIdea {
+  title: string;
+  subtitle: string;
+  hook: string;
+}
+
+export interface KdpMetadata {
+  language: string;
+  title: string;
+  subtitle: string;
+  seriesName: string;
+  seriesNumber: string;
+  editionNumber: string;
+  authorFirstName: string;
+  authorLastName: string;
+  penName: string;
+  descriptionHtml: string;
+  descriptionPlain: string;
+  keywords: string[];
+  bisacCategories: string[];
+  readingAgeMin: string;
+  readingAgeMax: string;
+  primaryMarketplace: 'Amazon.com' | 'Amazon.in' | 'Amazon.co.uk';
+  publishingRights: 'own_copyright' | 'public_domain';
+  adultContent: boolean;
+  trimSize: PaperbackTrimSize;
+  paperType: PaperbackPaperType;
+  bleed: boolean;
+  estimatedPageCount: number;
+  spineWidthInches: number;
+  coverWrapWidthInches: number;
+  coverWrapHeightInches: number;
+}
+
+export interface GeneratedBookProject {
+  id: string;
+  prompt: string;
+  formatMode: BookFormatMode;
+  genre: BookGenre;
+  language: AppLanguage;
+  targetPages: number;
+  targetWordCount: number;
+  targetChapters?: number;
+  coverTheme: BookCoverTheme;
+  coverArtPrompt: string;
+  coverArtUrl?: string;
+  renderedEbookCoverDataUrl?: string;
+  renderedPaperbackWrapDataUrl?: string;
+  titleIdeas: BookTitleIdea[];
+  dedication: string;
+  foreword: string;
+  chapters: BookChapter[];
+  epilogue: string;
+  aboutAuthor: string;
+  kdp: KdpMetadata;
+  publishChecklist?: Record<string, boolean>;
+  modelLabel: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export type AiProviderId =

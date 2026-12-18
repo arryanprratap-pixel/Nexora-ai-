@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
+  BookMarked,
   Code2,
   Copy,
   Film,
@@ -58,6 +59,7 @@ const FILTER_TABS: Array<{ id: HistoryCategory; label: string }> = [
   { id: 'chat', label: 'AI Chats' },
   { id: 'image', label: 'Images' },
   { id: 'music', label: 'Music' },
+  { id: 'ebook', label: 'Books & KDP' },
   { id: 'coding', label: 'Code' },
   { id: 'tts', label: 'Voice' },
 ];
@@ -74,6 +76,8 @@ function getCategoryIcon(cat: Exclude<HistoryCategory, 'all'>) {
       return ImageIcon;
     case 'music':
       return Music;
+    case 'ebook':
+      return BookMarked;
     case 'coding':
       return Code2;
     case 'tts':
@@ -173,6 +177,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       chat: 0,
       image: 0,
       music: 0,
+      ebook: 0,
       coding: 0,
       tts: 0,
     };
@@ -213,6 +218,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         break;
       case 'music':
         onSwitchTool('music');
+        break;
+      case 'ebook':
+        onSwitchTool('ebook');
         break;
       case 'coding':
         onSwitchTool('coding');

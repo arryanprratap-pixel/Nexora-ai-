@@ -14248,6 +14248,7 @@ var CHAT_COST_TENTHS = 1;
 var APP_GEN_COST_TENTHS = 50;
 var IMAGE_GEN_COST_TENTHS = 20;
 var MUSIC_GEN_COST_TENTHS = 20;
+var EBOOK_GEN_COST_TENTHS = 30;
 var AI_IMAGE_PRO_COST_TENTHS = 50;
 var VIDEO_BASE_DURATION_SECONDS = 30;
 var VIDEO_GEN_COST_TENTHS = 150;
@@ -14291,6 +14292,9 @@ function getToolCreditCostTenths(tool, options) {
   }
   if (tool === "music") {
     return MUSIC_GEN_COST_TENTHS;
+  }
+  if (tool === "ebook") {
+    return EBOOK_GEN_COST_TENTHS;
   }
   return CHAT_COST_TENTHS;
 }
@@ -17580,6 +17584,1186 @@ function sanitizeMusicBlueprint(partial, fallback) {
   };
 }
 
+// src/utils/ebookBuilder.ts
+var BOOK_GENRES = [
+  "Self-Help & Mindset",
+  "Business & Entrepreneurship",
+  "Sci-Fi & Cyberpunk",
+  "Fantasy & Adventure",
+  "Romance & Drama",
+  "Thriller & Mystery",
+  "Biography & Memoir",
+  "Children & Illustrated",
+  "Academic & Study Guide",
+  "Poetry & Literature"
+];
+var PAPERBACK_TRIM_SIZES = [
+  { id: "5x8", label: '5" \xD7 8" (Pocket Fiction)', widthIn: 5, heightIn: 8, wordsPerPage: 250, note: "Novels, poetry, pocket editions" },
+  { id: "5.5x8.5", label: '5.5" \xD7 8.5" (Digest Trade)', widthIn: 5.5, heightIn: 8.5, wordsPerPage: 265, note: "Memoirs, fiction & study series" },
+  { id: "6x9", label: '6" \xD7 9" (KDP Standard Trade)', widthIn: 6, heightIn: 9, wordsPerPage: 275, note: "Most popular Kindle & Paperback" },
+  { id: "8.5x11", label: '8.5" \xD7 11" (Workbook / Guide)', widthIn: 8.5, heightIn: 11, wordsPerPage: 300, note: "Textbooks, guides, workbooks" }
+];
+var PAPERBACK_PAPER_TYPES = [
+  { id: "cream", label: "Cream Paper (Fiction & Self-Help)", caliperIn: 25e-4 },
+  { id: "white", label: "White Paper (Business & Guides)", caliperIn: 2252e-6 },
+  { id: "color", label: "Standard Color Interior", caliperIn: 2347e-6 }
+];
+function getTrimDimensionsInches(trimSize) {
+  const found = PAPERBACK_TRIM_SIZES.find((t) => t.id === trimSize);
+  return found ? { widthIn: found.widthIn, heightIn: found.heightIn } : { widthIn: 6, heightIn: 9 };
+}
+function getWordsPerPageForTrim(trimSize) {
+  const found = PAPERBACK_TRIM_SIZES.find((t) => t.id === trimSize);
+  return found ? found.wordsPerPage : 275;
+}
+function computeTargetBookStructure(targetPages, trimSize) {
+  const safePages = Math.max(10, Math.min(600, Math.round(Number(targetPages) || 100)));
+  const wordsPerPage = getWordsPerPageForTrim(trimSize);
+  const targetWordCount = Math.round(safePages * wordsPerPage);
+  let autoChapterCount = 10;
+  if (safePages <= 22) autoChapterCount = 4;
+  else if (safePages <= 36) autoChapterCount = 6;
+  else if (safePages <= 58) autoChapterCount = 10;
+  else if (safePages <= 90) autoChapterCount = 12;
+  else if (safePages <= 130) autoChapterCount = 16;
+  else if (safePages <= 185) autoChapterCount = 20;
+  else autoChapterCount = 24;
+  const bodyWords = Math.max(1800, targetWordCount - 320);
+  const wordsPerChapter = Math.max(350, Math.round(bodyWords / autoChapterCount));
+  return {
+    targetPages: safePages,
+    wordsPerPage,
+    targetWordCount,
+    autoChapterCount,
+    wordsPerChapter
+  };
+}
+function computeKdpPaperbackDimensions(totalWords, trimSize, paperType, bleed = true, exactPageOverride) {
+  const wordsPerPage = getWordsPerPageForTrim(trimSize);
+  const calculatedPages = Math.round(totalWords / wordsPerPage);
+  const estimatedPageCount = Math.max(
+    24,
+    exactPageOverride && exactPageOverride >= 24 ? Math.round(exactPageOverride) : calculatedPages
+  );
+  const paper = PAPERBACK_PAPER_TYPES.find((p) => p.id === paperType) || PAPERBACK_PAPER_TYPES[0];
+  const spineWidthInches = Number((estimatedPageCount * paper.caliperIn).toFixed(3));
+  const { widthIn, heightIn } = getTrimDimensionsInches(trimSize);
+  const bleedMargin = bleed ? 0.125 : 0;
+  const coverWrapWidthInches = Number((bleedMargin * 2 + widthIn * 2 + spineWidthInches).toFixed(3));
+  const coverWrapHeightInches = Number((bleedMargin * 2 + heightIn).toFixed(3));
+  return {
+    estimatedPageCount,
+    spineWidthInches,
+    coverWrapWidthInches,
+    coverWrapHeightInches
+  };
+}
+function inferBookGenreFromPrompt(prompt) {
+  const p = (prompt || "").toLowerCase();
+  if (/startup|business|wealth|finance|money|marketing|sales|invest|saas|company|solopreneur|freelance/.test(p)) {
+    return "Business & Entrepreneurship";
+  }
+  if (/cyber|sci-fi|scifi|space|mars|future|robot|quantum|galactic|galaxy|209\d|ai\b/.test(p)) {
+    return "Sci-Fi & Cyberpunk";
+  }
+  if (/dragon|magic|kingdom|wizard|sword|fantasy|myth|adventure|quest|compass|himalaya/.test(p)) {
+    return "Fantasy & Adventure";
+  }
+  if (/love|romance|heart|wedding|ishq|pyaar|dil|soulmate/.test(p)) {
+    return "Romance & Drama";
+  }
+  if (/murder|detective|crime|thriller|mystery|secret|killer|spy|heist|conspiracy/.test(p)) {
+    return "Thriller & Mystery";
+  }
+  if (/child|kids|bedtime|animal|fairy|picture|story for kids/.test(p)) {
+    return "Children & Illustrated";
+  }
+  if (/exam|study|notes|ncert|guide|coding|python|handbook|course|textbook|engineering|science/.test(p)) {
+    return "Academic & Study Guide";
+  }
+  if (/poem|poetry|shayari|verse|haiku|anthology/.test(p)) {
+    return "Poetry & Literature";
+  }
+  if (/memoir|biography|life story|autobiography|journey/.test(p)) {
+    return "Biography & Memoir";
+  }
+  return "Self-Help & Mindset";
+}
+function isFictionGenre(genre) {
+  return genre === "Sci-Fi & Cyberpunk" || genre === "Fantasy & Adventure" || genre === "Romance & Drama" || genre === "Thriller & Mystery" || genre === "Children & Illustrated";
+}
+function formatAuthorNameParts(penName) {
+  const clean = (penName || "A. R. Sterling").trim().replace(/\s+/g, " ");
+  const parts = clean.split(" ");
+  if (parts.length <= 1) {
+    return { first: clean || "Author", last: "Press" };
+  }
+  const last = parts.pop() || "Press";
+  return { first: parts.join(" "), last };
+}
+var BISAC_BY_GENRE = {
+  "Self-Help & Mindset": [
+    "SELF-HELP / Personal Growth / Success",
+    "SELF-HELP / Time Management"
+  ],
+  "Business & Entrepreneurship": [
+    "BUSINESS & ECONOMICS / Entrepreneurship",
+    "BUSINESS & ECONOMICS / New Business Enterprises"
+  ],
+  "Sci-Fi & Cyberpunk": [
+    "FICTION / Science Fiction / Cyberpunk",
+    "FICTION / Science Fiction / Action & Adventure"
+  ],
+  "Fantasy & Adventure": [
+    "FICTION / Fantasy / Epic",
+    "FICTION / Action & Adventure"
+  ],
+  "Romance & Drama": [
+    "FICTION / Romance / Contemporary",
+    "FICTION / Family Life / General"
+  ],
+  "Thriller & Mystery": [
+    "FICTION / Thrillers / Suspense",
+    "FICTION / Mystery & Detective / General"
+  ],
+  "Biography & Memoir": [
+    "BIOGRAPHY & AUTOBIOGRAPHY / Personal Memoirs",
+    "BIOGRAPHY & AUTOBIOGRAPHY / Inspiration & Personal Growth"
+  ],
+  "Children & Illustrated": [
+    "JUVENILE FICTION / Bedtime & Dreams",
+    "JUVENILE FICTION / Animals / General"
+  ],
+  "Academic & Study Guide": [
+    "STUDY AIDS / Study Guides",
+    "EDUCATION / Reference"
+  ],
+  "Poetry & Literature": [
+    "POETRY / General",
+    "LITERARY COLLECTIONS / Essays"
+  ]
+};
+function sanitizeKdpKeyword(raw) {
+  return raw.replace(/[^\p{L}\p{N}\s&-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 50);
+}
+var STOP_WORDS2 = /* @__PURE__ */ new Set([
+  "write",
+  "create",
+  "make",
+  "ebook",
+  "book",
+  "kindle",
+  "paperback",
+  "story",
+  "novel",
+  "guide",
+  "about",
+  "with",
+  "from",
+  "that",
+  "this",
+  "your",
+  "into",
+  "where",
+  "when",
+  "what",
+  "which",
+  "there",
+  "their",
+  "fast-paced",
+  "practical",
+  "handbook",
+  "step-by-step",
+  "inspiring",
+  "age",
+  "build",
+  "building",
+  "launching",
+  "uncovers",
+  "searching",
+  "forgotten",
+  "modern",
+  "real"
+]);
+function extractTopicProfile(prompt, genre) {
+  const clean = (prompt || "").replace(/\s+/g, " ").trim();
+  const rawWords = clean.replace(/[^\p{L}\p{N}\s-]/gu, " ").split(/\s+/).filter(Boolean);
+  const meaningful = rawWords.filter(
+    (w) => w.length >= 3 && !STOP_WORDS2.has(w.toLowerCase())
+  );
+  const capitalizedOrYear = rawWords.filter(
+    (w) => (/^[A-Z][a-zA-Z0-9-]{2,}$/.test(w) || /^(19|20)\d{2}$/.test(w)) && !STOP_WORDS2.has(w.toLowerCase())
+  );
+  const keywords = Array.from(new Set(meaningful.map((w) => w.toLowerCase()))).slice(0, 8);
+  const titleWords = meaningful.slice(0, 3).map((w) => w.charAt(0).toUpperCase() + w.slice(1));
+  const subject = titleWords.length > 0 ? titleWords.join(" ") : genre.split("&")[0].trim();
+  const shortLabel = titleWords.slice(0, 2).join(" ") || subject;
+  const setting = capitalizedOrYear.slice(0, 2).join(" ") || (isFictionGenre(genre) ? "the frontier city" : "modern work");
+  const protagonistOrReader = keywords[0] || (isFictionGenre(genre) ? "investigator" : "practitioner");
+  return { subject, shortLabel, keywords, setting, protagonistOrReader };
+}
+function buildKdpKeywordsFromPrompt(prompt, genre) {
+  const profile = extractTopicProfile(prompt, genre);
+  const kw = profile.keywords;
+  const genreStem = genre.split("&")[0].trim().toLowerCase();
+  const fiction = isFictionGenre(genre);
+  const candidates = fiction ? [
+    kw.slice(0, 3).join(" ") || `${genreStem} novel`,
+    `${genreStem} thriller fiction`,
+    kw[0] && kw[1] ? `${kw[0]} ${kw[1]} story` : `gripping ${genreStem} series`,
+    `kindle unlimited ${genreStem} books`,
+    profile.setting !== "the frontier city" ? `${profile.setting.toLowerCase()} mystery novel` : `page turner suspense`,
+    `dystopian future fiction paperback`,
+    kw[2] ? `${kw[2]} conspiracy adventure` : `bestselling ${genreStem} novel`
+  ] : [
+    kw.slice(0, 3).join(" ") || `${genreStem} workbook`,
+    `${genreStem} habits productivity`,
+    kw[0] ? `${kw[0]} step by step guide` : `practical ${genreStem} manual`,
+    kw[1] ? `how to master ${kw[1]}` : `${genreStem} daily systems`,
+    `kindle ${genreStem} self improvement`,
+    `actionable frameworks paperback`,
+    kw[2] ? `${kw[2]} strategy playbook` : `complete ${genreStem} handbook`
+  ];
+  return candidates.map(sanitizeKdpKeyword).filter(Boolean).slice(0, 7);
+}
+function buildKdpDescriptionHtml(title, subtitle, hook, bullets, closing) {
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const bulletHtml = bullets.map((b) => `  <li>${esc(b)}</li>`).join("\n");
+  return `<p><b>${esc(title)}${subtitle ? ` \u2014 ${esc(subtitle)}` : ""}</b></p>
+<p>${esc(hook)}</p>
+<p><b>What you will experience inside these pages:</b></p>
+<ul>
+${bulletHtml}
+</ul>
+<p><i>${esc(closing)}</i></p>`;
+}
+function stripHtmlTags(html) {
+  return (html || "").replace(/<\/li>/gi, "\n").replace(/<\/p>|<br\s*\/?>/gi, "\n\n").replace(/<li>/gi, "\u2022 ").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\n{3,}/g, "\n\n").trim();
+}
+function deriveBookTitleAndIdeas(prompt, genre, language) {
+  const profile = extractTopicProfile(prompt, genre);
+  const s = profile.subject;
+  const short = profile.shortLabel;
+  const fiction = isFictionGenre(genre);
+  if (language === "Hinglish" || language === "Hindi") {
+    if (fiction) {
+      return [
+        {
+          title: `${short}: Ek Anjaani Raah`,
+          subtitle: `A Gripping ${genre.split("&")[0].trim()} Novel`,
+          hook: "Har mod par ek naya raaz, gehre kirdar aur aakhiri panne tak baandhe rakhne wali dastaan."
+        },
+        {
+          title: `Andhere Ke Us Paar`,
+          subtitle: `${s} ki Duniya Par Ek Romanchak Kahani`,
+          hook: "Jab sach chupaya jaata hai, tab ek chota sa suraag poori kahani badal deta hai."
+        },
+        {
+          title: `${short} Ki Dastaan`,
+          subtitle: `Complete Edition for Kindle & Paperback`,
+          hook: "Tez raftaar, jazbaat aur anjaane faislon se bhari ek yaadgar kahani."
+        },
+        {
+          title: `Aakhiri Nishaan`,
+          subtitle: `${genre} Series \xB7 Book One`,
+          hook: "Shuruat ek sawal se hoti hai aur anjaam poore shehar ko hila deta hai."
+        }
+      ];
+    }
+    return [
+      {
+        title: `${s}: Practical Mastery`,
+        subtitle: `Clear Systems, Daily Habits & Real-World Execution`,
+        hook: "Aasaan bhasha mein deep knowledge, step-by-step frameworks aur real examples ke saath."
+      },
+      {
+        title: `The ${short} Method`,
+        subtitle: `Focused Results Without Overwhelm`,
+        hook: "Seekhein kaise rozana ke chote badlaav bade results laate hain."
+      },
+      {
+        title: `Zero Distraction, Full Clarity`,
+        subtitle: `A Complete Field Guide to ${s}`,
+        hook: "Har adhyay mein practical action steps jo aap aaj se hi apply kar sakte hain."
+      },
+      {
+        title: `${s} Handbook`,
+        subtitle: `Structured Lessons for Modern Builders`,
+        hook: "Theory se zyada real implementation par dhyan dene wali complete kitab."
+      }
+    ];
+  }
+  if (fiction) {
+    const place = profile.setting !== "the frontier city" ? profile.setting : short;
+    if (genre === "Sci-Fi & Cyberpunk") {
+      const shortClean = short.replace(/\bcyberpunk\b/gi, "").trim() || "Near-Future";
+      return [
+        {
+          title: `Shadows of ${place}`,
+          subtitle: `A ${shortClean} Cyberpunk Thriller`,
+          hook: `In a city where every memory can be bought or erased, uncovering one buried file means becoming the next target.`
+        },
+        {
+          title: `The ${short} Protocol`,
+          subtitle: `Book One of the ${place} Chronicles`,
+          hook: `High-stakes corporate intrigue, neon-lit tension, and a conspiracy wired into the skyline itself.`
+        },
+        {
+          title: `Glass Skyline`,
+          subtitle: `A Near-Future Detective Novel`,
+          hook: `One archivist. One corrupted archive. Twenty-four hours before the city forgets the truth forever.`
+        },
+        {
+          title: `Signal Beneath the Rain`,
+          subtitle: `${shortClean} Suspense Edition`,
+          hook: `Relentless pacing, sharp dialogue, and twists that build to an unforgettable final revelation.`
+        }
+      ];
+    }
+    if (genre === "Fantasy & Adventure") {
+      return [
+        {
+          title: `The ${short} Atlas`,
+          subtitle: `An Epic Adventure Novel`,
+          hook: `Across uncharted peaks and forgotten valleys lies an artifact older than the maps themselves.`
+        },
+        {
+          title: `Beyond the Last Ridge`,
+          subtitle: `Tales of ${place}`,
+          hook: `An atmospheric journey of courage, ancient cartography, and discovery against impossible odds.`
+        },
+        {
+          title: `Crown of Quiet Stone`,
+          subtitle: `${short} Chronicles`,
+          hook: `Richly imagined worldbuilding paired with heart-pounding quests and unforgettable companions.`
+        },
+        {
+          title: `The Compass Keeper`,
+          subtitle: `Collector\u2019s Fantasy Edition`,
+          hook: `When old legends awaken, only the bravest traveler dares follow the lost trail.`
+        }
+      ];
+    }
+    return [
+      {
+        title: `Shadows of ${place}`,
+        subtitle: `A ${genre.split("&")[0].trim()} Novel`,
+        hook: `Secrets buried beneath the surface rarely stay quiet for long.`
+      },
+      {
+        title: `The ${short} Affair`,
+        subtitle: `A Gripping Standalone Novel`,
+        hook: `Fast-paced chapters driven by human stakes, mystery, and emotional depth.`
+      },
+      {
+        title: `Before the Storm Breaks`,
+        subtitle: `Stories from ${place}`,
+        hook: `One decision alters everything\u2014forcing loyalties to be tested in the dark.`
+      },
+      {
+        title: `The Final Ledger`,
+        subtitle: `Unabridged Kindle & Print Edition`,
+        hook: `Crafted to keep readers turning pages late into the night.`
+      }
+    ];
+  }
+  return [
+    {
+      title: `The ${short} Architecture`,
+      subtitle: `Practical Systems for ${s}, Clarity & Lasting Output`,
+      hook: `Stop fighting scattered priorities. Build deliberate daily systems backed by clear mental models and field-tested exercises.`
+    },
+    {
+      title: `Deep ${short}: The Complete Manual`,
+      subtitle: `Actionable Frameworks for Sustained Mastery`,
+      hook: `A step-by-step guide uniting behavioral research, structured workflows, and real-world case studies.`
+    },
+    {
+      title: `The Focused Builder\u2019s Playbook`,
+      subtitle: `Mastering ${s} Without Burnout`,
+      hook: `Turn complex challenges into calm, repeatable execution across every week of the year.`
+    },
+    {
+      title: `Deliberate Progress`,
+      subtitle: `Principles, Protocols & Checklists for ${s}`,
+      hook: `Designed for immediate application\u2014every chapter closes with diagnostics, metrics, and practical action steps.`
+    }
+  ];
+}
+function getArcStages(genre, totalChapters, profile) {
+  const fiction = isFictionGenre(genre);
+  const k1 = profile.keywords[0] || "signal";
+  const k2 = profile.keywords[1] || "archive";
+  const k3 = profile.keywords[2] || "skyline";
+  const fictionPool = [
+    {
+      title: "Static Before Midnight",
+      focus: `Establishes ${profile.setting}'s atmosphere, introduces the protagonist's daily routine, and plants the first anomaly.`,
+      subsections: ["The Routine Before the Shift", "An Unlisted File", "First Warning Signs"]
+    },
+    {
+      title: `Traces in the ${capitalizeWord(k2)}`,
+      focus: `Follows the initial forensic trail through restricted sectors and reveals why someone wiped the records.`,
+      subsections: ["Encrypted Fragments", "The Informant at Sector Four", "A Missing Timestamp"]
+    },
+    {
+      title: "Beneath the Glass Towers",
+      focus: `Confrontation with gatekeepers, uncovering corporate surveillance infrastructure and hidden stakes.`,
+      subsections: ["Inside the Spire Lobby", "Follow the Power Grid", "The Door That Should Not Exist"]
+    },
+    {
+      title: "Rain Over Lower Transit",
+      focus: `An escape and pursuit across crowded transit corridors, forcing an improvised alliance.`,
+      subsections: ["Blackout on Platform Nine", "An Unlikely Ally", "Debrief in the Safe Room"]
+    },
+    {
+      title: "The Ledger of Erasures",
+      focus: `Deep dive into the conspiracy mechanism\u2014showing who profits and what happens to witnesses.`,
+      subsections: ["Connecting the Witnesses", "The Forged Signature", "Twelve Seconds of Proof"]
+    },
+    {
+      title: "Broken Frequencies",
+      focus: `Betrayal and counter-surveillance raise personal stakes when allies are compromised.`,
+      subsections: ["A Compromised Channel", "Two Versions of the Night", "Nowhere Left Invisible"]
+    },
+    {
+      title: "The Vault Beneath Sector Seven",
+      focus: `Infiltration into the core facility where original unedited records remain stored offline.`,
+      subsections: ["Bypassing the Perimeter", "Cold Storage", "What the Founders Hid"]
+    },
+    {
+      title: "Fire Across the Causeway",
+      focus: `High-tempo confrontation under storm conditions as authorities close every bridge.`,
+      subsections: ["Cut Communications", "The Narrow Crossing", "Holding the Drive"]
+    },
+    {
+      title: "Testimony in Open Air",
+      focus: `Releasing verified truth against active disinformation and surviving the immediate fallout.`,
+      subsections: ["Broadcast Window", "The Chairman\u2019s Offer", "Refusing the Silence"]
+    },
+    {
+      title: "Morning After the Grid",
+      focus: `Aftermath across ${profile.setting}, lingering mysteries, and the new equilibrium.`,
+      subsections: ["Counting the Cost", "What Survived the Fire", "A New Signal"]
+    },
+    {
+      title: "The Ghost Directory",
+      focus: `Unraveling a secondary ledger pointing to off-world or offshore accounts.`,
+      subsections: ["Unmarked Coordinates", "Courier Protocol", "Shadows Behind the Board"]
+    },
+    {
+      title: "Echoes Along the Wire",
+      focus: `Tightening net around the protagonist as old favors come due.`,
+      subsections: ["Old Debts", "The Rooftop Exchange", "Split-Second Margin"]
+    },
+    {
+      title: "The Silent Witness",
+      focus: `Locating the sole surviving engineer who designed the blackout architecture.`,
+      subsections: ["Memory Fragment 09", "The Clinic in Old Town", "Truth on Paper"]
+    },
+    {
+      title: "Deadlines in Neon",
+      focus: `Countdown to the board merger that would permanently seal the evidence.`,
+      subsections: ["Seventy Minutes Remaining", "Switching Badges", "Elevator to Level Forty"]
+    },
+    {
+      title: "The Unwritten Clause",
+      focus: `Discovering the personal tie connecting the protagonist to the conspiracy.`,
+      subsections: ["Name in the Margin", "Why You Were Chosen", "The Choice Nobody Saw"]
+    },
+    {
+      title: "Glass and Iron",
+      focus: `Final tactical showdown inside the control atrium.`,
+      subsections: ["Lights Out", "Manual Override", "Last Transmission"]
+    },
+    {
+      title: "Harbor of Ash",
+      focus: `Exfiltration through the industrial docks before sunrise.`,
+      subsections: ["Low Tide", "Leaving the Badge", "The Ferry Out"]
+    },
+    {
+      title: "First Light on the Horizon",
+      focus: `Closing threads, accountability, and the opening note of what comes next.`,
+      subsections: ["Public Record", "Unanswered Calls", "Looking Forward"]
+    },
+    {
+      title: "Beneath the Relay Grid",
+      focus: `Tracking dormant fiber routes running under old municipal cisterns.`,
+      subsections: ["Flooded Conduits", "Manual Tap", "Echoes Below Street Level"]
+    },
+    {
+      title: "Names Without Faces",
+      focus: `Cross-referencing payroll ghosts linked to closed shell foundations.`,
+      subsections: ["Old Tax Ledgers", "Missing Signatures", "The Broker in Ward Six"]
+    },
+    {
+      title: "Crossfire at Terminal Nine",
+      focus: `Navigating a lockdown when rail gates seal ahead of schedule.`,
+      subsections: ["Red Signal Lamps", "Freight Ladder", "Outrunning the Drones"]
+    },
+    {
+      title: "Ink on Cold Glass",
+      focus: `Decoding handwritten marginalia left behind by an earlier whistleblower.`,
+      subsections: ["Locked Drawer", "Cipher Key", "Where the Copies Went"]
+    },
+    {
+      title: "The Ninth Floor Hearing",
+      focus: `Facing an emergency oversight panel while hidden recordings go live.`,
+      subsections: ["Sealed Doors", "Opening Exhibit", "Silence in the Gallery"]
+    },
+    {
+      title: "Ashes Over the Harbor",
+      focus: `Evaluating the aftermath across districts as emergency reforms take effect.`,
+      subsections: ["Broken Embargo", "New Guardians", "What Remains Standing"]
+    }
+  ];
+  const nonFictionPool = [
+    {
+      title: `Why ${profile.shortLabel} Matters More Than Ever`,
+      focus: `Diagnoses the structural friction holding readers back and frames the core thesis clearly.`,
+      subsections: ["The Hidden Cost of Fragmented Effort", "Rethinking Traditional Advice", "What This Book Delivers"]
+    },
+    {
+      title: "First Principles and Mental Models",
+      focus: `Establishes the foundational laws, vocabulary, and decision filters behind lasting progress.`,
+      subsections: ["Separating Signal from Activity", "The Compounding Threshold", "Baseline Audit Framework"]
+    },
+    {
+      title: `Designing Your ${capitalizeWord(k1)} Environment`,
+      focus: `Shows how physical, digital, and social environments shape outcomes automatically.`,
+      subsections: ["Eliminating Ambient Friction", "Default Architecture Over Willpower", "Workspace & Tool Rules"]
+    },
+    {
+      title: "Daily Cadence and Deep Execution",
+      focus: `Concrete scheduling blocks, energy budgeting, and protected focus protocols.`,
+      subsections: ["The 90-Minute Execution Block", "Protecting High-Value Hours", "Shutdown & Reset Rituals"]
+    },
+    {
+      title: `Systems Around ${capitalizeWord(k2 || "Craft")}`,
+      focus: `Turns one-off effort into documented checklists, feedback loops, and reusable templates.`,
+      subsections: ["Building Repeatable Playbooks", "Input Metrics vs Lagging Outcomes", "Weekly Calibration Reviews"]
+    },
+    {
+      title: "Overcoming Plateaus and Resistance",
+      focus: `Addresses burnout, perfectionism, stalled growth, and decision fatigue with diagnostic tools.`,
+      subsections: ["Why Momentum Stalls in Week Three", "Minimum Viable Consistency", "Recovering From Missed Days"]
+    },
+    {
+      title: "Case Studies in Real-World Application",
+      focus: `Illustrates how practitioners apply these principles under tight schedules and constraints.`,
+      subsections: ["Case 1: Transitioning From Chaos to Cadence", "Case 2: Scaling Without Overwork", "Patterns Across Top Performers"]
+    },
+    {
+      title: `Strategic Leverage and ${capitalizeWord(k3 || "Growth")}`,
+      focus: `Explains how to identify asymmetric bets, delegate noise, and multiply output cleanly.`,
+      subsections: ["Finding High-Leverage Constraints", "Automation and Pruning", "Say-No Decision Criteria"]
+    },
+    {
+      title: "Communication, Alignment, and Boundaries",
+      focus: `Teaches how to protect deep focus and clear goals while collaborating effectively.`,
+      subsections: ["Asynchronous Clarity", "Setting Expectations Upfront", "Running High-Signal Reviews"]
+    },
+    {
+      title: "The 90-Day Mastery Roadmap",
+      focus: `Synthesizes everything into a concrete, week-by-week implementation guide.`,
+      subsections: ["Days 1\u201330: Stabilize Foundations", "Days 31\u201360: Scale Systems", "Days 61\u201390: Compound & Refine"]
+    },
+    {
+      title: "Measuring What Actually Moves the Needle",
+      focus: `Scorecards, honest post-mortems, and avoiding vanity metrics.`,
+      subsections: ["Choosing Three Core Indicators", "The Monthly Reset Audit", "Turning Data Into Adjustments"]
+    },
+    {
+      title: "Tools, Templates, and Decision Trees",
+      focus: `Ready-to-use workflows and checklists readers can implement immediately.`,
+      subsections: ["Morning Prioritization Matrix", "Weekly Project Triage", "Contingency Planning"]
+    },
+    {
+      title: "Resilience Under Pressure",
+      focus: `Staying calm and decisive when deadlines compress or plans change unexpectedly.`,
+      subsections: ["Triage Protocol for Hard Weeks", "Maintaining Standards Under Load", "Decision Hygiene"]
+    },
+    {
+      title: "Collaborative Ecosystems and Feedback",
+      focus: `Surrounding yourself with high-signal peers, mentors, and honest critique loops.`,
+      subsections: ["Asking Better Questions", "Structuring Peer Reviews", "Long-Term Reputation Capital"]
+    },
+    {
+      title: "Sustaining Excellence Year After Year",
+      focus: `Balancing ambition with renewal so progress stays durable across seasons.`,
+      subsections: ["Seasonal Pacing Cycles", "Deliberate Sabbaticals & Reflection", "Revisiting Your Core Standards"]
+    },
+    {
+      title: "Advanced Synthesis and Edge Cases",
+      focus: `Handles subtle trade-offs that emerge once basic competence is achieved.`,
+      subsections: ["When Rules Need Bending", "Handling Overlapping Commitments", "Portfolio Thinking"]
+    },
+    {
+      title: "Teaching and Institutionalizing the Craft",
+      focus: `Passing frameworks on to teams, clients, or communities cleanly.`,
+      subsections: ["Documenting Tacit Knowledge", "Onboarding New Contributors", "Shared Quality Bars"]
+    },
+    {
+      title: "Closing Manifesto and Field Reference",
+      focus: `Final distillation of core laws and quick-reference index for ongoing review.`,
+      subsections: ["Ten Non-Negotiable Principles", "Quick Troubleshooting Guide", "Your Next Immediate Step"]
+    },
+    {
+      title: "Managing Attention Across High-Stakes Seasons",
+      focus: `Protecting strategic thinking during product launches, exams, or heavy operational cycles.`,
+      subsections: ["Pre-Season Capacity Budgets", "Cutting Low-Return Meetings", "Recovery Windows"]
+    },
+    {
+      title: "Building Compelling Evidence & Proof Logs",
+      focus: `Tracking concrete artifacts of progress so motivation rests on visible competence.`,
+      subsections: ["Weekly Shipped Inventory", "Before-and-After Benchmarks", "Pattern Recognition Notes"]
+    },
+    {
+      title: "Navigating Complexity and Ambiguity",
+      focus: `Making crisp forward progress when requirements shift mid-project.`,
+      subsections: ["Two-Way vs One-Way Doors", "Reversible Prototypes", "Clear Decision Ownership"]
+    },
+    {
+      title: "Mentorship, Craft Standards, and Taste",
+      focus: `Sharpening judgment over years by studying great examples and critiquing your own work.`,
+      subsections: ["Deconstructing Mastery", "Calibration Workouts", "Honest Craft Checklists"]
+    },
+    {
+      title: "Scaling Personal Systems to Small Teams",
+      focus: `Translating individual clarity into shared documentation and calm execution rhythms.`,
+      subsections: ["Lightweight Written Briefs", "Single-Owner Milestones", "Blameless Retrospectives"]
+    },
+    {
+      title: "Annual Review and Next-Horizon Planning",
+      focus: `Stepping back once a year to prune obsolete ambitions and recommit to what matters.`,
+      subsections: ["The Stop-Doing Audit", "Selecting Next Year\u2019s Three Pillars", "Day-One Momentum"]
+    }
+  ];
+  const pool = fiction ? fictionPool : nonFictionPool;
+  const out = [];
+  for (let i = 0; i < totalChapters; i++) {
+    out.push(pool[i % pool.length]);
+  }
+  return out;
+}
+function capitalizeWord(w) {
+  if (!w) return "";
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}
+function buildChapterSectionBlocks(chapterNum, chapterTitle, focus, subsections, profile, genre, language) {
+  const fiction = isFictionGenre(genre);
+  const k1 = profile.keywords[0] || "craft";
+  const k2 = profile.keywords[1] || "system";
+  const k3 = profile.keywords[2] || "momentum";
+  const sub1 = subsections[0] || "Core Opening";
+  const sub2 = subsections[1] || "Deeper Exploration";
+  const sub3 = subsections[2] || "Turning Point";
+  if (language === "Hinglish" || language === "Hindi") {
+    if (fiction) {
+      return [
+        `## ${sub1}
+
+${profile.setting} ke upar aasman mein gehre baadal chhaye the jab Chapter ${chapterNum} ki shuruat hui. ${focus} Har gali mein ek khamosh bechaini thi, jaise kisi bade faisle ka waqt kareeb aa chuka ho. Pehle jis baat ko log sirf afwah maante the, ab uske thos nishaan saamne the.`,
+        `## ${sub2}
+
+"Agar humne aaj sach bahar nahi nikala, toh kal koi yakeen nahi karega," usne dheere se kaha aur apna encrypted drive table par rakh diya. Kamre mein sirf purane server ki halka gungunahat aur baahar barish ki aawaz thi. Ek ek file khulne ke saath ${k1} aur ${k2} ke beech ka chhupa hua rishta saaf hone laga.`,
+        `## ${sub3}
+
+Raat ke aakhiri pehar mein jab alarm ki roshni corridor mein chamki, tab samajh aaya ki saamne wale khiladi har kadam par nazar rakhe hue the. Ab peeche hatne ka koi raasta nahi tha\u2014sirf agle mod par milne wale jawabon ka intezaar bacha tha.`
+      ];
+    }
+    return [
+      `## ${sub1}
+
+Is adhyay "${chapterTitle}" ka mukhya lakshya hai aapko ${profile.subject} se judi gehri samajh aur practical clarity dena. ${focus} Aksar log badi yojana banate hain, lekin rozana ki choti distractions unki energy ko bikhra deti hain.`,
+      `## ${sub2}
+
+Asli badlaav tab shuru hota hai jab aap apni priorities ko teen clear rules mein baandh dete hain:
+
+- Sabse pehle high-impact kaam ko din ke pehle 90 minutes mein poora karein.
+- Har hafte apni progress ko likhkar audit karein taaki bekar habits hatai ja sakein.
+- Mushkil waqt ke liye ek simple fallback routine taiyaar rakhein.`,
+      `## ${sub3}
+
+Jab aap ${k1} aur ${k2} ke beech sahi balance bana lete hain, toh kam samay mein zyada solid results milte hain. Agle adhyay mein hum is framework ko real-world situations mein apply karna seekhenge.`
+    ];
+  }
+  if (fiction) {
+    return [
+      `## ${sub1}
+
+Sodium light bled through the mist across ${profile.setting} as Chapter ${chapterNum} opened. ${focus} Along the lower transit arcades, commuters moved beneath flickering holographic notices without noticing the quiet exchange taking place beside the freight lockers. Every detail carried weight\u2014from the worn serial stamp on the casing to the missing thirty-second gap in the building\u2019s access log.`,
+      `## ${sub2}
+
+Inside the cramped workspace, two monitors cast pale reflections across a stack of paper schematics. For weeks the inquiry around ${k1} had looked like an isolated ledger discrepancy. Yet placing the newest coordinates beside the older ${k2} manifest revealed a deliberate pattern: someone inside the upper tier had been pruning witnesses long before the public audit ever started.
+
+"Check the timestamp again," came a low voice from the doorway. "That terminal went offline three hours before the transfer cleared. Somebody stood inside the vault while the rest of the tower thought the power was dead."`,
+      `## ${sub3}
+
+By the time the transit shutters locked down for maintenance, both the risk and the objective had crystallized. Leaving with partial evidence meant guaranteeing the file would vanish by sunrise. Pushing forward through the service corridor meant stepping directly into view of the very faction trying to bury the ${k3 || "skyline"} record.`
+    ];
+  }
+  return [
+    `## ${sub1}
+
+${focus} In ${profile.subject}, most frustration does not stem from a lack of intelligence or ambition\u2014it stems from relying on reactive habits to solve structural problems. When priorities compete for the same narrow pool of morning attention, urgent interruptions quietly crowd out the strategic work that actually compounds over months.`,
+    `## ${sub2}
+
+Consider how high-performing practitioners reorganize around ${k1} and ${k2}. Instead of tracking dozens of disconnected tasks, they anchor each day around three concrete design principles:
+
+1. Define clear boundaries around high-focus blocks before opening communication feeds.
+2. Replace vague intentions with visible, measurable next actions written the evening prior.
+3. Separate creative exploration from critical editing so neither undermines the other.
+
+- Audit your recurring commitments every Friday afternoon and prune at least one low-yield obligation.
+- Document repeatable steps around ${k3 || "execution"} into a lightweight checklist you can run even on tired days.
+- Track leading inputs\u2014such as uninterrupted deep sessions completed\u2014rather than obsessing over short-term noise.`,
+    `## ${sub3}
+
+Real competence in ${chapterTitle} looks calm from the outside because friction has been engineered out of the environment beforehand. As you carry these habits into the chapters ahead, notice how quickly clarity compounds once guesswork is replaced by a dependable cadence.`
+  ];
+}
+function buildExpansionModule(chapterNum, chapterTitle, slotIdx, profile, genre, language) {
+  const fiction = isFictionGenre(genre);
+  const kwPool = profile.keywords.length > 0 ? profile.keywords : [profile.protagonistOrReader];
+  const k = kwPool[(chapterNum + slotIdx) % kwPool.length] || profile.protagonistOrReader;
+  const kAlt = kwPool[(chapterNum + slotIdx + 1) % kwPool.length] || profile.subject.toLowerCase();
+  if (language === "Hinglish" || language === "Hindi") {
+    const hinges = [
+      { h: "Purane Raaz aur Naye Suraag", body: `Corridor ke aakhiri kone par khade hokar jab unhone purane ${k} records ko dobara check kiya, tab ek bilkul alag tasveer saamne aayi. Har naye page ke saath yeh saaf ho raha tha ki ${profile.setting} mein koi bhi ittefaq aam nahi tha.` },
+      { h: "Kirdaron Ke Beech Badhta Tanav", body: `Band kamre mein table ke dono taraf khamoshi thi. Sawal sirf ${k} ka nahi tha, balki us bharose ka tha jo pichle saalon mein toot chuka tha. Agla kadam bina poori taiyari ke uthana khatre ko daawat dena tha.` },
+      { h: "Shahar Ki Khamoshi Ke Peeche", body: `Bahar baarish tez ho rahi thi jab unhone encrypted folder ki teesri layer kholi. ${kAlt} se jude numbers seedhe upar ke boardroom tak jaate the\u2014ab sach ko zyada der chupaya nahi ja sakta tha.` },
+      { h: "Sawaal Jo Jawab Maangte Hain", body: `Har witness ke bayan mein ek chota sa fark tha\u2014ek aisa do minute ka gap jahan koi camera kaam nahi kar raha tha. Usi khali waqt mein poori kahani ki asli chaabi chhupi hui thi.` },
+      { h: "Waqt Ki Deewar", body: `Ghadi ki suiyan aage badh rahi thin aur backup drive abhi bhi adhoore verify hue the. "Agar hum subah se pehle bahar nahi nikle," usne dheere se kaha, "toh yeh saara saboot hamesha ke liye gayab ho jayega."` },
+      { h: "Aakhiri Taiyari aur Morcha", body: `Stairwell ke neeche purane steel gate par halka sa zang laga tha, lekin rasta wahi se nikalta tha. Unhone apne bags band kiye aur bina mudke dekhe ${profile.setting} ki andheri galiyon mein utar gaye.` }
+    ];
+    if (fiction) {
+      const picked2 = hinges[(chapterNum * 3 + slotIdx) % hinges.length];
+      return `## ${picked2.h}
+
+${picked2.body}`;
+    }
+    const nfHinges = [
+      { h: `Deep Breakdown: ${capitalizeWord(k)} Strategy`, body: `Jab hum "${chapterTitle}" ko gehrai se dekhte hain, toh pata chalta hai ki ${k} aur ${kAlt} ko alag rakhne ke bajaye ek saath system mein laana sabse zyada effective hota hai.
+
+- Roz subah sirf 3 sabse zaroori targets set karein aur unpar bina distraction ke kaam karein.
+- Har Friday 15 minute nikal kar pichle hafte ke results ka honest review likhein.` },
+      { h: `Practical Implementation Guide`, body: `Sirf theory padhne se badlaav nahi aata. Aaj hi apne calendar mein 60 minute ka protected deep-work block lock karein jahan notifications off hon aur sirf ek concrete deliverable par focus ho.` },
+      { h: "Aam Galtiyan aur Unka Sahi Hal", body: `Zyadatar log pehle din itna bada schedule bana lete hain jo ek hafte mein toot jaata hai. Behtar tarika hai chote, realistic daily checkpoints banana jo busy dino mein bhi poore ho sakein.` },
+      { h: "Weekly Action Checklist", body: `1. Apne week ke top 2 priorities likhkar desk par saamne rakhein.
+2. Har shaam 5 minute mein kal ki pehli activity decide kar lein.
+3. Unnecessary commitments ko politely decline karna seekhein.` },
+      { h: "Long-Term Growth Mindset", body: `Chote-chote consistent steps mahino mein bada compound result banate hain. Har Sunday shaam ko pichle 7 dino ki seekh ek chote notebook mein note karein.` },
+      { h: "Field Notes & Reflection", body: `Khud se poochein: is hafte kaunsa ek kaam tha jisne sabse kam waqt mein sabse zyada real value banayi? Agle hafte usi ko double down karein.` }
+    ];
+    const picked = nfHinges[(chapterNum * 3 + slotIdx) % nfHinges.length];
+    return `## ${picked.h}
+
+${picked.body}`;
+  }
+  if (fiction) {
+    const fModules = [
+      () => `## Encrypted Threads Beneath Sector Four
+
+Beneath the archive terminal, a secondary cooling duct hummed against the concrete floor. Dust drifted through the narrow beam of a pocket torch as the technician compared two parallel versions of the ${k} registry. Lines of altered authorization codes ran down the screen\u2014timestamps shifted backward by four minutes to make an unauthorized departure look like a routine shift change.
+
+"Look at the checksums," she murmured, tapping the cracked glass. "Whoever rewrote the night ledger knew the exact hardware serials used by ${profile.setting} transit security. This wasn't an outside breach. The order came from inside the upper floor."`,
+      () => `## Rain on the Overpass
+
+Traffic crawled four stories below the skybridge, headlights smearing across wet asphalt like streaks of molten copper. Pulling his collar tighter against the wind, he crossed toward the courier kiosk where old analog payphones still operated independent of the municipal grid. The receiver clicked twice before an unfamiliar voice answered, steady and unhurried.
+
+"Stay off the main rail line tonight," the voice warned. "Every scanner east of the canal has been flagged for ${kAlt}. Use the maintenance ferry at pier twelve and trust nobody carrying a silver credential."`,
+      () => `## Inside the Holding Room
+
+A single overhead bulb swung lazily above a steel desk bolted to the tile floor. Across the glass partition, compliance officers reviewed printouts pulled from the harbor relay tower. Every unanswered question now converged on one timeline: seven missing hours between the dockside blackout and the emergency board vote.
+
+Remaining calm meant watching micro-expressions instead of listening to rehearsed denials. One nervous glance toward the sealed courier satchel confirmed that the real original copy of the ${k} dossier had never left the building.`,
+      () => `## Voices in Static
+
+At midnight the backup generator kicked over, dipping the safehouse into brief amber gloom before the secondary batteries stabilized. Spread across the workbench lay printed maps, transit tokens, and three hand-annotated pages recovered from a burned locker. Each clue pointed away from the obvious scapegoat and toward a quiet architectural flaw built into ${profile.setting} decades earlier.
+
+For the first time since the chase began, the pieces formed an unmistakable silhouette\u2014not of random crime, but of systematic erasure designed to silence anyone asking about ${kAlt}.`,
+      () => `## Threshold at Dawn
+
+Gray morning light began filtering through the slatted shutters, turning stale coffee cold in chipped ceramic mugs. Packs were zipped, backup drives duplicated across three micro-cards, and exit routes memorized down to the stairwell turn counts. Beyond the alley gate, sirens wailed faintly toward the financial district.
+
+Whatever waited on the next leg of the investigation, carrying verified proof changed the balance of power. Silence had protected the syndicate until tonight; daylight was about to expose every link in the chain.`,
+      () => `## Unlisted Freight Manifest
+
+On the third sub-basement catwalk, cargo manifests printed on yellowing thermal tape hung beside rusty pipe valves. None of the crates bore customs stamps, yet every serial number matched municipal infrastructure allocations billed to ghost clinics. Running a thumb across the ink smudge, the investigator noticed a handwritten margin note referencing ${k}.
+
+The dock supervisor kept his eyes fixed on his boots when questioned. Fear traveled fast along the waterfront, faster than any official memo.`,
+      () => `## Shadows in the Server Conservatory
+
+Rows of water-cooled glass blades stretched into dim violet shadow, breathing faint ozone into the aisle. At the far end of row twelve, one rack blinked amber instead of steady white\u2014an air-gapped node wired directly to the rooftop microwave dish. Bypassing the housing took ninety seconds and two borrowed diagnostic probes.
+
+Wait until the transfer finishes, whispered the earpiece. If they see a sudden drop in bandwidth around ${kAlt}, every blast door in this wing seals automatically.`,
+      () => `## Coffee Behind the Old Foundry
+
+Before dawn broke clean, they met at a crooked tin stall wedged between two shuttered machine shops. Steam rose off chipped glasses of spiced tea while distant cargo horns echoed off the breakwater. Neither spoke for the first full minute; exhaustion sat heavy behind both pairs of eyes.
+
+"You still think walking into the atrium changes their minds?" he asked softly, sliding an envelope across the wet counter. "Money buys juries, friend. Only public daylight scares boards."`,
+      () => `## Frequency Offset Seven
+
+Tuning the field scanner past emergency dispatch channels revealed a rhythmic burst repeating every eleven seconds\u2014compressed packets hopping between weather buoys and penthouse receivers. Logging three full cycles produced a partial key header stamped with an expired government research prefix.
+
+The city below kept sleeping beneath neon haze, unaware that its private records were moving like cargo across invisible airwaves.`,
+      () => `## The Archive Elevator
+
+Steel cables groaned inside the narrow service shaft as the car descended past flooded foundation levels forgotten on tourist maps. Emergency lanterns flickered along damp concrete walls covered in faded stencil markings from an older century. When the grate rattled open, dry air smelled sharply of cedarwood and magnetic tape.
+
+Someone had visited recently\u2014fresh boot scuffs cut cleanly through decades of settled dust toward vault drawer four.`,
+      () => `## Paper Copies Don't Burn Easily
+
+Unlike network drives that vanish on a remote command, binder clips and linen rag paper left stubborn traces. Inside the retired clerk's apartment above a stationery shop, three shoeboxes held carbon copies of clearance waivers signed years before the skyline towers existed.
+
+Every signature traced back to the same two consortium lawyers now sitting on the ${profile.setting} oversight committee.`,
+      () => `## Signal Flare Over the Pier
+
+A cold gust swept the timber pilings as distant searchlights swung low across black water. Ducking beneath the gantry truss, she checked the battery bar on her recorder\u2014eleven percent remaining, just enough to reach the relay buoy beyond the seawall.
+
+Boots clattered down the iron steps thirty yards behind her. She slipped over the wet railing into the flat-bottomed skiff just as floodlights lit the pier empty.`,
+      () => `## Dead Drop in the Bookshop
+
+Between outdated marine engineering manuals on shelf C, a hollowed cloth binding concealed two micro-cassettes and a locker token from the central station. The elderly proprietor barely glanced up from her ledger as the bell chimed.
+
+"Rain brings strange collectors," she remarked without looking away from her spectacles. "The man who left that book yesterday looked like he hadn't slept since Tuesday."`,
+      () => `## Countdown Behind Glass
+
+Up on the thirty-eighth floor, acoustic glass muted street noise to a hollow pressure against the ears. Across the polished conference table sat four executives flanked by legal counsel, watching encrypted metrics climb on wall-mounted displays. Nobody checked their watches aloud, yet every gaze drifted toward the clock above the fire door.
+
+When the courier alarm tripped in the east stairwell, the lead counsel's pen froze mid-sentence.`,
+      () => `## Fracture in the Alibi
+
+Comparing municipal toll receipts against satellite parking logs turned up an unmistakable contradiction: the armored van listed as parked for maintenance had crossed the bay bridge twice between midnight and two a.m. That single twenty-minute discrepancy dismantled three weeks of carefully staged testimony.
+
+Suddenly the hunters realized their own footsteps had been recorded all along.`,
+      () => `## Across the Quiet Courtyard
+
+By early afternoon rain had thinned to a fine silver mist curling around courtyard banyan roots. Seated on a stone bench where no directional microphones could cleanly isolate voices beneath fountain spray, two former rivals traded final terms.
+
+Truth would not repair everything broken in ${profile.setting}, both agreed\u2014but burying one more witness would cost whatever soul the city still claimed.`
+    ];
+    const pickedIdx2 = (chapterNum * 5 + slotIdx) % fModules.length;
+    return fModules[pickedIdx2]();
+  }
+  const nfModules = [
+    () => `## Field Case Study: Turning ${capitalizeWord(k)} Into Execution
+
+To see how "${chapterTitle}" works outside idealized textbooks, examine a common real-world bottleneck. Teams and solo creators frequently invest heavy energy into planning tools while starving the actual production block of uninterrupted time. When an individual shifts from open-ended multitasking to scheduled single-thread sprints centered on ${k}, output quality rises sharply within two weeks.
+
+First, every recurring interruption is routed into two fixed daily check-in windows rather than answered continuously. Second, each work session opens with a single written deliverable rather than a broad category like "work on project." Within thirty days, stress drops while finished work doubles.`,
+    () => `## Diagnostic Breakdown: Avoiding Traps Around ${capitalizeWord(kAlt)}
+
+Even motivated readers stumble over subtle friction points when applying ${profile.subject} under tight deadlines. Recognizing these three warning patterns early saves weeks of wasted effort:
+
+1. Mistaking motion for measurable output\u2014polishing peripheral settings instead of completing the core milestone.
+2. Overbuilding rigid schedules that shatter the first time an unexpected client request or personal emergency arrives.
+3. Evaluating daily effort emotionally rather than inspecting objective weekly trends.
+
+When any of those signals appear, scale the commitment down for forty-eight hours rather than abandoning the habit altogether.`,
+    () => `## Step-by-Step Implementation Protocol
+
+Translate the principles of ${chapterTitle} into immediate action with this twenty-minute setup routine:
+
+- Clear your active workspace of secondary tabs, alerts, and unrelated reference documents.
+- Write one specific target outcome for your upcoming ${k} session at the top of a blank page.
+- Set a physical timer for forty-five minutes and batch minor administrative questions onto a scratchpad until the timer finishes.
+- Close the session by recording two sentences describing exactly where the next block should begin tomorrow.`,
+    () => `## Deeper Architecture: Connecting ${capitalizeWord(k)} and ${capitalizeWord(kAlt)}
+
+True leverage emerges when individual habits connect into a coherent operating rhythm. Notice how preparation completed the night before removes morning decision fatigue, which in turn protects creative stamina for complex problem solving. Over several quarters, small structural advantages\u2014cleaner notes, sharper briefs, faster review loops\u2014compound into an unmistakable edge.
+
+Ask yourself at the close of each week: which single process consumed disproportionate energy without producing proportional clarity? Refining that constraint delivers far greater gains than pushing harder on everything else.`,
+    () => `## Reader Reflection & Application Audit
+
+Before advancing to the next section, take five quiet minutes to apply this chapter directly to your current week:
+
+1. Identify one recurring commitment related to ${k} that no longer aligns with your primary objective.
+2. Sketch a simpler default workflow that requires half as many manual handoffs or context switches.
+3. Choose one measurable indicator you will review every Sunday evening for the next four weeks.
+
+Books create lasting change only at the exact moment ideas become scheduled behavior.`,
+    () => `## Counterintuitive Trade-Offs Worth Making
+
+Many ambitious builders secretly resist simplification because complex routines feel industrious. Yet deliberate omission is often where mastery lives. Choosing to complete two vital deliverables cleanly beats half-finishing seven secondary initiatives.
+
+When deciding what deserves your sharpest hours around ${kAlt}, ask: "If only one outcome from this week mattered six months from now, which would it be?" Protect that commitment ruthlessly and let lower-leverage noise wait its turn.`,
+    () => `## Designing Friction For Distractions, Flow For Deep Craft
+
+Behavior follows ease. Put twenty seconds of healthy friction between yourself and reactive habits\u2014signed-out feeds, phones parked outside the workspace, notifications muted until noon\u2014while keeping primary tools open and ready on desk.
+
+Within ten days, starting deep work requires dramatically less willpower because the room itself nudges your attention toward creation rather than consumption.`,
+    () => `## Energy Budgeting Over Clock Watching
+
+Two hours on a rested morning routinely outperform six fragmented hours late at night. Map your personal peak clarity window across seven consecutive days before locking major commitments onto your calendar.
+
+Reserve high-cognition crafting, writing, and strategic design for peak energy; group routine correspondence, billing, and administrative sorting into natural afternoon troughs.`,
+    () => `## Building Short Feedback Loops
+
+Long projects stall when months pass between real reality checks. Break quarterly goals into fourteen-day cycles with small tangible checkpoints\u2014a shipped draft, a working prototype, or ten real customer interviews.
+
+Short feedback loops catch flawed assumptions early when course corrections cost afternoon edits rather than wasted quarters.`,
+    () => `## Written Clarity Before Group Discussion
+
+Clear writing exposes fuzzy thinking faster than hour-long brainstorms. Before requesting collaborators' time on a problem tied to ${k}, spend fifteen quiet minutes drafting a one-page brief outlining context, constraints, and two concrete options.
+
+Meetings shrink by half while decisions turn sharper and easier to document.`,
+    () => `## Handling Disruptions Without Derailing the Week
+
+Unexpected urgent demands arrive in every real career. What separates resilient practitioners from burned-out ones is a pre-built triage rule:
+
+- Pause optional polish tasks immediately.
+- Protect at least one non-negotiable thirty-minute anchor block daily.
+- Schedule a deliberate thirty-minute cleanup block Friday to reset back to normal cadence.`,
+    () => `## From Isolated Tips to Cohesive Systems
+
+Tips help on good days; systems carry you through chaotic ones. Connect your capture inbox, calendar blocks, and weekly review onto one simple loop so important ideas never vanish between meetings.
+
+Review the chain monthly and remove any step you skipped twice in a row\u2014complexity unused is weight wasted.`,
+    () => `## Measuring Progress Without Anxiety
+
+Obsessing over lagging outcomes creates constant emotional swings, while ignoring feedback leads to drift. Pick two steady input metrics under your direct control\u2014such as uninterrupted deep-focus hours logged weekly\u2014and check outcome numbers only once per month.
+
+This calm cadence sustains confidence while keeping standards high.`,
+    () => `## Protecting Creative Incubation Time
+
+Continuous input crowds out original synthesis. Walks without podcasts, quiet showers, and margin between meetings are not wasted hours\u2014they are where subconscious connections link scattered insights from ${kAlt} into breakthroughs.
+
+Guard small pockets of unscheduled silence every week just as seriously as high-output blocks.`,
+    () => `## Onboarding Future Habits With Minimum Friction
+
+Never overhaul five routines simultaneously. Install one small cornerstone anchor for twenty-one days until it feels automatic before adding the next layer.
+
+Steady sequencing beats dramatic bursts that collapse by month two.`,
+    () => `## Quick Troubleshooting Reference for This Chapter
+
+If you find yourself hesitating when opening your next session, check three instant fixes: shrink the opening step until it takes under five minutes, verify what "done" looks like in one plain sentence, and remove the nearest source of visual clutter.
+
+Momentum begins cleanly once ambiguity disappears.`
+  ];
+  const pickedIdx = (chapterNum * 5 + slotIdx) % nfModules.length;
+  return nfModules[pickedIdx]();
+}
+function expandChapterToTargetWords(chapter, targetWordsPerChapter, profile, genre, language) {
+  let content = (chapter.content || "").trim();
+  let currentWords = content.split(/\s+/).filter(Boolean).length;
+  const maxUniqueSlots = language === "Hinglish" || language === "Hindi" ? 6 : 16;
+  const usedSlots = /* @__PURE__ */ new Set();
+  let modIdx = 0;
+  while (currentWords < targetWordsPerChapter * 0.92 && modIdx < maxUniqueSlots) {
+    const pickedSlot = modIdx;
+    if (!usedSlots.has(pickedSlot)) {
+      usedSlots.add(pickedSlot);
+      const addition = buildExpansionModule(
+        chapter.number,
+        chapter.title,
+        pickedSlot,
+        profile,
+        genre,
+        language
+      );
+      content = `${content}
+
+${addition}`;
+      currentWords = content.split(/\s+/).filter(Boolean).length;
+    }
+    modIdx += 1;
+  }
+  return {
+    ...chapter,
+    content,
+    wordCount: currentWords
+  };
+}
+function synthesizeLocalBookManuscript(params) {
+  const cleanPrompt = (params.prompt || "Practical deep focus habits and creative systems for modern builders").trim();
+  const language = params.language || "English";
+  const formatMode = params.formatMode || "ebook_and_paperback";
+  const genre = params.genre && params.genre !== "Auto" ? params.genre : inferBookGenreFromPrompt(cleanPrompt);
+  const trimSize = params.trimSize || "6x9";
+  const paperType = params.paperType || "cream";
+  const coverTheme = params.coverTheme || "Editorial Noir";
+  const primaryMarketplace = params.primaryMarketplace || "Amazon.com";
+  const inferredPages = params.targetPages && Number(params.targetPages) > 0 ? Number(params.targetPages) : params.targetChapters ? Math.max(24, Math.round(params.targetChapters * 10)) : 100;
+  const structure = computeTargetBookStructure(inferredPages, trimSize);
+  const chapterCount = params.targetChapters && !params.targetPages ? Math.max(3, Math.min(24, Math.round(params.targetChapters))) : structure.autoChapterCount;
+  const wordsPerChapter = params.targetChapters && !params.targetPages ? Math.max(450, Math.round((structure.targetWordCount - 400) / chapterCount)) : structure.wordsPerChapter;
+  const penName = (params.penName || "A. R. Sterling").trim();
+  const { first: authorFirstName, last: authorLastName } = formatAuthorNameParts(penName);
+  const profile = extractTopicProfile(cleanPrompt, genre);
+  const titleIdeas = deriveBookTitleAndIdeas(cleanPrompt, genre, language);
+  const mainTitle = titleIdeas[0];
+  const arcStages = getArcStages(genre, chapterCount, profile);
+  const chapters = arcStages.map((stage, idx) => {
+    const chNum = idx + 1;
+    const baseSections = buildChapterSectionBlocks(
+      chNum,
+      stage.title,
+      stage.focus,
+      stage.subsections,
+      profile,
+      genre,
+      language
+    ).join("\n\n");
+    const baseChapter = {
+      id: `ch_${chNum}`,
+      number: chNum,
+      title: stage.title,
+      summary: stage.focus,
+      content: baseSections,
+      wordCount: baseSections.split(/\s+/).filter(Boolean).length
+    };
+    return expandChapterToTargetWords(baseChapter, wordsPerChapter, profile, genre, language);
+  });
+  const fiction = isFictionGenre(genre);
+  const dedication = fiction ? `For readers who stay up for one more chapter\u2014and anyone who still believes hidden stories deserve daylight.` : `For focused creators, builders, and quiet learners turning everyday discipline into remarkable work.`;
+  const foreword = fiction ? `Every compelling story starts with a disturbance in an ordinary evening. Across these ${chapterCount} chapters (~${structure.targetPages} pages), "${mainTitle.title}" invites you deep inside ${profile.setting}\u2014exploring loyalty, truth, and high-stakes choices from the opening page through the final turning point.` : `Welcome to "${mainTitle.title}". Designed as a clear, structured ${structure.targetPages}-page field manual around ${profile.subject}, every chapter replaces vague theory with concrete frameworks, real-world case studies, and immediate implementation checklists tailored for both Kindle reading and print study.`;
+  const epilogue = fiction ? `As the final chapter closes, remember that every answered thread leaves behind its own quiet echo. Thank you for walking these corridors from beginning to end\u2014and if this story moved you, a brief Amazon review helps new readers discover this world.` : `Knowledge changes little until it reshapes Tuesday morning. Keep the checklists inside "${mainTitle.title}" close by during your weekly review, revisit the core principles whenever priorities crowd in, and thank you for making this book part of your personal library.`;
+  const aboutAuthor = `${penName} is an author focused on ${genre.toLowerCase()}, combining clear storytelling, structured research, and atmospheric worldbuilding for global Amazon Kindle and print readers.`;
+  const totalWords = chapters.reduce((acc, c) => acc + c.wordCount, 0) + dedication.split(/\s+/).length + foreword.split(/\s+/).length + epilogue.split(/\s+/).length + aboutAuthor.split(/\s+/).length;
+  const dims = computeKdpPaperbackDimensions(totalWords, trimSize, paperType, true);
+  const bullets = fiction ? [
+    `An immersive ${chapterCount}-chapter narrative (~${dims.estimatedPageCount} pages) set against vivid, high-stakes tension`,
+    `Rich sensory worldbuilding, sharp dialogue, and relentless chapter-by-chapter cliffhangers`,
+    `Cleanly formatted for effortless reading across Kindle devices, tablets, and ${trimSize}" paperback print`
+  ] : [
+    `Complete ${chapterCount}-chapter roadmap (~${dims.estimatedPageCount} pages) covering ${profile.subject} from fundamentals to execution`,
+    `Step-by-step frameworks, practical case studies, and weekly diagnostic checklists in every section`,
+    `Formatted to professional KDP trade standards for both Kindle eBooks and ${trimSize}" print editions`
+  ];
+  const closing = fiction ? `Scroll up and click Buy Now or Read for Free with Kindle Unlimited to begin Chapter 1 tonight.` : `Scroll up and click Buy Now to start applying Chapter 1 today.`;
+  const descriptionHtml = buildKdpDescriptionHtml(
+    mainTitle.title,
+    mainTitle.subtitle,
+    mainTitle.hook,
+    bullets,
+    closing
+  );
+  const kdp = {
+    language: language === "Hindi" ? "Hindi" : "English",
+    title: mainTitle.title,
+    subtitle: mainTitle.subtitle,
+    seriesName: fiction ? `${profile.shortLabel} Chronicles` : `${profile.shortLabel} Mastery Series`,
+    seriesNumber: "1",
+    editionNumber: "1",
+    authorFirstName,
+    authorLastName,
+    penName,
+    descriptionHtml,
+    descriptionPlain: stripHtmlTags(descriptionHtml),
+    keywords: buildKdpKeywordsFromPrompt(cleanPrompt, genre),
+    bisacCategories: BISAC_BY_GENRE[genre] || BISAC_BY_GENRE["Self-Help & Mindset"],
+    readingAgeMin: genre === "Children & Illustrated" ? "6" : "14",
+    readingAgeMax: genre === "Children & Illustrated" ? "11" : "18+",
+    primaryMarketplace,
+    publishingRights: "own_copyright",
+    adultContent: false,
+    trimSize,
+    paperType,
+    bleed: true,
+    ...dims
+  };
+  const now = Date.now();
+  return {
+    id: `book_${now}_${Math.floor(Math.random() * 9e3 + 1e3).toString(36)}`,
+    prompt: cleanPrompt,
+    formatMode,
+    genre,
+    language,
+    targetPages: structure.targetPages,
+    targetWordCount: structure.targetWordCount,
+    targetChapters: chapterCount,
+    coverTheme,
+    coverArtPrompt: `Editorial book cover illustration without any text or letters for "${mainTitle.title}" (${genre}), rich atmospheric lighting, symbolic centerpiece inspired by ${profile.subject}, ${coverTheme} color palette, clean negative space at top and bottom for typography.`,
+    titleIdeas,
+    dedication,
+    foreword,
+    chapters,
+    epilogue,
+    aboutAuthor,
+    kdp,
+    publishChecklist: {
+      signedInKdp: false,
+      copiedDetails: false,
+      uploadedManuscriptAndCover: false,
+      setAiDisclosureAndPricing: false
+    },
+    modelLabel: "NEXORA KDP Book Architect",
+    createdAt: now,
+    updatedAt: now
+  };
+}
+function sanitizeGeneratedBookProject(partial, fallback) {
+  const profile = extractTopicProfile(fallback.prompt, fallback.genre);
+  const structure = computeTargetBookStructure(fallback.targetPages || 100, fallback.kdp.trimSize);
+  const targetPerChapter = Math.max(
+    400,
+    Math.round(structure.targetWordCount / Math.max(1, fallback.chapters.length))
+  );
+  const safeChapters = Array.isArray(partial.chapters) && partial.chapters.length >= 3 ? partial.chapters.slice(0, 24).map((ch, i) => {
+    const rawContent = typeof ch.content === "string" && ch.content.trim().length > 120 ? ch.content.trim() : fallback.chapters[i % fallback.chapters.length].content;
+    const title = typeof ch.title === "string" && ch.title.trim() ? ch.title.trim().slice(0, 95) : fallback.chapters[i % fallback.chapters.length].title;
+    const baseCh = {
+      id: `ch_${i + 1}`,
+      number: i + 1,
+      title,
+      summary: typeof ch.summary === "string" && ch.summary.trim() ? ch.summary.trim().slice(0, 260) : fallback.chapters[i % fallback.chapters.length].summary,
+      content: rawContent,
+      wordCount: rawContent.split(/\s+/).filter(Boolean).length
+    };
+    return expandChapterToTargetWords(
+      baseCh,
+      targetPerChapter,
+      profile,
+      fallback.genre,
+      fallback.language
+    );
+  }) : fallback.chapters;
+  const titleIdeas = Array.isArray(partial.titleIdeas) && partial.titleIdeas.length >= 2 ? partial.titleIdeas.slice(0, 5).filter((t) => typeof t?.title === "string" && t.title.trim()).map((t) => ({
+    title: String(t.title).trim().slice(0, 90),
+    subtitle: typeof t.subtitle === "string" ? t.subtitle.trim().slice(0, 120) : "",
+    hook: typeof t.hook === "string" ? t.hook.trim().slice(0, 240) : ""
+  })) : fallback.titleIdeas;
+  const rawKeywords = Array.isArray(partial.kdp?.keywords) ? partial.kdp.keywords.map((k) => sanitizeKdpKeyword(String(k))).filter(Boolean).slice(0, 7) : [];
+  const keywords = rawKeywords.length >= 7 ? rawKeywords : [...rawKeywords, ...fallback.kdp.keywords.filter((k) => !rawKeywords.includes(k))].slice(0, 7);
+  const rawBisac = Array.isArray(partial.kdp?.bisacCategories) ? partial.kdp.bisacCategories.map((c) => String(c).trim()).filter(Boolean).slice(0, 2) : [];
+  const bisacCategories = rawBisac.length >= 2 ? rawBisac : [...rawBisac, ...fallback.kdp.bisacCategories.filter((c) => !rawBisac.includes(c))].slice(0, 2);
+  const descriptionHtml = typeof partial.kdp?.descriptionHtml === "string" && partial.kdp.descriptionHtml.trim().length > 60 ? partial.kdp.descriptionHtml.trim() : fallback.kdp.descriptionHtml;
+  const totalWords = safeChapters.reduce((acc, c) => acc + c.wordCount, 0) + 250;
+  const dims = computeKdpPaperbackDimensions(
+    totalWords,
+    fallback.kdp.trimSize,
+    fallback.kdp.paperType,
+    fallback.kdp.bleed
+  );
+  const selectedTitle = typeof partial.kdp?.title === "string" && partial.kdp.title.trim() ? partial.kdp.title.trim().slice(0, 95) : titleIdeas[0]?.title || fallback.kdp.title;
+  const selectedSubtitle = typeof partial.kdp?.subtitle === "string" && partial.kdp.subtitle.trim() ? partial.kdp.subtitle.trim().slice(0, 120) : titleIdeas[0]?.subtitle || fallback.kdp.subtitle;
+  return {
+    ...fallback,
+    targetWordCount: totalWords,
+    coverArtPrompt: typeof partial.coverArtPrompt === "string" && partial.coverArtPrompt.trim().length > 20 ? partial.coverArtPrompt.trim().slice(0, 420) : fallback.coverArtPrompt,
+    titleIdeas: titleIdeas.length >= 2 ? titleIdeas : fallback.titleIdeas,
+    dedication: typeof partial.dedication === "string" && partial.dedication.trim() ? partial.dedication.trim().slice(0, 500) : fallback.dedication,
+    foreword: typeof partial.foreword === "string" && partial.foreword.trim() ? partial.foreword.trim().slice(0, 1400) : fallback.foreword,
+    chapters: safeChapters,
+    epilogue: typeof partial.epilogue === "string" && partial.epilogue.trim() ? partial.epilogue.trim().slice(0, 1400) : fallback.epilogue,
+    aboutAuthor: typeof partial.aboutAuthor === "string" && partial.aboutAuthor.trim() ? partial.aboutAuthor.trim().slice(0, 800) : fallback.aboutAuthor,
+    kdp: {
+      ...fallback.kdp,
+      title: selectedTitle,
+      subtitle: selectedSubtitle,
+      seriesName: typeof partial.kdp?.seriesName === "string" ? partial.kdp.seriesName.trim().slice(0, 80) : fallback.kdp.seriesName,
+      descriptionHtml,
+      descriptionPlain: stripHtmlTags(descriptionHtml),
+      keywords,
+      bisacCategories,
+      ...dims
+    },
+    modelLabel: typeof partial.modelLabel === "string" && partial.modelLabel.trim() ? partial.modelLabel.trim() : fallback.modelLabel
+  };
+}
+
 // serverApp.ts
 var TEXT_MODEL = "gemini-4-hydrogen";
 var FREE_SCRIPT_MODEL = "gemini-3.5-flash-lite";
@@ -19998,6 +21182,330 @@ Language for lyrics (if vocal): ${language}`,
       }
     }
     res.json({ blueprint: baseBlueprint });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+app.post("/api/ebook", async (req, res) => {
+  try {
+    const {
+      prompt = "",
+      formatMode = "ebook_and_paperback",
+      genre = "Auto",
+      language = "English",
+      targetPages,
+      targetChapters,
+      penName = "A. R. Sterling",
+      trimSize = "6x9",
+      paperType = "cream",
+      coverTheme = "Editorial Noir",
+      primaryMarketplace = "Amazon.com",
+      customInstructions = ""
+    } = req.body;
+    const cleanPrompt = (prompt || "").replace(/\r\n/g, " ").trim();
+    if (!cleanPrompt) {
+      res.status(400).json({ error: "Describe the book, story, or non-fiction topic you want to create." });
+      return;
+    }
+    const baseBook = synthesizeLocalBookManuscript({
+      prompt: cleanPrompt,
+      formatMode,
+      genre,
+      language,
+      targetPages,
+      targetChapters,
+      penName,
+      trimSize,
+      paperType,
+      coverTheme,
+      primaryMarketplace
+    });
+    const hasGeminiKey = isEnvConfigured("GEMINI_API_KEY", "MY_GEMINI_API_KEY");
+    if (hasGeminiKey) {
+      try {
+        const ai = getGeminiClient();
+        const cleanCustom = sanitizeCustomInstructions(customInstructions);
+        const chapterCount = baseBook.chapters.length;
+        const sysPrompt = appendCustomInstructions(
+          "You are an acclaimed bestselling book author, developmental editor, and Amazon KDP publishing strategist. Write deeply informative, original, concrete, publish-ready prose tailored to the exact book topic and genre. Never repeat templates, filler sentences, or vague summaries. Include vivid scenes, concrete frameworks, real-world examples, and clear Markdown ## section subheadings.",
+          cleanCustom
+        );
+        const outlineInteraction = await Promise.race([
+          ai.interactions.create({
+            model: TEXT_MODEL,
+            input: `Design the complete publishing blueprint and ${chapterCount}-chapter outline for a ${baseBook.targetPages}-page Amazon KDP book (~${baseBook.targetWordCount} words at ${baseBook.kdp.trimSize}" trim).
+Topic / Brief: "${cleanPrompt}"
+Format: ${formatMode}
+Genre: ${baseBook.genre}
+Language: ${language}
+Author Pen Name: ${baseBook.kdp.penName}
+Marketplace: ${baseBook.kdp.primaryMarketplace}
+
+Requirements:
+1. Provide 4 authentic, genre-appropriate titleIdeas (real compelling book titles\u2014do not force buzzwords like "Blueprint" onto fiction novels).
+2. Set title, subtitle, seriesName, and a rich Amazon KDP descriptionHtml (<p><b>...</b></p>, compelling hook <p>, benefit bullets <ul><li>...</li></ul>, closing CTA <p><i>...</i></p>).
+3. Provide 7 high-intent Amazon KDP SEO keywords (each <= 50 characters) and 2 accurate Amazon BISAC categories.
+4. Write warm, book-specific dedication, foreword, epilogue, aboutAuthor, and a text-free coverArtPrompt.
+5. Provide an outline array of exactly ${chapterCount} distinct chapters\u2014each with a strong title, detailed 2-sentence summary, and 3 specific keyTopics/scenes to write in full prose.`,
+            system_instruction: sysPrompt,
+            generation_config: { thinking_level: "low" },
+            store: false,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: {
+                type: "object",
+                required: ["title", "titleIdeas", "descriptionHtml", "keywords", "bisacCategories", "outline"],
+                properties: {
+                  title: { type: "string" },
+                  subtitle: { type: "string" },
+                  seriesName: { type: "string" },
+                  titleIdeas: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["title", "subtitle", "hook"],
+                      properties: {
+                        title: { type: "string" },
+                        subtitle: { type: "string" },
+                        hook: { type: "string" }
+                      }
+                    }
+                  },
+                  descriptionHtml: { type: "string" },
+                  keywords: { type: "array", items: { type: "string" } },
+                  bisacCategories: { type: "array", items: { type: "string" } },
+                  dedication: { type: "string" },
+                  foreword: { type: "string" },
+                  epilogue: { type: "string" },
+                  aboutAuthor: { type: "string" },
+                  coverArtPrompt: { type: "string" },
+                  outline: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["number", "title", "summary", "keyTopics"],
+                      properties: {
+                        number: { type: "integer" },
+                        title: { type: "string" },
+                        summary: { type: "string" },
+                        keyTopics: { type: "array", items: { type: "string" } }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }),
+          new Promise(
+            (_, reject) => setTimeout(() => reject(new Error("Book outline timeout")), 18e3)
+          )
+        ]);
+        const rawOutline = (outlineInteraction.output_text || "").trim();
+        if (rawOutline) {
+          const parsedOutline = JSON.parse(rawOutline);
+          const rawOutlines = Array.isArray(parsedOutline.outline) ? parsedOutline.outline : [];
+          const chapterTargets = baseBook.chapters.map((fallbackCh, idx) => {
+            const matched = rawOutlines[idx];
+            return {
+              number: idx + 1,
+              title: matched?.title?.trim() || fallbackCh.title,
+              summary: matched?.summary?.trim() || fallbackCh.summary,
+              keyTopics: Array.isArray(matched?.keyTopics) && matched.keyTopics.length > 0 ? matched.keyTopics.slice(0, 4) : [fallbackCh.title]
+            };
+          });
+          const batchSize = 4;
+          const batches = [];
+          for (let i = 0; i < chapterTargets.length; i += batchSize) {
+            batches.push(chapterTargets.slice(i, i + batchSize));
+          }
+          const batchResults = await Promise.all(
+            batches.slice(0, 5).map(async (batch) => {
+              try {
+                const chInteraction = await Promise.race([
+                  ai.interactions.create({
+                    model: TEXT_MODEL,
+                    input: `Write complete, deep, publish-ready chapter manuscripts for the book "${String(parsedOutline.title || baseBook.kdp.title)}" (${baseBook.genre}, Language: ${language}).
+Core premise: "${cleanPrompt}"
+
+For EACH chapter below, write 700\u20131,000 words of rich, non-repetitive, substantive content structured with 3 clear Markdown subsections (using "## Section Heading"), vivid concrete details/examples/dialogue, actionable lists where relevant, and strong narrative flow. Do NOT write summaries or placeholders\u2014write the actual book pages ready for Kindle & print readers.
+
+Chapters to write:
+${batch.map(
+                      (c) => `- Chapter ${c.number}: "${c.title}" \u2014 ${c.summary} | Cover specifically: ${c.keyTopics.join("; ")}`
+                    ).join("\n")}`,
+                    system_instruction: sysPrompt,
+                    generation_config: { thinking_level: "low" },
+                    store: false,
+                    response_format: {
+                      type: "text",
+                      mime_type: "application/json",
+                      schema: {
+                        type: "object",
+                        required: ["chapters"],
+                        properties: {
+                          chapters: {
+                            type: "array",
+                            items: {
+                              type: "object",
+                              required: ["number", "title", "content"],
+                              properties: {
+                                number: { type: "integer" },
+                                title: { type: "string" },
+                                summary: { type: "string" },
+                                content: { type: "string" }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }),
+                  new Promise(
+                    (_, reject) => setTimeout(() => reject(new Error("Chapter batch timeout")), 28e3)
+                  )
+                ]);
+                const chRaw = (chInteraction.output_text || "").trim();
+                if (!chRaw) return [];
+                const chParsed = JSON.parse(chRaw);
+                return Array.isArray(chParsed.chapters) ? chParsed.chapters : [];
+              } catch {
+                return [];
+              }
+            })
+          );
+          const flatGenerated = batchResults.flat();
+          const finalAiChapters = chapterTargets.map((target, idx) => {
+            const found = flatGenerated.find((g) => Number(g.number) === target.number) || flatGenerated[idx];
+            return {
+              number: target.number,
+              title: found?.title?.trim() || target.title,
+              summary: found?.summary?.trim() || target.summary,
+              content: found?.content && found.content.trim().length > 180 ? found.content.trim() : baseBook.chapters[idx % baseBook.chapters.length].content
+            };
+          });
+          const merged = sanitizeGeneratedBookProject(
+            {
+              titleIdeas: Array.isArray(parsedOutline.titleIdeas) ? parsedOutline.titleIdeas : void 0,
+              chapters: finalAiChapters,
+              dedication: typeof parsedOutline.dedication === "string" ? parsedOutline.dedication : void 0,
+              foreword: typeof parsedOutline.foreword === "string" ? parsedOutline.foreword : void 0,
+              epilogue: typeof parsedOutline.epilogue === "string" ? parsedOutline.epilogue : void 0,
+              aboutAuthor: typeof parsedOutline.aboutAuthor === "string" ? parsedOutline.aboutAuthor : void 0,
+              coverArtPrompt: typeof parsedOutline.coverArtPrompt === "string" ? parsedOutline.coverArtPrompt : void 0,
+              kdp: {
+                title: typeof parsedOutline.title === "string" ? parsedOutline.title : void 0,
+                subtitle: typeof parsedOutline.subtitle === "string" ? parsedOutline.subtitle : void 0,
+                seriesName: typeof parsedOutline.seriesName === "string" ? parsedOutline.seriesName : void 0,
+                descriptionHtml: typeof parsedOutline.descriptionHtml === "string" ? parsedOutline.descriptionHtml : void 0,
+                keywords: Array.isArray(parsedOutline.keywords) ? parsedOutline.keywords.map((k) => String(k)) : void 0,
+                bisacCategories: Array.isArray(parsedOutline.bisacCategories) ? parsedOutline.bisacCategories.map((b) => String(b)) : void 0
+              },
+              modelLabel: "Gemini 4 KDP Book Architect"
+            },
+            baseBook
+          );
+          res.json({ book: merged, genres: BOOK_GENRES });
+          return;
+        }
+      } catch {
+      }
+    }
+    res.json({ book: baseBook, genres: BOOK_GENRES });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+app.post("/api/ebook/cover", async (req, res) => {
+  try {
+    const {
+      prompt = "",
+      title = "Kindle Edition",
+      theme = "Editorial Noir",
+      seed = Date.now()
+    } = req.body;
+    const cleanPrompt = (prompt || title || "").trim();
+    if (!cleanPrompt) {
+      res.status(400).json({ error: "Cover prompt is required." });
+      return;
+    }
+    const safeSeed = Number.isFinite(Number(seed)) ? Math.floor(Number(seed)) % 999999 : 4242;
+    const artPrompt = `${cleanPrompt}, book cover art without any text or letters, rich atmospheric editorial lighting, ${theme} palette`;
+    const encodedPrompt = encodeURIComponent(artPrompt.slice(0, 480));
+    const pollinationsKey = (process.env.POLLINATIONS_API_KEY || "").trim();
+    const candidates = [
+      ...pollinationsKey ? [
+        {
+          url: `https://gen.pollinations.ai/image/${encodedPrompt}?model=flux&width=800&height=1280&nologo=true&seed=${safeSeed}`,
+          headers: { Authorization: `Bearer ${pollinationsKey}`, Accept: "image/*" },
+          label: "FLUX Diffusion Cover Art"
+        }
+      ] : [],
+      {
+        url: `https://image.pollinations.ai/prompt/${encodedPrompt}?model=flux&width=800&height=1280&nologo=true&seed=${safeSeed}`,
+        headers: { Accept: "image/*" },
+        label: "FLUX Diffusion Cover Art"
+      }
+    ];
+    for (const c of candidates) {
+      try {
+        const resp = await fetch(c.url, {
+          headers: c.headers,
+          signal: AbortSignal.timeout(9e3)
+        });
+        if (resp.ok) {
+          const ctype = (resp.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+          if (ctype.startsWith("image/")) {
+            const buf = Buffer.from(await resp.arrayBuffer());
+            if (buf.length >= 2048) {
+              res.json({
+                coverArtUrl: `data:${ctype};base64,${buf.toString("base64")}`,
+                providerLabel: c.label
+              });
+              return;
+            }
+          }
+        }
+      } catch {
+      }
+    }
+    try {
+      const photoHit = await tryRealPhotographySearch(cleanPrompt, safeSeed % 4, "9:16", /* @__PURE__ */ new Set());
+      if (photoHit?.imageUrl) {
+        res.json({
+          coverArtUrl: photoHit.imageUrl,
+          providerLabel: "Editorial Photography Cover"
+        });
+        return;
+      }
+    } catch {
+    }
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1280" width="800" height="1280">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="54%" r="42%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.48"/>
+      <stop offset="65%" stop-color="#6366f1" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#020617" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="1280" fill="url(#bg)"/>
+  <circle cx="400" cy="690" r="380" fill="url(#halo)"/>
+  <circle cx="400" cy="690" r="210" fill="none" stroke="#fbbf24" stroke-opacity="0.35" stroke-width="2.5"/>
+  <circle cx="400" cy="690" r="140" fill="none" stroke="#fde68a" stroke-opacity="0.25" stroke-width="1.5"/>
+  <path d="M0 980 Q 220 880 420 960 T 800 920 L 800 1280 L 0 1280 Z" fill="#090d16" fill-opacity="0.65"/>
+</svg>`;
+    const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
+    res.json({
+      coverArtUrl: svgDataUrl,
+      providerLabel: "NEXORA Editorial Foil Studio"
+    });
   } catch (err) {
     const info = extractErrorInfo(err);
     res.status(info.status).json({ error: info.message });

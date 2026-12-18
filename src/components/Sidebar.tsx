@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BookMarked,
   BookOpen,
   Box,
   Code2,
@@ -46,6 +47,7 @@ export const TOOL_ITEMS: ToolNavItem[] = [
   { id: 'image', label: 'AI Image Generator', icon: ImageIcon },
   { id: 'image_pro', label: 'AI Image Studio Pro', icon: Wand2 },
   { id: 'music', label: 'AI Music Generator', icon: Music },
+  { id: 'ebook', label: 'Kindle & Book Studio', icon: BookMarked },
   { id: 'coding', label: 'AI Coding Assistant', icon: Code2 },
   { id: 'homework', label: 'Homework Helper', icon: BookOpen },
   { id: 'story', label: 'Story Generator', icon: Sparkles },

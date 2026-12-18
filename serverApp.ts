@@ -42,13 +42,23 @@ import {
   MUSIC_MOODS,
   sanitizeMusicBlueprint,
 } from './src/utils/musicDirector.ts';
+import {
+  BOOK_GENRES,
+  sanitizeGeneratedBookProject,
+  synthesizeLocalBookManuscript,
+} from './src/utils/ebookBuilder.ts';
 import type {
   AiProviderId,
   AppLanguage,
+  BookCoverTheme,
+  BookFormatMode,
+  BookGenre,
   GameCameraView,
   GameTargetEngine,
   MusicGenre,
   MusicMood,
+  PaperbackPaperType,
+  PaperbackTrimSize,
   StudioCreationMode,
   StudioScriptFile,
   UniversalProjectState,
@@ -3045,6 +3055,414 @@ Language for lyrics (if vocal): ${language}`,
     }
 
     res.json({ blueprint: baseBlueprint });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+// 6d. Amazon Kindle eBook & Paperback Studio Endpoints
+app.post('/api/ebook', async (req, res) => {
+  try {
+    const {
+      prompt = '',
+      formatMode = 'ebook_and_paperback',
+      genre = 'Auto',
+      language = 'English',
+      targetPages,
+      targetChapters,
+      penName = 'A. R. Sterling',
+      trimSize = '6x9',
+      paperType = 'cream',
+      coverTheme = 'Editorial Noir',
+      primaryMarketplace = 'Amazon.com',
+      customInstructions = '',
+    } = req.body as {
+      prompt?: string;
+      formatMode?: BookFormatMode;
+      genre?: BookGenre | 'Auto';
+      language?: AppLanguage;
+      targetPages?: number;
+      targetChapters?: number;
+      penName?: string;
+      trimSize?: PaperbackTrimSize;
+      paperType?: PaperbackPaperType;
+      coverTheme?: BookCoverTheme;
+      primaryMarketplace?: 'Amazon.com' | 'Amazon.in' | 'Amazon.co.uk';
+      customInstructions?: string;
+    };
+
+    const cleanPrompt = (prompt || '').replace(/\r\n/g, ' ').trim();
+    if (!cleanPrompt) {
+      res.status(400).json({ error: 'Describe the book, story, or non-fiction topic you want to create.' });
+      return;
+    }
+
+    const baseBook = synthesizeLocalBookManuscript({
+      prompt: cleanPrompt,
+      formatMode,
+      genre,
+      language,
+      targetPages,
+      targetChapters,
+      penName,
+      trimSize,
+      paperType,
+      coverTheme,
+      primaryMarketplace,
+    });
+
+    const hasGeminiKey = isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY');
+    if (hasGeminiKey) {
+      try {
+        const ai = getGeminiClient();
+        const cleanCustom = sanitizeCustomInstructions(customInstructions);
+        const chapterCount = baseBook.chapters.length;
+        const sysPrompt = appendCustomInstructions(
+          'You are an acclaimed bestselling book author, developmental editor, and Amazon KDP publishing strategist. Write deeply informative, original, concrete, publish-ready prose tailored to the exact book topic and genre. Never repeat templates, filler sentences, or vague summaries. Include vivid scenes, concrete frameworks, real-world examples, and clear Markdown ## section subheadings.',
+          cleanCustom
+        );
+
+        // Stage 1: Master Blueprint, Title Ideas, Full Amazon KDP Metadata & Chapter-by-Chapter Outline
+        const outlineInteraction = await Promise.race([
+          ai.interactions.create({
+            model: TEXT_MODEL,
+            input: `Design the complete publishing blueprint and ${chapterCount}-chapter outline for a ${baseBook.targetPages}-page Amazon KDP book (~${baseBook.targetWordCount} words at ${baseBook.kdp.trimSize}" trim).
+Topic / Brief: "${cleanPrompt}"
+Format: ${formatMode}
+Genre: ${baseBook.genre}
+Language: ${language}
+Author Pen Name: ${baseBook.kdp.penName}
+Marketplace: ${baseBook.kdp.primaryMarketplace}
+
+Requirements:
+1. Provide 4 authentic, genre-appropriate titleIdeas (real compelling book titles—do not force buzzwords like "Blueprint" onto fiction novels).
+2. Set title, subtitle, seriesName, and a rich Amazon KDP descriptionHtml (<p><b>...</b></p>, compelling hook <p>, benefit bullets <ul><li>...</li></ul>, closing CTA <p><i>...</i></p>).
+3. Provide 7 high-intent Amazon KDP SEO keywords (each <= 50 characters) and 2 accurate Amazon BISAC categories.
+4. Write warm, book-specific dedication, foreword, epilogue, aboutAuthor, and a text-free coverArtPrompt.
+5. Provide an outline array of exactly ${chapterCount} distinct chapters—each with a strong title, detailed 2-sentence summary, and 3 specific keyTopics/scenes to write in full prose.`,
+            system_instruction: sysPrompt,
+            generation_config: { thinking_level: 'low' },
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                required: ['title', 'titleIdeas', 'descriptionHtml', 'keywords', 'bisacCategories', 'outline'],
+                properties: {
+                  title: { type: 'string' },
+                  subtitle: { type: 'string' },
+                  seriesName: { type: 'string' },
+                  titleIdeas: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      required: ['title', 'subtitle', 'hook'],
+                      properties: {
+                        title: { type: 'string' },
+                        subtitle: { type: 'string' },
+                        hook: { type: 'string' },
+                      },
+                    },
+                  },
+                  descriptionHtml: { type: 'string' },
+                  keywords: { type: 'array', items: { type: 'string' } },
+                  bisacCategories: { type: 'array', items: { type: 'string' } },
+                  dedication: { type: 'string' },
+                  foreword: { type: 'string' },
+                  epilogue: { type: 'string' },
+                  aboutAuthor: { type: 'string' },
+                  coverArtPrompt: { type: 'string' },
+                  outline: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      required: ['number', 'title', 'summary', 'keyTopics'],
+                      properties: {
+                        number: { type: 'integer' },
+                        title: { type: 'string' },
+                        summary: { type: 'string' },
+                        keyTopics: { type: 'array', items: { type: 'string' } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Book outline timeout')), 18000)
+          ),
+        ]);
+
+        const rawOutline = (outlineInteraction.output_text || '').trim();
+        if (rawOutline) {
+          const parsedOutline = JSON.parse(rawOutline) as Record<string, unknown>;
+          const rawOutlines = Array.isArray(parsedOutline.outline)
+            ? (parsedOutline.outline as Array<{
+                number?: number;
+                title?: string;
+                summary?: string;
+                keyTopics?: string[];
+              }>)
+            : [];
+
+          const chapterTargets = baseBook.chapters.map((fallbackCh, idx) => {
+            const matched = rawOutlines[idx];
+            return {
+              number: idx + 1,
+              title: matched?.title?.trim() || fallbackCh.title,
+              summary: matched?.summary?.trim() || fallbackCh.summary,
+              keyTopics:
+                Array.isArray(matched?.keyTopics) && matched.keyTopics.length > 0
+                  ? matched.keyTopics.slice(0, 4)
+                  : [fallbackCh.title],
+            };
+          });
+
+          // Stage 2: Parallel batched full-prose chapter generation (3-4 chapters per batch)
+          const batchSize = 4;
+          const batches: typeof chapterTargets[] = [];
+          for (let i = 0; i < chapterTargets.length; i += batchSize) {
+            batches.push(chapterTargets.slice(i, i + batchSize));
+          }
+
+          const batchResults = await Promise.all(
+            batches.slice(0, 5).map(async (batch) => {
+              try {
+                const chInteraction = await Promise.race([
+                  ai.interactions.create({
+                    model: TEXT_MODEL,
+                    input: `Write complete, deep, publish-ready chapter manuscripts for the book "${String(parsedOutline.title || baseBook.kdp.title)}" (${baseBook.genre}, Language: ${language}).
+Core premise: "${cleanPrompt}"
+
+For EACH chapter below, write 700–1,000 words of rich, non-repetitive, substantive content structured with 3 clear Markdown subsections (using "## Section Heading"), vivid concrete details/examples/dialogue, actionable lists where relevant, and strong narrative flow. Do NOT write summaries or placeholders—write the actual book pages ready for Kindle & print readers.
+
+Chapters to write:
+${batch
+  .map(
+    (c) =>
+      `- Chapter ${c.number}: "${c.title}" — ${c.summary} | Cover specifically: ${c.keyTopics.join('; ')}`
+  )
+  .join('\n')}`,
+                    system_instruction: sysPrompt,
+                    generation_config: { thinking_level: 'low' },
+                    store: false,
+                    response_format: {
+                      type: 'text',
+                      mime_type: 'application/json',
+                      schema: {
+                        type: 'object',
+                        required: ['chapters'],
+                        properties: {
+                          chapters: {
+                            type: 'array',
+                            items: {
+                              type: 'object',
+                              required: ['number', 'title', 'content'],
+                              properties: {
+                                number: { type: 'integer' },
+                                title: { type: 'string' },
+                                summary: { type: 'string' },
+                                content: { type: 'string' },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  }),
+                  new Promise<never>((_, reject) =>
+                    setTimeout(() => reject(new Error('Chapter batch timeout')), 28000)
+                  ),
+                ]);
+
+                const chRaw = (chInteraction.output_text || '').trim();
+                if (!chRaw) return [];
+                const chParsed = JSON.parse(chRaw) as {
+                  chapters?: Array<{
+                    number?: number;
+                    title?: string;
+                    summary?: string;
+                    content?: string;
+                  }>;
+                };
+                return Array.isArray(chParsed.chapters) ? chParsed.chapters : [];
+              } catch {
+                return [];
+              }
+            })
+          );
+
+          const flatGenerated = batchResults.flat();
+          const finalAiChapters = chapterTargets.map((target, idx) => {
+            const found =
+              flatGenerated.find((g) => Number(g.number) === target.number) ||
+              flatGenerated[idx];
+            return {
+              number: target.number,
+              title: found?.title?.trim() || target.title,
+              summary: found?.summary?.trim() || target.summary,
+              content:
+                found?.content && found.content.trim().length > 180
+                  ? found.content.trim()
+                  : baseBook.chapters[idx % baseBook.chapters.length].content,
+            };
+          });
+
+          const merged = sanitizeGeneratedBookProject(
+            {
+              titleIdeas: Array.isArray(parsedOutline.titleIdeas)
+                ? (parsedOutline.titleIdeas as Array<{ title?: string; subtitle?: string; hook?: string }>)
+                : undefined,
+              chapters: finalAiChapters,
+              dedication: typeof parsedOutline.dedication === 'string' ? parsedOutline.dedication : undefined,
+              foreword: typeof parsedOutline.foreword === 'string' ? parsedOutline.foreword : undefined,
+              epilogue: typeof parsedOutline.epilogue === 'string' ? parsedOutline.epilogue : undefined,
+              aboutAuthor: typeof parsedOutline.aboutAuthor === 'string' ? parsedOutline.aboutAuthor : undefined,
+              coverArtPrompt:
+                typeof parsedOutline.coverArtPrompt === 'string' ? parsedOutline.coverArtPrompt : undefined,
+              kdp: {
+                title: typeof parsedOutline.title === 'string' ? parsedOutline.title : undefined,
+                subtitle: typeof parsedOutline.subtitle === 'string' ? parsedOutline.subtitle : undefined,
+                seriesName: typeof parsedOutline.seriesName === 'string' ? parsedOutline.seriesName : undefined,
+                descriptionHtml:
+                  typeof parsedOutline.descriptionHtml === 'string'
+                    ? parsedOutline.descriptionHtml
+                    : undefined,
+                keywords: Array.isArray(parsedOutline.keywords)
+                  ? parsedOutline.keywords.map((k) => String(k))
+                  : undefined,
+                bisacCategories: Array.isArray(parsedOutline.bisacCategories)
+                  ? parsedOutline.bisacCategories.map((b) => String(b))
+                  : undefined,
+              },
+              modelLabel: 'Gemini 4 KDP Book Architect',
+            },
+            baseBook
+          );
+          res.json({ book: merged, genres: BOOK_GENRES });
+          return;
+        }
+      } catch {
+        // Fall through cleanly to deterministic topic-rich book synthesizer
+      }
+    }
+
+    res.json({ book: baseBook, genres: BOOK_GENRES });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status).json({ error: info.message });
+  }
+});
+
+app.post('/api/ebook/cover', async (req, res) => {
+  try {
+    const {
+      prompt = '',
+      title = 'Kindle Edition',
+      theme = 'Editorial Noir',
+      seed = Date.now(),
+    } = req.body as {
+      prompt?: string;
+      title?: string;
+      theme?: BookCoverTheme;
+      seed?: number;
+    };
+
+    const cleanPrompt = (prompt || title || '').trim();
+    if (!cleanPrompt) {
+      res.status(400).json({ error: 'Cover prompt is required.' });
+      return;
+    }
+
+    const safeSeed = Number.isFinite(Number(seed)) ? Math.floor(Number(seed)) % 999999 : 4242;
+    const artPrompt = `${cleanPrompt}, book cover art without any text or letters, rich atmospheric editorial lighting, ${theme} palette`;
+
+    // 1. Try FLUX diffusion portrait art (800x1280 = 1:1.6 Kindle proportion)
+    const encodedPrompt = encodeURIComponent(artPrompt.slice(0, 480));
+    const pollinationsKey = (process.env.POLLINATIONS_API_KEY || '').trim();
+    const candidates: Array<{ url: string; headers: Record<string, string>; label: string }> = [
+      ...(pollinationsKey
+        ? [
+            {
+              url: `https://gen.pollinations.ai/image/${encodedPrompt}?model=flux&width=800&height=1280&nologo=true&seed=${safeSeed}`,
+              headers: { Authorization: `Bearer ${pollinationsKey}`, Accept: 'image/*' },
+              label: 'FLUX Diffusion Cover Art',
+            },
+          ]
+        : []),
+      {
+        url: `https://image.pollinations.ai/prompt/${encodedPrompt}?model=flux&width=800&height=1280&nologo=true&seed=${safeSeed}`,
+        headers: { Accept: 'image/*' },
+        label: 'FLUX Diffusion Cover Art',
+      },
+    ];
+
+    for (const c of candidates) {
+      try {
+        const resp = await fetch(c.url, {
+          headers: c.headers,
+          signal: AbortSignal.timeout(9000),
+        });
+        if (resp.ok) {
+          const ctype = (resp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+          if (ctype.startsWith('image/')) {
+            const buf = Buffer.from(await resp.arrayBuffer());
+            if (buf.length >= 2048) {
+              res.json({
+                coverArtUrl: `data:${ctype};base64,${buf.toString('base64')}`,
+                providerLabel: c.label,
+              });
+              return;
+            }
+          }
+        }
+      } catch {
+        // Fall through cleanly to photography/SVG fallback
+      }
+    }
+
+    // 2. Try curated photography search
+    try {
+      const photoHit = await tryRealPhotographySearch(cleanPrompt, safeSeed % 4, '9:16', new Set<string>());
+      if (photoHit?.imageUrl) {
+        res.json({
+          coverArtUrl: photoHit.imageUrl,
+          providerLabel: 'Editorial Photography Cover',
+        });
+        return;
+      }
+    } catch {
+      // Fall through cleanly to bespoke SVG cover illustration
+    }
+
+    // 3. Always return a crisp bespoke SVG editorial illustration data URL (zero text so Canvas renders sharp title)
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1280" width="800" height="1280">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="54%" r="42%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.48"/>
+      <stop offset="65%" stop-color="#6366f1" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#020617" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="1280" fill="url(#bg)"/>
+  <circle cx="400" cy="690" r="380" fill="url(#halo)"/>
+  <circle cx="400" cy="690" r="210" fill="none" stroke="#fbbf24" stroke-opacity="0.35" stroke-width="2.5"/>
+  <circle cx="400" cy="690" r="140" fill="none" stroke="#fde68a" stroke-opacity="0.25" stroke-width="1.5"/>
+  <path d="M0 980 Q 220 880 420 960 T 800 920 L 800 1280 L 0 1280 Z" fill="#090d16" fill-opacity="0.65"/>
+</svg>`;
+    const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+    res.json({
+      coverArtUrl: svgDataUrl,
+      providerLabel: 'NEXORA Editorial Foil Studio',
+    });
   } catch (err) {
     const info = extractErrorInfo(err);
     res.status(info.status).json({ error: info.message });

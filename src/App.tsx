@@ -11,6 +11,7 @@ import { HistoryView } from './components/HistoryView';
 import { ImageStudioView } from './components/ImageStudioView';
 import { AiImageProView } from './components/AiImageProView';
 import { MusicGeneratorView } from './components/MusicGeneratorView';
+import { KindleBookStudioView } from './components/KindleBookStudioView';
 import { HomeworkHelperView } from './components/HomeworkHelperView';
 import { YoutubeSeoView } from './components/YoutubeSeoView';
 import { CodingAssistantView } from './components/CodingAssistantView';
@@ -735,6 +736,13 @@ export default function App() {
           {activeTool === 'music' && (
             <MusicGeneratorView
               language={settings.language}
+              isUnlimited={Boolean(accountRecord?.isUnlimited)}
+            />
+          )}
+          {activeTool === 'ebook' && (
+            <KindleBookStudioView
+              language={settings.language}
+              defaultAuthorName={settings.profile.name}
               isUnlimited={Boolean(accountRecord?.isUnlimited)}
             />
           )}
