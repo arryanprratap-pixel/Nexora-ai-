@@ -454,6 +454,22 @@ var GAME_ENGINE_CATALOG = [
     supportsWebPreview: true
   },
   {
+    id: "unity",
+    label: "Unity Engine (C#)",
+    shortLabel: "Unity C#",
+    language: "C#",
+    fileExt: "cs",
+    supportsWebPreview: true
+  },
+  {
+    id: "unreal",
+    label: "Unreal Engine 5 (C++)",
+    shortLabel: "Unreal Engine 5",
+    language: "C++ / Python",
+    fileExt: "cpp",
+    supportsWebPreview: true
+  },
+  {
     id: "canvas2d",
     label: "HTML5 2D Canvas",
     shortLabel: "HTML5 2D Canvas",
@@ -480,14 +496,6 @@ var GAME_ENGINE_CATALOG = [
 ];
 var LEGACY_ENGINE_SPECS = [
   {
-    id: "unity",
-    label: "Unity Engine (C#)",
-    shortLabel: "Unity C#",
-    language: "C#",
-    fileExt: "cs",
-    supportsWebPreview: true
-  },
-  {
     id: "roblox",
     label: "Roblox Studio (Luau)",
     shortLabel: "Roblox Luau",
@@ -502,6 +510,7 @@ function getEngineSpec(engine) {
 function inferEngineLanguageFromPath(filePath, engine) {
   const lower = (filePath || "").toLowerCase();
   if (lower.endsWith(".cs")) return "csharp";
+  if (lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".h") || lower.endsWith(".hpp")) return "cpp";
   if (lower.endsWith(".luau") || lower.endsWith(".lua")) return "lua";
   if (lower.endsWith(".py")) return "python";
   if (lower.endsWith(".css")) return "css";
@@ -509,10 +518,11 @@ function inferEngineLanguageFromPath(filePath, engine) {
   if (lower.endsWith(".ts") || lower.endsWith(".tsx")) return "typescript";
   if (lower.endsWith(".sql")) return "sql";
   if (lower.endsWith(".md")) return "markdown";
-  if (lower.endsWith(".json")) return "json";
-  if (lower.endsWith(".env") || lower.endsWith(".env.example")) return "text";
+  if (lower.endsWith(".json") || lower.endsWith(".uproject")) return "json";
+  if (lower.endsWith(".ini") || lower.endsWith(".env") || lower.endsWith(".env.example")) return "text";
   if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
   if (engine === "unity") return "csharp";
+  if (engine === "unreal") return "cpp";
   if (engine === "roblox") return "lua";
   if (engine === "blender") return "python";
   return "html";
@@ -548,7 +558,7 @@ function extractMultiFileProject(rawText, engine, creationKind, fallbackTitle = 
   }
   if (files.length === 0 && text.length > 20) {
     const cleanedSingle = text.replace(/^```[a-zA-Z0-9_-]*\s*/i, "").replace(/\s*```$/i, "").trim();
-    const defaultPath = engine === "unity" ? creationKind === "video3d" ? "Assets/Scripts/CinematicDirector.cs" : "Assets/Scripts/GameController.cs" : engine === "roblox" ? creationKind === "video3d" ? "StarterPlayer/StarterPlayerScripts/CutsceneDirector.client.luau" : "ServerScriptService/GameManager.server.luau" : engine === "blender" ? creationKind === "video3d" ? "scripts/render_3d_animation.py" : "scripts/scene_builder.py" : "index.html";
+    const defaultPath = engine === "unity" ? creationKind === "video3d" ? "Assets/Scripts/CinematicDirector.cs" : "Assets/Scripts/GameController.cs" : engine === "unreal" ? creationKind === "video3d" ? "Source/NexoraCinema/CinematicDirector.cpp" : "Source/NexoraGame/NexoraCharacter.cpp" : engine === "roblox" ? creationKind === "video3d" ? "StarterPlayer/StarterPlayerScripts/CutsceneDirector.client.luau" : "ServerScriptService/GameManager.server.luau" : engine === "blender" ? creationKind === "video3d" ? "scripts/render_3d_animation.py" : "scripts/scene_builder.py" : "index.html";
     if (cleanedSingle.length > 20) {
       files.push({
         path: defaultPath,
@@ -1232,7 +1242,7 @@ ${assembled}`;
 }
 function ensureModularProjectFiles(html, files, engine, creationKind, title) {
   const validFiles = Array.isArray(files) ? files.filter((f) => f && typeof f.path === "string" && typeof f.content === "string") : [];
-  if (engine === "unity" || engine === "roblox" || engine === "blender") {
+  if (engine === "unity" || engine === "unreal" || engine === "roblox" || engine === "blender") {
     return { html, files: validFiles };
   }
   const nonJsonCount = validFiles.filter((f) => f.path !== "package.json").length;
@@ -3651,6 +3661,7 @@ function synthesizeCompleteThreeJsProject(state) {
       font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
       color: #f8fafc;
       touch-action: none;
+      overscroll-behavior: none;
     }
     canvas:not(.gta-minimap) { position: fixed; inset: 0; display: block; width: 100%; height: 100%; z-index: 0; }
     .danger-vignette {
@@ -3958,6 +3969,7 @@ function synthesizeCompleteThreeJsProject(state) {
       </div>
     </div>
     <div class="hud-actions">
+      <button type="button" class="icon-btn" id="quality-button" title="Graphics Quality (Auto / Ultra / Smooth)" aria-label="Cycle graphics quality" style="width:auto;padding:0 9px;font-size:10px;font-weight:700;letter-spacing:0.04em;">AUTO</button>
       <button type="button" class="icon-btn" id="daynight-button" title="Toggle Day/Night [T]" aria-label="Toggle Day/Night">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
       </button>
@@ -6777,8 +6789,52 @@ import { createGlbSlotManager } from './glbLoader.js';
       else renderer.render(scene, camera);
     }
 
+    // Adaptive DPR & Graphics Quality controller for stutter-free Android Play Store & desktop 60 FPS
+    const qualityModes = ['auto', 'ultra', 'smooth'];
+    let qualityIdx = 0;
+    const baseMaxDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    let currentDpr = isSoftwareGl ? 1 : Math.min(baseMaxDpr, 1.5);
+    let emaFrameMs = 16.6;
+    let lastPerfMs = performance.now();
+    let dprAdjustCooldown = 0;
+    const applyDpr = (dprVal) => {
+      const next = Math.max(0.85, Math.min(2.0, Number(dprVal.toFixed(2))));
+      if (Math.abs(next - currentDpr) < 0.08) return;
+      currentDpr = next;
+      renderer.setPixelRatio(next);
+      if (composer && typeof composer.setPixelRatio === 'function') composer.setPixelRatio(next);
+    };
+    const qualityBtn = document.getElementById('quality-button');
+    if (qualityBtn) {
+      qualityBtn.addEventListener('click', () => {
+        qualityIdx = (qualityIdx + 1) % qualityModes.length;
+        const qMode = qualityModes[qualityIdx];
+        qualityBtn.textContent = qMode === 'smooth' ? '60FPS' : qMode.toUpperCase();
+        if (!isSoftwareGl) {
+          if (qMode === 'ultra') applyDpr(baseMaxDpr);
+          else if (qMode === 'smooth') applyDpr(1.0);
+        }
+      });
+    }
+
     function tick() {
+      const nowMs = performance.now();
+      const rawFrameMs = Math.max(4, Math.min(100, nowMs - lastPerfMs));
+      lastPerfMs = nowMs;
       const dt = Math.min(0.05, Math.max(0.008, clock.getDelta()));
+      if (!isSoftwareGl && qualityModes[qualityIdx] === 'auto') {
+        emaFrameMs = emaFrameMs * 0.92 + rawFrameMs * 0.08;
+        dprAdjustCooldown = Math.max(0, dprAdjustCooldown - dt);
+        if (dprAdjustCooldown <= 0) {
+          if (emaFrameMs > 23 && currentDpr > 0.9) {
+            applyDpr(currentDpr - 0.15);
+            dprAdjustCooldown = 1.4;
+          } else if (emaFrameMs < 14.2 && currentDpr < baseMaxDpr) {
+            applyDpr(currentDpr + 0.12);
+            dprAdjustCooldown = 2.0;
+          }
+        }
+      }
       const st = document.body.dataset.state;
       if (hitStopTimer > 0) {
         hitStopTimer = Math.max(0, hitStopTimer - dt);
@@ -7506,6 +7562,11 @@ import { createGlbSlotManager } from './glbLoader.js';
       }
     } catch {}
 
+    if (!isSoftwareGl) {
+      try {
+        renderer.compile(scene, camera);
+      } catch {}
+    }
     syncHud();
     tick();`.replace(/^ {4}/gm, "");
   const rawFiles = [
@@ -11825,7 +11886,7 @@ function extractEngineSceneBlueprint(params) {
   };
   const theme = themeDefaults[biome];
   const cameraView = params.cameraView && params.cameraView !== "Auto" ? params.cameraView : inferAutoGameCamera(params.prompt || params.title || "");
-  const engineBadge = params.engine === "roblox" ? "Roblox Luau \xB7 Live 3D View" : params.engine === "blender" ? "Blender Python \xB7 Live 3D View" : params.engine === "unity" ? "Unity C# \xB7 Live 3D View" : "Three.js Web \xB7 Live 3D View";
+  const engineBadge = params.engine === "roblox" ? "Roblox Luau \xB7 Live 3D View" : params.engine === "blender" ? "Blender Python \xB7 Live 3D View" : params.engine === "unity" ? "Unity C# \xB7 Live 3D View" : params.engine === "unreal" ? "Unreal Engine 5 \xB7 Live 3D View" : "Three.js Web \xB7 Live 3D View";
   return {
     title: (params.title || "NEXORA 3D Build").slice(0, 64),
     engine: params.engine,
@@ -12642,6 +12703,830 @@ function buildEngineWebPreviewHtml(params) {
 </html>`;
 }
 
+// src/utils/engineExportBuilders.ts
+function sanitizeIdentifier(raw, fallback = "NexoraGame") {
+  const cleaned = (raw || "").replace(/[^a-zA-Z0-9]+/g, " ").trim().split(/\s+/).map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join("");
+  if (!cleaned || /^[0-9]/.test(cleaned)) return fallback;
+  return cleaned.slice(0, 32);
+}
+function hexToRgb01(hex, fallback = [0.22, 0.74, 0.97]) {
+  const match = (hex || "").trim().match(/^#?([0-9a-fA-F]{6})$/);
+  if (!match) return [fallback[0].toFixed(2), fallback[1].toFixed(2), fallback[2].toFixed(2)];
+  const n = parseInt(match[1], 16);
+  const r = (n >> 16 & 255) / 255;
+  const g = (n >> 8 & 255) / 255;
+  const b = (n & 255) / 255;
+  return [r.toFixed(2), g.toFixed(2), b.toFixed(2)];
+}
+function buildUnityProjectFiles(state, customTitle) {
+  const title = (customTitle || state.title || "NEXORA 3D Project").trim();
+  const safeProj = sanitizeIdentifier(title, "NexoraWorld");
+  const [pr, pg, pb] = hexToRgb01(state.primaryColor, [0.15, 0.48, 0.95]);
+  const [ar, ag, ab] = hexToRgb01(state.accentColor, [0.14, 0.83, 0.93]);
+  const speed = Math.max(4, Math.min(28, Number(state.playerSpeed) || 12));
+  const enemyCount = Math.max(0, Math.min(24, Number(state.enemyCount) || 6));
+  const camDistance = state.cameraView === "First-Person" ? 0 : state.cameraView === "Isometric 3D" ? 14 : state.cameraView === "Chase Cam" ? 8.2 : 6.6;
+  const camHeight = state.cameraView === "First-Person" ? 1.72 : state.cameraView === "Isometric 3D" ? 12.5 : 3.2;
+  const playerCs = `using UnityEngine;
+
+namespace ${safeProj}.Gameplay
+{
+    [RequireComponent(typeof(CharacterController))]
+    public class PlayerController : MonoBehaviour
+    {
+        [Header("Movement & Physics")]
+        public float moveSpeed = ${speed.toFixed(1)}f;
+        public float sprintMultiplier = 1.55f;
+        public float jumpHeight = 2.2f;
+        public float gravity = -24.0f;
+        public float turnSmoothTime = 0.09f;
+        public float worldHalfExtent = 60.0f;
+
+        [Header("Mobile Touch Input")]
+        public Vector2 virtualMoveInput;
+        public bool virtualJumpQueued;
+        public bool virtualSprintHeld;
+
+        private CharacterController _controller;
+        private Transform _cameraTransform;
+        private Vector3 _velocity;
+        private float _turnVelocity;
+        private float _coyoteTimer;
+        private bool _isGrounded;
+
+        private void Awake()
+        {
+            _controller = GetComponent<CharacterController>();
+            if (Camera.main != null)
+            {
+                _cameraTransform = Camera.main.transform;
+            }
+            Application.targetFrameRate = 60;
+            QualitySettings.vSyncCount = 0;
+        }
+
+        private void Update()
+        {
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            _isGrounded = _controller.isGrounded;
+            if (_isGrounded)
+            {
+                _coyoteTimer = 0.12f;
+                if (_velocity.y < 0f) _velocity.y = -2.0f;
+            }
+            else
+            {
+                _coyoteTimer = Mathf.Max(0f, _coyoteTimer - dt);
+            }
+
+            float h = Input.GetAxisRaw("Horizontal") + virtualMoveInput.x;
+            float v = Input.GetAxisRaw("Vertical") + virtualMoveInput.y;
+            Vector3 inputDir = Vector3.ClampMagnitude(new Vector3(h, 0f, v), 1f);
+
+            bool sprinting = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) || virtualSprintHeld;
+            float targetSpeed = moveSpeed * (sprinting ? sprintMultiplier : 1.0f);
+
+            if (inputDir.sqrMagnitude > 0.0025f)
+            {
+                float camYaw = _cameraTransform != null ? _cameraTransform.eulerAngles.y : 0f;
+                float targetAngle = Mathf.Atan2(inputDir.x, inputDir.z) * Mathf.Rad2Deg + camYaw;
+                float smoothAngle = Mathf.SmoothDampAngle(transform.eulerAngles.y, targetAngle, ref _turnVelocity, turnSmoothTime);
+                transform.rotation = Quaternion.Euler(0f, smoothAngle, 0f);
+
+                Vector3 moveDir = Quaternion.Euler(0f, targetAngle, 0f) * Vector3.forward;
+                _controller.Move(moveDir.normalized * (targetSpeed * inputDir.magnitude * dt));
+            }
+
+            bool jumpPressed = Input.GetButtonDown("Jump") || virtualJumpQueued;
+            virtualJumpQueued = false;
+            if (jumpPressed && _coyoteTimer > 0f)
+            {
+                _velocity.y = Mathf.Sqrt(jumpHeight * -2.0f * gravity);
+                _coyoteTimer = 0f;
+                GameManager.Instance?.PlayTone(440f, 0.11f);
+            }
+
+            _velocity.y += gravity * dt;
+            _controller.Move(_velocity * dt);
+
+            Vector3 clamped = transform.position;
+            clamped.x = Mathf.Clamp(clamped.x, -worldHalfExtent, worldHalfExtent);
+            clamped.z = Mathf.Clamp(clamped.z, -worldHalfExtent, worldHalfExtent);
+            transform.position = clamped;
+
+            if (GameManager.Instance != null)
+            {
+                Vector3 flatVel = _controller.velocity;
+                flatVel.y = 0f;
+                GameManager.Instance.UpdateSpeed(flatVel.magnitude);
+            }
+        }
+
+        private void OnTriggerEnter(Collider other)
+        {
+            if (other.CompareTag("Collectible"))
+            {
+                other.gameObject.SetActive(false);
+                GameManager.Instance?.AddScore(100);
+            }
+            else if (other.CompareTag("Hazard"))
+            {
+                GameManager.Instance?.ApplyDamage(15);
+            }
+        }
+    }
+}
+`;
+  const cameraCs = `using UnityEngine;
+
+namespace ${safeProj}.Gameplay
+{
+    public class SmoothFollowCamera : MonoBehaviour
+    {
+        public Transform target;
+        public float distance = ${camDistance.toFixed(2)}f;
+        public float height = ${camHeight.toFixed(2)}f;
+        public float smoothTime = 0.14f;
+        public float orbitSensitivity = 3.2f;
+        public LayerMask collisionLayers = ~0;
+        public bool isFirstPerson = ${state.cameraView === "First-Person" ? "true" : "false"};
+        public bool isIsometric = ${state.cameraView === "Isometric 3D" ? "true" : "false"};
+
+        private float _yaw;
+        private float _pitch = 18.0f;
+        private Vector3 _smoothVelocity;
+
+        private void LateUpdate()
+        {
+            if (target == null) return;
+
+            if (!isIsometric && (Input.GetMouseButton(1) || Input.touchCount == 1))
+            {
+                if (Input.touchCount == 1 && Input.GetTouch(0).phase == TouchPhase.Moved)
+                {
+                    Vector2 delta = Input.GetTouch(0).deltaPosition;
+                    _yaw += delta.x * orbitSensitivity * 0.06f;
+                    _pitch = Mathf.Clamp(_pitch - delta.y * orbitSensitivity * 0.04f, -12f, 58f);
+                }
+                else
+                {
+                    _yaw += Input.GetAxis("Mouse X") * orbitSensitivity;
+                    _pitch = Mathf.Clamp(_pitch - Input.GetAxis("Mouse Y") * orbitSensitivity, -12f, 58f);
+                }
+            }
+
+            if (isFirstPerson)
+            {
+                Vector3 fpPos = target.position + Vector3.up * height;
+                transform.position = Vector3.SmoothDamp(transform.position, fpPos, ref _smoothVelocity, 0.04f);
+                transform.rotation = Quaternion.Euler(_pitch, _yaw, 0f);
+                return;
+            }
+
+            Quaternion rot = isIsometric ? Quaternion.Euler(42f, 45f, 0f) : Quaternion.Euler(_pitch, _yaw, 0f);
+            Vector3 desiredOffset = rot * new Vector3(0f, 0f, -distance);
+            Vector3 pivot = target.position + Vector3.up * height;
+            Vector3 desiredPos = pivot + desiredOffset;
+
+            if (Physics.Linecast(pivot, desiredPos, out RaycastHit hit, collisionLayers, QueryTriggerInteraction.Ignore))
+            {
+                desiredPos = hit.point + hit.normal * 0.35f;
+            }
+
+            transform.position = Vector3.SmoothDamp(transform.position, desiredPos, ref _smoothVelocity, smoothTime);
+            transform.LookAt(target.position + Vector3.up * 1.35f);
+        }
+    }
+}
+`;
+  const managerCs = `using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace ${safeProj}.Gameplay
+{
+    public class GameManager : MonoBehaviour
+    {
+        public static GameManager Instance { get; private set; }
+
+        [Header("Session State")]
+        public int score;
+        public int combo = 1;
+        public int health = 100;
+        public float currentSpeed;
+        public float comboWindowSeconds = 4.0f;
+        public bool isGameOver;
+
+        private float _comboTimer;
+        private AudioSource _audio;
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
+            Instance = this;
+            _audio = gameObject.AddComponent<AudioSource>();
+            _audio.playOnAwake = false;
+        }
+
+        private void Update()
+        {
+            if (_comboTimer > 0f)
+            {
+                _comboTimer -= Time.deltaTime;
+                if (_comboTimer <= 0f) combo = 1;
+            }
+            if (isGameOver && Input.GetKeyDown(KeyCode.R))
+            {
+                RestartScene();
+            }
+        }
+
+        public void AddScore(int basePoints)
+        {
+            if (isGameOver) return;
+            score += basePoints * combo;
+            combo = Mathf.Min(8, combo + 1);
+            _comboTimer = comboWindowSeconds;
+            PlayTone(520f + combo * 45f, 0.14f);
+        }
+
+        public void UpdateSpeed(float speed)
+        {
+            currentSpeed = speed;
+        }
+
+        public void ApplyDamage(int amount)
+        {
+            if (isGameOver) return;
+            health = Mathf.Max(0, health - amount);
+            combo = 1;
+            PlayTone(160f, 0.22f);
+            if (health <= 0)
+            {
+                isGameOver = true;
+            }
+        }
+
+        public void RestartScene()
+        {
+            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+        }
+
+        public void PlayTone(float frequency, float duration)
+        {
+            int sampleRate = 44100;
+            int samples = Mathf.Max(64, Mathf.RoundToInt(sampleRate * duration));
+            float[] data = new float[samples];
+            for (int i = 0; i < samples; i++)
+            {
+                float t = (float)i / sampleRate;
+                float env = Mathf.Exp(-t * 14f);
+                data[i] = Mathf.Sin(2f * Mathf.PI * frequency * t) * env * 0.22f;
+            }
+            AudioClip clip = AudioClip.Create("NexoraTone", samples, 1, sampleRate, false);
+            clip.SetData(data, 0);
+            _audio.PlayOneShot(clip);
+        }
+
+        private void OnGUI()
+        {
+            GUIStyle style = new GUIStyle(GUI.skin.box) { fontSize = 18, alignment = TextAnchor.MiddleLeft };
+            GUI.Box(new Rect(18, 18, 250, 86), $"  ${title.replace(/"/g, "")}\\n  Score: {score}  (x{combo})\\n  HP: {health}%  \xB7  {currentSpeed:0.0} m/s", style);
+            if (isGameOver)
+            {
+                if (GUI.Button(new Rect(Screen.width * 0.5f - 100, Screen.height * 0.5f - 28, 200, 56), "Play Again (R)"))
+                {
+                    RestartScene();
+                }
+            }
+        }
+    }
+}
+`;
+  const editorCs = `#if UNITY_EDITOR
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using ${safeProj}.Gameplay;
+
+namespace ${safeProj}.EditorTools
+{
+    public static class NexoraSceneBuilderEditor
+    {
+        [MenuItem("NEXORA/Build ${safeProj} Scene")]
+        public static void BuildScene()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+
+            // Render settings & atmosphere
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogDensity = 0.0085f;
+            RenderSettings.fogColor = new Color(0.08f, 0.12f, 0.22f);
+
+            var primaryMat = CreatePbrMaterial(new Color(${pr}f, ${pg}f, ${pb}f), 0.72f, 0.45f);
+            var accentMat = CreatePbrMaterial(new Color(${ar}f, ${ag}f, ${ab}f), 0.85f, 0.25f, true);
+            var groundMat = CreatePbrMaterial(new Color(0.14f, 0.18f, 0.24f), 0.12f, 0.08f);
+
+            // Grounded world arena
+            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            ground.name = "WorldGround";
+            ground.transform.localScale = new Vector3(14f, 1f, 14f);
+            ground.GetComponent<Renderer>().sharedMaterial = groundMat;
+
+            // Sculpted landmarks
+            for (int i = 0; i < 16; i++)
+            {
+                float angle = (i / 16f) * Mathf.PI * 2f;
+                float radius = 16f + (i % 3) * 10f;
+                var pillar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                pillar.name = $"Landmark_{i + 1}";
+                float h = 4f + (i % 4) * 2.5f;
+                pillar.transform.position = new Vector3(Mathf.Cos(angle) * radius, h * 0.5f, Mathf.Sin(angle) * radius);
+                pillar.transform.localScale = new Vector3(1.8f, h * 0.5f, 1.8f);
+                pillar.GetComponent<Renderer>().sharedMaterial = primaryMat;
+            }
+
+            // Collectibles
+            for (int i = 0; i < 12; i++)
+            {
+                float angle = (i / 12f) * Mathf.PI * 2f + 0.2f;
+                float radius = 10f + (i % 2) * 8f;
+                var orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                orb.name = $"Collectible_{i + 1}";
+                orb.tag = "Collectible";
+                orb.transform.position = new Vector3(Mathf.Cos(angle) * radius, 1.4f, Mathf.Sin(angle) * radius);
+                orb.transform.localScale = Vector3.one * 0.85f;
+                orb.GetComponent<Collider>().isTrigger = true;
+                orb.GetComponent<Renderer>().sharedMaterial = accentMat;
+            }
+
+            // Player hero rig
+            var player = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            player.name = "NexoraPlayer";
+            player.transform.position = new Vector3(0f, 1.1f, 0f);
+            Object.DestroyImmediate(player.GetComponent<CapsuleCollider>());
+            var cc = player.AddComponent<CharacterController>();
+            cc.height = 2.0f;
+            cc.radius = 0.45f;
+            player.AddComponent<PlayerController>();
+            player.GetComponent<Renderer>().sharedMaterial = primaryMat;
+
+            // Manager & camera rig
+            var manager = new GameObject("GameManager");
+            manager.AddComponent<GameManager>();
+
+            var mainCam = Camera.main;
+            if (mainCam != null)
+            {
+                var follow = mainCam.gameObject.AddComponent<SmoothFollowCamera>();
+                follow.target = player.transform;
+                mainCam.transform.position = new Vector3(0f, ${camHeight.toFixed(1)}f, -${Math.max(4, camDistance).toFixed(1)}f);
+                mainCam.transform.LookAt(player.transform.position + Vector3.up * 1.2f);
+            }
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            Debug.Log("[NEXORA AI] Scene built successfully for ${title.replace(/"/g, "")}. Press Play to test!");
+        }
+
+        private static Material CreatePbrMaterial(Color baseColor, float smoothness, float metallic, bool emissive = false)
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            var mat = new Material(shader) { color = baseColor };
+            mat.SetFloat("_Smoothness", smoothness);
+            mat.SetFloat("_Metallic", metallic);
+            if (emissive)
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", baseColor * 1.4f);
+            }
+            return mat;
+        }
+    }
+}
+#endif
+`;
+  const manifestJson = JSON.stringify(
+    {
+      dependencies: {
+        "com.unity.render-pipelines.universal": "17.0.3",
+        "com.unity.inputsystem": "1.11.2",
+        "com.unity.ugui": "2.0.0",
+        "com.unity.modules.physics": "1.0.0",
+        "com.unity.modules.audio": "1.0.0"
+      }
+    },
+    null,
+    2
+  );
+  const blueprintJson = JSON.stringify(
+    {
+      engine: "unity",
+      pipeline: "URP",
+      title,
+      category: state.category,
+      subArchetype: state.subArchetype || state.category,
+      biome: state.worldBiome || "city",
+      themeMode: state.themeMode,
+      cameraView: state.cameraView,
+      difficulty: state.difficulty,
+      playerSpeed: speed,
+      enemyCount,
+      primaryColor: state.primaryColor,
+      accentColor: state.accentColor,
+      generatedBy: "NEXORA AI Studio"
+    },
+    null,
+    2
+  );
+  const readmeMd = `# ${title} \u2014 Unity 6 / URP Project Setup
+
+## Quick Start (Under 2 Minutes)
+1. Open **Unity Hub** and create a new **3D (URP)** project (Unity 2022.3 LTS or Unity 6 recommended).
+2. Extract this ZIP into your Unity project root (merging \`Assets/\` and \`ProjectSettings/\`).
+3. Wait for Unity to compile scripts.
+4. In the top menu bar, click **NEXORA \u2192 Build ${safeProj} Scene**.
+5. Create a Tag named \`Collectible\` and \`Hazard\` in **Edit \u2192 Project Settings \u2192 Tags and Layers**.
+6. Press **Play** to test immediately at 60 FPS!
+
+## Android / Google Play Store Export
+1. Open **File \u2192 Build Profiles \u2192 Android**.
+2. Set Scripting Backend to **IL2CPP** and check **ARM64**.
+3. Enable **Build App Bundle (Google Play)** and generate your signed \`.aab\`.
+4. Recommended graphics API: **Vulkan** with OpenGLES3 fallback.
+
+## Included Files
+- \`Assets/Scripts/PlayerController.cs\` \u2014 Smooth delta-time CharacterController + mobile touch hooks
+- \`Assets/Scripts/SmoothFollowCamera.cs\` \u2014 Damped ${state.cameraView} camera with wall collision
+- \`Assets/Scripts/GameManager.cs\` \u2014 Scoring, combos, procedural Web Audio-style AudioClip SFX & HUD
+- \`Assets/Editor/NexoraSceneBuilderEditor.cs\` \u2014 One-click scene generator for Unity Editor
+- \`Packages/manifest.json\` \u2014 URP & Input System package dependencies
+- \`ProjectSettings/NexoraBlueprint.json\` \u2014 Scene tuning blueprint
+`;
+  return [
+    { path: "Assets/Scripts/PlayerController.cs", language: "csharp", content: playerCs },
+    { path: "Assets/Scripts/SmoothFollowCamera.cs", language: "csharp", content: cameraCs },
+    { path: "Assets/Scripts/GameManager.cs", language: "csharp", content: managerCs },
+    { path: "Assets/Editor/NexoraSceneBuilderEditor.cs", language: "csharp", content: editorCs },
+    { path: "Packages/manifest.json", language: "json", content: manifestJson },
+    { path: "ProjectSettings/NexoraBlueprint.json", language: "json", content: blueprintJson },
+    { path: "README_UNITY_SETUP.md", language: "markdown", content: readmeMd }
+  ];
+}
+function buildUnreal5ProjectFiles(state, customTitle) {
+  const title = (customTitle || state.title || "NEXORA 3D Project").trim();
+  const safeProj = sanitizeIdentifier(title, "NexoraUE5");
+  const upperMacro = safeProj.toUpperCase() + "_API";
+  const [pr, pg, pb] = hexToRgb01(state.primaryColor, [0.15, 0.48, 0.95]);
+  const [ar, ag, ab] = hexToRgb01(state.accentColor, [0.14, 0.83, 0.93]);
+  const speedCm = Math.round(Math.max(4, Math.min(28, Number(state.playerSpeed) || 12)) * 55);
+  const sprintCm = Math.round(speedCm * 1.55);
+  const armLength = state.cameraView === "First-Person" ? 0 : state.cameraView === "Isometric 3D" ? 1200 : state.cameraView === "Chase Cam" ? 540 : 420;
+  const buildCs = `using UnrealBuildTool;
+
+public class ${safeProj} : ModuleRules
+{
+    public ${safeProj}(ReadOnlyTargetRules Target) : base(Target)
+    {
+        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+
+        PublicDependencyModuleNames.AddRange(new string[] {
+            "Core",
+            "CoreUObject",
+            "Engine",
+            "InputCore",
+            "EnhancedInput",
+            "UMG"
+        });
+
+        PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
+    }
+}
+`;
+  const targetCs = `using UnrealBuildTool;
+using System.Collections.Generic;
+
+public class ${safeProj}Target : TargetRules
+{
+    public ${safeProj}Target(TargetInfo Target) : base(Target)
+    {
+        Type = TargetType.Game;
+        DefaultBuildSettings = BuildSettingsVersion.V5;
+        IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_4;
+        ExtraModuleNames.Add("${safeProj}");
+    }
+}
+`;
+  const charH = `#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "NexoraCharacter.generated.h"
+
+class USpringArmComponent;
+class UCameraComponent;
+
+UCLASS()
+class ${upperMacro} ANexoraCharacter : public ACharacter
+{
+    GENERATED_BODY()
+
+public:
+    ANexoraCharacter();
+
+protected:
+    virtual void BeginPlay() override;
+    virtual void Tick(float DeltaTime) override;
+    virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
+    USpringArmComponent* CameraBoom;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
+    UCameraComponent* FollowCamera;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement")
+    float WalkSpeed = ${speedCm}.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement")
+    float SprintSpeed = ${sprintCm}.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement")
+    float WorldHalfBound = 6000.0f;
+
+    void MoveForward(float Value);
+    void MoveRight(float Value);
+    void StartSprint();
+    void StopSprint();
+};
+`;
+  const charCpp = `#include "NexoraCharacter.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/SpringArmComponent.h"
+
+ANexoraCharacter::ANexoraCharacter()
+{
+    PrimaryActorTick.bCanEverTick = true;
+
+    GetCapsuleComponent()->InitCapsuleSize(42.f, 96.f);
+
+    bUseControllerRotationPitch = false;
+    bUseControllerRotationYaw = false;
+    bUseControllerRotationRoll = false;
+
+    GetCharacterMovement()->bOrientRotationToMovement = true;
+    GetCharacterMovement()->RotationRate = FRotator(0.0f, 540.0f, 0.0f);
+    GetCharacterMovement()->JumpZVelocity = 620.f;
+    GetCharacterMovement()->AirControl = 0.42f;
+    GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+    GetCharacterMovement()->MinAnalogWalkSpeed = 20.f;
+    GetCharacterMovement()->BrakingDecelerationWalking = 2000.f;
+
+    CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+    CameraBoom->SetupAttachment(RootComponent);
+    CameraBoom->TargetArmLength = ${armLength}.0f;
+    CameraBoom->bUsePawnControlRotation = ${state.cameraView === "Isometric 3D" ? "false" : "true"};
+    CameraBoom->bEnableCameraLag = true;
+    CameraBoom->CameraLagSpeed = 8.5f;
+    CameraBoom->bEnableCameraRotationLag = true;
+    CameraBoom->CameraRotationLagSpeed = 10.0f;
+    ${state.cameraView === "Isometric 3D" ? "CameraBoom->SetRelativeRotation(FRotator(-45.f, 45.f, 0.f));" : ""}
+
+    FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
+    FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
+    FollowCamera->bUsePawnControlRotation = false;
+}
+
+void ANexoraCharacter::BeginPlay()
+{
+    Super::BeginPlay();
+    UE_LOG(LogTemp, Log, TEXT("[NEXORA AI] ANexoraCharacter ready for ${title.replace(/"/g, "")}"));
+}
+
+void ANexoraCharacter::Tick(float DeltaTime)
+{
+    Super::Tick(DeltaTime);
+
+    FVector Pos = GetActorLocation();
+    Pos.X = FMath::Clamp(Pos.X, -WorldHalfBound, WorldHalfBound);
+    Pos.Y = FMath::Clamp(Pos.Y, -WorldHalfBound, WorldHalfBound);
+    SetActorLocation(Pos);
+}
+
+void ANexoraCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+    check(PlayerInputComponent);
+    PlayerInputComponent->BindAction("Jump", IE_Pressed, this, &ACharacter::Jump);
+    PlayerInputComponent->BindAction("Jump", IE_Released, this, &ACharacter::StopJumping);
+    PlayerInputComponent->BindAction("Sprint", IE_Pressed, this, &ANexoraCharacter::StartSprint);
+    PlayerInputComponent->BindAction("Sprint", IE_Released, this, &ANexoraCharacter::StopSprint);
+
+    PlayerInputComponent->BindAxis("MoveForward", this, &ANexoraCharacter::MoveForward);
+    PlayerInputComponent->BindAxis("MoveRight", this, &ANexoraCharacter::MoveRight);
+    PlayerInputComponent->BindAxis("Turn", this, &APawn::AddControllerYawInput);
+    PlayerInputComponent->BindAxis("LookUp", this, &APawn::AddControllerPitchInput);
+}
+
+void ANexoraCharacter::MoveForward(float Value)
+{
+    if (Controller && Value != 0.0f)
+    {
+        const FRotator YawRotation(0, Controller->GetControlRotation().Yaw, 0);
+        const FVector Direction = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X);
+        AddMovementInput(Direction, Value);
+    }
+}
+
+void ANexoraCharacter::MoveRight(float Value)
+{
+    if (Controller && Value != 0.0f)
+    {
+        const FRotator YawRotation(0, Controller->GetControlRotation().Yaw, 0);
+        const FVector Direction = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y);
+        AddMovementInput(Direction, Value);
+    }
+}
+
+void ANexoraCharacter::StartSprint()
+{
+    GetCharacterMovement()->MaxWalkSpeed = SprintSpeed;
+}
+
+void ANexoraCharacter::StopSprint()
+{
+    GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+}
+`;
+  const modeH = `#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "NexoraGameMode.generated.h"
+
+UCLASS()
+class ${upperMacro} ANexoraGameMode : public AGameModeBase
+{
+    GENERATED_BODY()
+
+public:
+    ANexoraGameMode();
+
+    UPROPERTY(BlueprintReadOnly, Category = "NEXORA|Score")
+    int32 Score = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "NEXORA|Score")
+    int32 Combo = 1;
+
+    UFUNCTION(BlueprintCallable, Category = "NEXORA|Score")
+    void AddScore(int32 Points);
+
+    UFUNCTION(BlueprintCallable, Category = "NEXORA|Score")
+    void ResetRun();
+};
+`;
+  const modeCpp = `#include "NexoraGameMode.h"
+#include "NexoraCharacter.h"
+#include "Kismet/GameplayStatics.h"
+
+ANexoraGameMode::ANexoraGameMode()
+{
+    DefaultPawnClass = ANexoraCharacter::StaticClass();
+}
+
+void ANexoraGameMode::AddScore(int32 Points)
+{
+    Score += Points * Combo;
+    Combo = FMath::Clamp(Combo + 1, 1, 8);
+    UE_LOG(LogTemp, Log, TEXT("[NEXORA AI] Score: %d (x%d)"), Score, Combo);
+}
+
+void ANexoraGameMode::ResetRun()
+{
+    Score = 0;
+    Combo = 1;
+    UGameplayStatics::OpenLevel(this, FName(*GetWorld()->GetName()), false);
+}
+`;
+  const uePython = `"""
+NEXORA AI \u2014 Unreal Engine 5.4+ Automated Level Builder
+Run in UE5 Editor via: Tools -> Execute Python Script -> Scripts/build_ue5_level.py
+"""
+import math
+import unreal
+
+LEVEL_NAME = "/Game/Maps/${safeProj}_Main"
+PRIMARY_COLOR = unreal.LinearColor(${pr}, ${pg}, ${pb}, 1.0)
+ACCENT_COLOR = unreal.LinearColor(${ar}, ${ag}, ${ab}, 1.0)
+
+def spawn_mesh(mesh_path, location, scale, label):
+    actor_sys = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    mesh = unreal.EditorAssetLibrary.load_asset(mesh_path)
+    actor = actor_sys.spawn_actor_from_class(unreal.StaticMeshActor, location)
+    actor.set_actor_label(label)
+    actor.set_actor_scale3d(scale)
+    if mesh:
+        actor.static_mesh_component.set_static_mesh(mesh)
+    return actor
+
+def build_level():
+    actor_sys = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+
+    # Ground plane
+    spawn_mesh("/Engine/BasicShapes/Cube.Cube", unreal.Vector(0, 0, -25), unreal.Vector(140, 140, 0.5), "Nexora_Ground")
+
+    # Lighting rig: Sunlight + SkyAtmosphere + Volumetric Fog
+    sun = actor_sys.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 800), unreal.Rotator(-42, 35, 0))
+    sun.set_actor_label("Nexora_SunLight")
+    sun.light_component.set_editor_property("intensity", 8.0)
+
+    sky = actor_sys.spawn_actor_from_class(unreal.SkyLight, unreal.Vector(0, 0, 400))
+    sky.set_actor_label("Nexora_SkyLight")
+
+    actor_sys.spawn_actor_from_class(unreal.SkyAtmosphere, unreal.Vector(0, 0, 0))
+    fog = actor_sys.spawn_actor_from_class(unreal.ExponentialHeightFog, unreal.Vector(0, 0, 100))
+    fog.component.set_editor_property("fog_density", 0.012)
+
+    # Landmarks around the arena
+    for i in range(16):
+        angle = (i / 16.0) * math.pi * 2.0
+        radius = 1600.0 + (i % 3) * 900.0
+        height = 4.0 + (i % 4) * 2.2
+        loc = unreal.Vector(math.cos(angle) * radius, math.sin(angle) * radius, height * 50.0)
+        spawn_mesh("/Engine/BasicShapes/Cylinder.Cylinder", loc, unreal.Vector(1.8, 1.8, height), f"Landmark_{i + 1}")
+
+    # Collectible beacons
+    for i in range(12):
+        angle = (i / 12.0) * math.pi * 2.0 + 0.25
+        radius = 1000.0 + (i % 2) * 750.0
+        loc = unreal.Vector(math.cos(angle) * radius, math.sin(angle) * radius, 140.0)
+        spawn_mesh("/Engine/BasicShapes/Sphere.Sphere", loc, unreal.Vector(0.85, 0.85, 0.85), f"Collectible_{i + 1}")
+
+    # Player start
+    ps = actor_sys.spawn_actor_from_class(unreal.PlayerStart, unreal.Vector(0, 0, 120))
+    ps.set_actor_label("Nexora_PlayerStart")
+
+    unreal.log("[NEXORA AI] Built Unreal Engine 5 level for ${title.replace(/"/g, "")}!")
+
+if __name__ == "__main__":
+    build_level()
+`;
+  const engineIni = `[/Script/Engine.RendererSettings]
+r.DynamicGlobalIlluminationMethod=1
+r.ReflectionMethod=1
+r.Shadow.Virtual.Enable=1
+r.Nanite.AllowMaskedMaterials=True
+r.DefaultFeature.AutoExposure=True
+r.DefaultFeature.MotionBlur=False
+r.AntiAliasingMethod=4
+
+[/Script/EngineSettings.GameMapsSettings]
+GlobalDefaultGameMode=/Script/${safeProj}.NexoraGameMode
+
+[/Script/AndroidRuntimeSettings.AndroidRuntimeSettings]
+bSupportsVulkan=True
+bBuildForArm64=True
+MinSDKVersion=26
+TargetSDKVersion=34
+bPackageDataInsideApk=False
+`;
+  const readmeMd = `# ${title} \u2014 Unreal Engine 5.4+ Project Package
+
+## Quick Setup
+1. Open **Epic Games Launcher \u2192 Unreal Engine 5.4+** and create a **C++ Blank or Third-Person** project named \`${safeProj}\`.
+2. Copy \`Source/\`, \`Config/\`, and \`Scripts/\` from this ZIP into your UE5 project folder.
+3. Right-click \`${safeProj}.uproject\` \u2192 **Generate Visual Studio / Xcode project files**, then build the project.
+4. In the Unreal Editor, open **Tools \u2192 Execute Python Script** and run \`Scripts/build_ue5_level.py\`.
+5. Save the generated map, ensure \`NexoraGameMode\` is selected in **World Settings**, and press **Play**!
+
+## Lumen, Nanite & Play Store Android Config
+- \`Config/DefaultEngine.ini\` enables **Lumen GI**, **Virtual Shadow Maps**, **TSR anti-aliasing**, and **Android Vulkan ARM64** targeting SDK 34 for Google Play Console \`.aab\` uploads.
+
+## Included Files
+- \`Source/${safeProj}/${safeProj}.Build.cs\` \u2014 Module build rules with EnhancedInput & UMG
+- \`Source/${safeProj}.Target.cs\` \u2014 Unreal 5.4 build target
+- \`Source/${safeProj}/NexoraCharacter.h / .cpp\` \u2014 Smooth lagged ${state.cameraView} camera & CharacterMovement
+- \`Source/${safeProj}/NexoraGameMode.h / .cpp\` \u2014 Score, combo & instant run reset
+- \`Scripts/build_ue5_level.py\` \u2014 One-click Editor Python level generator
+- \`Config/DefaultEngine.ini\` \u2014 Lumen / VSM / Android Vulkan settings
+`;
+  return [
+    { path: `Source/${safeProj}/${safeProj}.Build.cs`, language: "csharp", content: buildCs },
+    { path: `Source/${safeProj}.Target.cs`, language: "csharp", content: targetCs },
+    { path: `Source/${safeProj}/NexoraCharacter.h`, language: "cpp", content: charH },
+    { path: `Source/${safeProj}/NexoraCharacter.cpp`, language: "cpp", content: charCpp },
+    { path: `Source/${safeProj}/NexoraGameMode.h`, language: "cpp", content: modeH },
+    { path: `Source/${safeProj}/NexoraGameMode.cpp`, language: "cpp", content: modeCpp },
+    { path: "Scripts/build_ue5_level.py", language: "python", content: uePython },
+    { path: "Config/DefaultEngine.ini", language: "text", content: engineIni },
+    { path: "README_UNREAL5_SETUP.md", language: "markdown", content: readmeMd }
+  ];
+}
+
 // src/utils/directCodeRunner.ts
 function extractDirectTypedCode(rawInput, preferredEngine = "threejs") {
   const trimmed = (rawInput || "").trim();
@@ -13378,6 +14263,8 @@ function parseUniversalPrompt(prompt, engine, mode, difficulty, prevState) {
   const isApp = incremental && prevState ? prevWasAppState : isWebAppCategory(category) || subArchetype === "tic_tac_toe" || asksFullStack;
   const asks2D = !isApp && (/\b(2d|top-?down|side[- ]?scroller|pixel)\b/.test(lower) || subArchetype === "snake" || subArchetype === "flappy" || subArchetype === "brick_breaker" || subArchetype === "pong");
   const asksBlender = !isApp && /\b(blender|bpy|python 3d)\b/.test(lower);
+  const asksUnity = !isApp && /\b(unity|unity3d|unity 6|urp|hdrp|c#\s*game)\b/.test(lower);
+  const asksUnreal = !isApp && /\b(unreal|ue5|ue 5|unreal engine|lumen|nanite)\b/.test(lower);
   const asksVideo3D = !isApp && /\b(3d video|cutscene|animated movie|animated video|cinematic film)\b/.test(lower);
   let resolvedKind;
   let resolvedEngine;
@@ -13385,7 +14272,15 @@ function parseUniversalPrompt(prompt, engine, mode, difficulty, prevState) {
     const wantsConvertTo2D = /\b(convert|switch|make it)\s+(?:to\s+)?2d\b/i.test(lower);
     const wantsConvertTo3D = /\b(convert|switch|make it)\s+(?:to\s+)?3d\b/i.test(lower);
     const wantsBlenderUpgrade = /\b(export|switch|convert)\s+(?:to\s+)?blender\b/i.test(lower);
-    if (wantsBlenderUpgrade && !isApp) {
+    const wantsUnityUpgrade = /\b(export|switch|convert|connect)\s+(?:to|with)?\s*unity\b/i.test(lower);
+    const wantsUnrealUpgrade = /\b(export|switch|convert|connect)\s+(?:to|with)?\s*(?:unreal|ue5)\b/i.test(lower);
+    if (wantsUnrealUpgrade && !isApp) {
+      resolvedKind = prevState.kind;
+      resolvedEngine = "unreal";
+    } else if (wantsUnityUpgrade && !isApp) {
+      resolvedKind = prevState.kind;
+      resolvedEngine = "unity";
+    } else if (wantsBlenderUpgrade && !isApp) {
       resolvedKind = prevState.kind;
       resolvedEngine = "blender";
     } else if (wantsConvertTo2D && !isApp) {
@@ -13419,6 +14314,10 @@ function parseUniversalPrompt(prompt, engine, mode, difficulty, prevState) {
       resolvedEngine = "webapp";
     } else if (resolvedKind === "game2d") {
       resolvedEngine = "canvas2d";
+    } else if (engine === "unreal" || asksUnreal) {
+      resolvedEngine = "unreal";
+    } else if (engine === "unity" || asksUnity) {
+      resolvedEngine = "unity";
     } else if (engine === "blender" || asksBlender) {
       resolvedEngine = "blender";
     } else {
@@ -13923,6 +14822,46 @@ function synthesizeUniversalProject(params, previousState, directorOverride) {
       creationKind: "game2d",
       projectState,
       quality: quality2
+    };
+  }
+  if (projectState.engine === "unity") {
+    const unityFiles = buildUnityProjectFiles(projectState, projectState.title);
+    const threePreview = synthesizeCompleteThreeJsProject(projectState);
+    const totalLines = unityFiles.reduce((acc, f) => acc + f.content.split("\n").length, 0);
+    const previewQuality = validatePlayableGameHtml(threePreview.html);
+    return {
+      title: projectState.title,
+      summary: projectState.aiDirectedSummary || `Generated complete Unity 6 / URP C# project "${projectState.title}" (PlayerController, SmoothFollowCamera, GameManager, Editor scene builder) with a live playable 3D web preview.`,
+      html: threePreview.html,
+      files: [...unityFiles, { path: "Preview/web_viewer.html", language: "html", content: threePreview.html }],
+      setupGuide: 'Click "Export Unity (.zip)" or "Download .zip", extract into a Unity 3D (URP) project, and click NEXORA -> Build Scene in the top menu bar.',
+      engine: "unity",
+      creationKind: projectState.kind === "video3d" ? "video3d" : "game",
+      projectState,
+      quality: {
+        ...previewQuality,
+        lineCount: totalLines
+      }
+    };
+  }
+  if (projectState.engine === "unreal") {
+    const ue5Files = buildUnreal5ProjectFiles(projectState, projectState.title);
+    const threePreview = synthesizeCompleteThreeJsProject(projectState);
+    const totalLines = ue5Files.reduce((acc, f) => acc + f.content.split("\n").length, 0);
+    const previewQuality = validatePlayableGameHtml(threePreview.html);
+    return {
+      title: projectState.title,
+      summary: projectState.aiDirectedSummary || `Generated complete Unreal Engine 5.4+ C++/Python project "${projectState.title}" (NexoraCharacter, NexoraGameMode, Lumen/VSM DefaultEngine.ini, UE5 Editor Python level builder) with a live playable 3D web preview.`,
+      html: threePreview.html,
+      files: [...ue5Files, { path: "Preview/web_viewer.html", language: "html", content: threePreview.html }],
+      setupGuide: 'Click "Export UE5 (.zip)" or "Download .zip", merge Source/, Config/, and Scripts/ into your UE5 C++ project, then run Scripts/build_ue5_level.py.',
+      engine: "unreal",
+      creationKind: projectState.kind === "video3d" ? "video3d" : "game",
+      projectState,
+      quality: {
+        ...previewQuality,
+        lineCount: totalLines
+      }
     };
   }
   if (projectState.engine === "blender") {
@@ -23562,10 +24501,24 @@ app.post("/api/game", async (req, res) => {
     const thinkingLevel = isFastMode ? ThinkingLevel.LOW : profile.thinkingLevel;
     const timeoutMs = isFastMode ? 28e3 : 38e3;
     const maxOutputTokens = 16384;
-    if (targetEngine === "unity" || targetEngine === "roblox" || targetEngine === "blender") {
+    if (targetEngine === "unity" || targetEngine === "unreal" || targetEngine === "roblox" || targetEngine === "blender") {
       const engineSpec = getEngineSpec(targetEngine);
       const isRefinement2 = Array.isArray(previousFiles) && previousFiles.length > 0;
       const engineInstructions = {
+        unreal: targetMode === "video3d" ? `Target Engine: UNREAL ENGINE 5.4+ (C++ / Python Sequencer \xB7 Lumen & Nanite).
+Deliver complete production-ready multi-file Unreal Engine 5 files separated STRICTLY by === FILE: <Path> === headers:
+- Source/NexoraCinema/NexoraCinema.Build.cs (ModuleRules with Engine, EnhancedInput, LevelSequence, MovieScene)
+- Source/NexoraCinema/NexoraCameraRig.h and .cpp (smooth damped USpringArmComponent/UCameraComponent matching ${cameraView} with FOV choreography)
+- Scripts/build_ue5_level.py (executable Unreal Editor Python script using EditorActorSubsystem to spawn terrain, DirectionalLight, SkyAtmosphere, ExponentialHeightFog, and hero landmarks)
+- Config/DefaultEngine.ini (Lumen GI, Virtual Shadow Maps, TSR, Android Vulkan ARM64 config)
+- README_UNREAL5_SETUP.md (step-by-step UE5 setup & Sequencer playback)` : `Target Engine: UNREAL ENGINE 5.4+ (C++ \xB7 EnhancedInput \xB7 Lumen \xB7 Android Vulkan).
+Deliver complete playable multi-file Unreal Engine 5 files separated STRICTLY by === FILE: <Path> === headers:
+- Source/NexoraGame/NexoraGame.Build.cs (Core, CoreUObject, Engine, InputCore, EnhancedInput, UMG)
+- Source/NexoraGame/NexoraCharacter.h and .cpp (ACharacter with USpringArmComponent camera lag matching ${cameraView}, smooth sprint/jump/coyote time, world clamping, and mobile virtual stick hooks)
+- Source/NexoraGame/NexoraGameMode.h and .cpp (score, combo, reset loop, Android 60 FPS tuning)
+- Scripts/build_ue5_level.py (Editor Python level generator spawning floor, landmarks, collectibles, SkyLight, SunLight, and PlayerStart)
+- Config/DefaultEngine.ini (Lumen, Virtual Shadow Maps, Nanite, Android Vulkan Play Store settings)
+- README_UNREAL5_SETUP.md (exact UE5 setup & Android AAB build guide)`,
         unity: targetMode === "video3d" ? `Target Engine: UNITY ENGINE (C# \xB7 URP / HDRP Compatible).
 Deliver complete production-ready multi-file Unity C# scripts separated STRICTLY by === FILE: Assets/Scripts/<Name>.cs === headers:
 - Assets/Scripts/SceneEnvironmentBuilder.cs (builds sculpted procedural terrain, smooth Capsule/Sphere/Cylinder/Spline meshes \u2014 NO plain primitive box characters \u2014 assigns URP PBR Metallic/Smoothness Materials, Directional + Hemisphere/Fill lighting, Fog, and Post-Processing mood)
@@ -24517,7 +25470,7 @@ app.post("/api/github/publish", async (req, res) => {
       return;
     }
     const safeRepo = sanitizeGithubRepoName(repoName || title);
-    const targetEngine = engine === "unity" || engine === "roblox" || engine === "blender" || engine === "canvas2d" || engine === "webapp" ? engine : "threejs";
+    const targetEngine = engine === "unity" || engine === "unreal" || engine === "roblox" || engine === "blender" || engine === "canvas2d" || engine === "webapp" ? engine : "threejs";
     const targetMode = creationKind === "video3d" || creationKind === "webapp" || creationKind === "game2d" ? creationKind : "game";
     const me = await ghApiFetch(activeToken, "/user");
     if (!me.ok || typeof me.data.login !== "string") {

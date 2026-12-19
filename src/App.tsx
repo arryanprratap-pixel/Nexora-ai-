@@ -27,6 +27,8 @@ import {
 } from './components/UtilityToolsView';
 import { TextToSpeechView } from './components/TextToSpeechView';
 import { SettingsModal } from './components/SettingsModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   checkGoogleRedirectResult,
   saveCloudHistoryItem,
@@ -124,7 +126,15 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState<string>(
     () => loadInitialSessions()[0]?.id || ''
   );
-  const [activeTool, setActiveTool] = useState<ToolId>('chat');
+  const [activeTool, setActiveTool] = useState<ToolId>(() => {
+    try {
+      const toolParam = new URLSearchParams(window.location.search).get('tool') as ToolId | null;
+      if (toolParam && TOOL_ITEMS.some((t) => t.id === toolParam)) {
+        return toolParam;
+      }
+    } catch {}
+    return 'chat';
+  });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -471,7 +481,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#090D16] dark:text-slate-100">
+    <div className="flex h-dvh w-full overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#090D16] dark:text-slate-100 safe-area-px">
       <Sidebar
         activeTool={activeTool}
         onSelectTool={setActiveTool}
@@ -496,7 +506,7 @@ export default function App() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Clean Workspace Top Header */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-3 backdrop-blur-sm dark:border-slate-800/80 dark:bg-[#0D1321]/90 sm:px-6">
+        <header className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-3 backdrop-blur-sm dark:border-slate-800/80 dark:bg-[#0D1321]/92 sm:px-6 safe-area-pt">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
@@ -521,6 +531,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton compact />
             <button
               type="button"
               onClick={() => {
@@ -849,6 +860,7 @@ export default function App() {
           }
         }}
       />
+      <OfflineIndicator />
     </div>
   );
 }

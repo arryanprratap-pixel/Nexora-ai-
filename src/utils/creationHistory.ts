@@ -85,6 +85,8 @@ function formatEngineTag(engine?: GameTargetEngine, kind?: StudioCreationMode): 
       return `Web App · ${modeLabel}`;
     case 'unity':
       return `Unity C# · ${modeLabel}`;
+    case 'unreal':
+      return `Unreal Engine 5 · ${modeLabel}`;
     case 'roblox':
       return `Roblox Luau · ${modeLabel}`;
     case 'blender':

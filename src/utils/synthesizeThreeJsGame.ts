@@ -397,6 +397,7 @@ export function synthesizeCompleteThreeJsProject(
       font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
       color: #f8fafc;
       touch-action: none;
+      overscroll-behavior: none;
     }
     canvas:not(.gta-minimap) { position: fixed; inset: 0; display: block; width: 100%; height: 100%; z-index: 0; }
     .danger-vignette {
@@ -705,6 +706,7 @@ export function synthesizeCompleteThreeJsProject(
       </div>
     </div>
     <div class="hud-actions">
+      <button type="button" class="icon-btn" id="quality-button" title="Graphics Quality (Auto / Ultra / Smooth)" aria-label="Cycle graphics quality" style="width:auto;padding:0 9px;font-size:10px;font-weight:700;letter-spacing:0.04em;">AUTO</button>
       <button type="button" class="icon-btn" id="daynight-button" title="Toggle Day/Night [T]" aria-label="Toggle Day/Night">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
       </button>
@@ -3561,8 +3563,52 @@ import { createGlbSlotManager } from './glbLoader.js';
       else renderer.render(scene, camera);
     }
 
+    // Adaptive DPR & Graphics Quality controller for stutter-free Android Play Store & desktop 60 FPS
+    const qualityModes = ['auto', 'ultra', 'smooth'];
+    let qualityIdx = 0;
+    const baseMaxDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    let currentDpr = isSoftwareGl ? 1 : Math.min(baseMaxDpr, 1.5);
+    let emaFrameMs = 16.6;
+    let lastPerfMs = performance.now();
+    let dprAdjustCooldown = 0;
+    const applyDpr = (dprVal) => {
+      const next = Math.max(0.85, Math.min(2.0, Number(dprVal.toFixed(2))));
+      if (Math.abs(next - currentDpr) < 0.08) return;
+      currentDpr = next;
+      renderer.setPixelRatio(next);
+      if (composer && typeof composer.setPixelRatio === 'function') composer.setPixelRatio(next);
+    };
+    const qualityBtn = document.getElementById('quality-button');
+    if (qualityBtn) {
+      qualityBtn.addEventListener('click', () => {
+        qualityIdx = (qualityIdx + 1) % qualityModes.length;
+        const qMode = qualityModes[qualityIdx];
+        qualityBtn.textContent = qMode === 'smooth' ? '60FPS' : qMode.toUpperCase();
+        if (!isSoftwareGl) {
+          if (qMode === 'ultra') applyDpr(baseMaxDpr);
+          else if (qMode === 'smooth') applyDpr(1.0);
+        }
+      });
+    }
+
     function tick() {
+      const nowMs = performance.now();
+      const rawFrameMs = Math.max(4, Math.min(100, nowMs - lastPerfMs));
+      lastPerfMs = nowMs;
       const dt = Math.min(0.05, Math.max(0.008, clock.getDelta()));
+      if (!isSoftwareGl && qualityModes[qualityIdx] === 'auto') {
+        emaFrameMs = emaFrameMs * 0.92 + rawFrameMs * 0.08;
+        dprAdjustCooldown = Math.max(0, dprAdjustCooldown - dt);
+        if (dprAdjustCooldown <= 0) {
+          if (emaFrameMs > 23 && currentDpr > 0.9) {
+            applyDpr(currentDpr - 0.15);
+            dprAdjustCooldown = 1.4;
+          } else if (emaFrameMs < 14.2 && currentDpr < baseMaxDpr) {
+            applyDpr(currentDpr + 0.12);
+            dprAdjustCooldown = 2.0;
+          }
+        }
+      }
       const st = document.body.dataset.state;
       if (hitStopTimer > 0) {
         hitStopTimer = Math.max(0, hitStopTimer - dt);
@@ -4290,6 +4336,11 @@ import { createGlbSlotManager } from './glbLoader.js';
       }
     } catch {}
 
+    if (!isSoftwareGl) {
+      try {
+        renderer.compile(scene, camera);
+      } catch {}
+    }
     syncHud();
     tick();`.replace(/^ {4}/gm, '');
 

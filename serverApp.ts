@@ -6145,12 +6145,34 @@ app.post('/api/game', async (req, res) => {
     const timeoutMs = isFastMode ? 28000 : 38000;
     const maxOutputTokens = 16384;
 
-    /* ---------- NON-WEB ENGINES: UNITY C# | ROBLOX LUAU | BLENDER PYTHON ---------- */
-    if (targetEngine === 'unity' || targetEngine === 'roblox' || targetEngine === 'blender') {
+    /* ---------- NON-WEB ENGINES: UNITY C# | UNREAL ENGINE 5 C++ | ROBLOX LUAU | BLENDER PYTHON ---------- */
+    if (
+      targetEngine === 'unity' ||
+      targetEngine === 'unreal' ||
+      targetEngine === 'roblox' ||
+      targetEngine === 'blender'
+    ) {
       const engineSpec = getEngineSpec(targetEngine);
       const isRefinement = Array.isArray(previousFiles) && previousFiles.length > 0;
 
-      const engineInstructions: Record<'unity' | 'roblox' | 'blender', string> = {
+      const engineInstructions: Record<'unity' | 'unreal' | 'roblox' | 'blender', string> = {
+        unreal:
+          targetMode === 'video3d'
+            ? `Target Engine: UNREAL ENGINE 5.4+ (C++ / Python Sequencer · Lumen & Nanite).
+Deliver complete production-ready multi-file Unreal Engine 5 files separated STRICTLY by === FILE: <Path> === headers:
+- Source/NexoraCinema/NexoraCinema.Build.cs (ModuleRules with Engine, EnhancedInput, LevelSequence, MovieScene)
+- Source/NexoraCinema/NexoraCameraRig.h and .cpp (smooth damped USpringArmComponent/UCameraComponent matching ${cameraView} with FOV choreography)
+- Scripts/build_ue5_level.py (executable Unreal Editor Python script using EditorActorSubsystem to spawn terrain, DirectionalLight, SkyAtmosphere, ExponentialHeightFog, and hero landmarks)
+- Config/DefaultEngine.ini (Lumen GI, Virtual Shadow Maps, TSR, Android Vulkan ARM64 config)
+- README_UNREAL5_SETUP.md (step-by-step UE5 setup & Sequencer playback)`
+            : `Target Engine: UNREAL ENGINE 5.4+ (C++ · EnhancedInput · Lumen · Android Vulkan).
+Deliver complete playable multi-file Unreal Engine 5 files separated STRICTLY by === FILE: <Path> === headers:
+- Source/NexoraGame/NexoraGame.Build.cs (Core, CoreUObject, Engine, InputCore, EnhancedInput, UMG)
+- Source/NexoraGame/NexoraCharacter.h and .cpp (ACharacter with USpringArmComponent camera lag matching ${cameraView}, smooth sprint/jump/coyote time, world clamping, and mobile virtual stick hooks)
+- Source/NexoraGame/NexoraGameMode.h and .cpp (score, combo, reset loop, Android 60 FPS tuning)
+- Scripts/build_ue5_level.py (Editor Python level generator spawning floor, landmarks, collectibles, SkyLight, SunLight, and PlayerStart)
+- Config/DefaultEngine.ini (Lumen, Virtual Shadow Maps, Nanite, Android Vulkan Play Store settings)
+- README_UNREAL5_SETUP.md (exact UE5 setup & Android AAB build guide)`,
         unity:
           targetMode === 'video3d'
             ? `Target Engine: UNITY ENGINE (C# · URP / HDRP Compatible).
@@ -7271,6 +7293,7 @@ app.post('/api/github/publish', async (req, res) => {
     const safeRepo = sanitizeGithubRepoName(repoName || title);
     const targetEngine: GameTargetEngine =
       engine === 'unity' ||
+      engine === 'unreal' ||
       engine === 'roblox' ||
       engine === 'blender' ||
       engine === 'canvas2d' ||

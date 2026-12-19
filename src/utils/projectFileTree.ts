@@ -632,7 +632,7 @@ export function ensureModularProjectFiles(
     ? files.filter((f) => f && typeof f.path === 'string' && typeof f.content === 'string')
     : [];
 
-  if (engine === 'unity' || engine === 'roblox' || engine === 'blender') {
+  if (engine === 'unity' || engine === 'unreal' || engine === 'roblox' || engine === 'blender') {
     return { html, files: validFiles };
   }
 

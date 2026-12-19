@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { registerCreditAndAdminRoutes } from '../../serverLedger';
 import { app as serverApp } from '../../serverApp';
+import {
+  buildEngineExportZipBlob,
+  buildUnityProjectFiles,
+  buildUnreal5ProjectFiles,
+} from './engineExportBuilders';
+import { GAME_ENGINE_CATALOG } from './nexoraLogic';
 import {
   DEFAULT_ELEVENLABS_VOICE_ID,
   ELEVENLABS_PRESET_VOICES,
@@ -4241,6 +4247,89 @@ test('Kindle & Book Studio: targetPages math, deep prose without template loops,
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test('Unity C# and Unreal Engine 5 C++/Python are first-class catalog engines with complete multi-file exports', () => {
+  assert.ok(GAME_ENGINE_CATALOG.some((e) => e.id === 'unity'));
+  assert.ok(GAME_ENGINE_CATALOG.some((e) => e.id === 'unreal'));
+  assert.equal(getEngineSpec('unity').shortLabel, 'Unity C#');
+  assert.equal(getEngineSpec('unreal').shortLabel, 'Unreal Engine 5');
+  assert.equal(inferEngineLanguageFromPath('Source/NexoraGame/NexoraCharacter.cpp', 'unreal'), 'cpp');
+  assert.equal(inferEngineLanguageFromPath('Config/DefaultEngine.ini', 'unreal'), 'text');
+
+  const baseState = parseUniversalPrompt('Cyberpunk neon city racing game', 'threejs', 'game', 'Balanced');
+  const unityFiles = buildUnityProjectFiles(baseState, 'Neon Apex');
+  assert.ok(unityFiles.some((f) => f.path === 'Assets/Scripts/PlayerController.cs'));
+  assert.ok(unityFiles.some((f) => f.path === 'Assets/Scripts/SmoothFollowCamera.cs'));
+  assert.ok(unityFiles.some((f) => f.path === 'Assets/Editor/NexoraSceneBuilderEditor.cs'));
+  assert.ok(unityFiles.some((f) => f.path === 'README_UNITY_SETUP.md'));
+  const unityZip = buildEngineExportZipBlob('unity', baseState, 'Neon Apex');
+  assert.ok(unityZip.size > 1000);
+
+  const ue5Files = buildUnreal5ProjectFiles(baseState, 'Neon Apex');
+  assert.ok(ue5Files.some((f) => f.path.endsWith('NexoraCharacter.h')));
+  assert.ok(ue5Files.some((f) => f.path.endsWith('NexoraCharacter.cpp')));
+  assert.ok(ue5Files.some((f) => f.path === 'Scripts/build_ue5_level.py'));
+  assert.ok(ue5Files.some((f) => f.path === 'Config/DefaultEngine.ini'));
+  assert.ok(ue5Files.some((f) => f.path === 'README_UNREAL5_SETUP.md'));
+  const ue5Zip = buildEngineExportZipBlob('unreal', baseState, 'Neon Apex');
+  assert.ok(ue5Zip.size > 1000);
+
+  const unityQual = validateStudioProjectOutput('unity', '', unityFiles);
+  const ue5Qual = validateStudioProjectOutput('unreal', '', ue5Files);
+  assert.equal(unityQual.validHtml, true);
+  assert.equal(unityQual.hasDeltaTime, true);
+  assert.equal(unityQual.hasCollisionLogic, true);
+  assert.equal(ue5Qual.validHtml, true);
+  assert.equal(ue5Qual.hasDeltaTime, true);
+  assert.equal(ue5Qual.hasCollisionLogic, true);
+
+  const synthUe5 = synthesizeUniversalProject({
+    prompt: 'Build an Unreal Engine 5 mountain knight combat game',
+    engine: 'auto',
+    creationKind: 'game',
+  });
+  assert.equal(synthUe5.engine, 'unreal');
+  assert.ok(synthUe5.files.some((f) => f.path.endsWith('NexoraCharacter.cpp')));
+  assert.ok(synthUe5.html.includes('renderer.compile'));
+
+  const synthUnity = synthesizeUniversalProject({
+    prompt: 'Create a Unity 3D racing game with smooth drift camera',
+    engine: 'auto',
+    creationKind: 'game',
+  });
+  assert.equal(synthUnity.engine, 'unity');
+  assert.ok(synthUnity.files.some((f) => f.path === 'Assets/Scripts/PlayerController.cs'));
+});
+
+test('Three.js runtime enables shader pre-warm, adaptive DPR scaling, quality toggle, and mobile overscroll lock', () => {
+  const proj = synthesizeUniversalProject({
+    prompt: 'Open world coastal supercar racing',
+    engine: 'threejs',
+    creationKind: 'game',
+  });
+  assert.ok(proj.html.includes('overscroll-behavior: none'));
+  assert.ok(proj.html.includes('id="quality-button"'));
+  assert.ok(proj.html.includes('emaFrameMs'));
+  assert.ok(proj.html.includes('renderer.compile(scene, camera)'));
+});
+
+test('Play Store PWA icons and Digital Asset Links template are present', () => {
+  const requiredAssets = [
+    'public/icon.svg',
+    'public/favicon-32x32.png',
+    'public/apple-touch-icon.png',
+    'public/pwa-192x192.png',
+    'public/pwa-512x512.png',
+    'public/pwa-maskable-512x512.png',
+    'public/.well-known/assetlinks.json',
+  ];
+  for (const assetPath of requiredAssets) {
+    assert.equal(existsSync(path.resolve(process.cwd(), assetPath)), true, `Missing required asset: ${assetPath}`);
+  }
+  const assetlinks = JSON.parse(readFileSync(path.resolve(process.cwd(), 'public/.well-known/assetlinks.json'), 'utf8'));
+  assert.equal(Array.isArray(assetlinks), true);
+  assert.equal(assetlinks[0]?.target?.namespace, 'android_app');
 });
 
 

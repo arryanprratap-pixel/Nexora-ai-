@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#090D16"/>
+  <defs>
+    <linearGradient id="nxGlow" x1="110" y1="100" x2="402" y2="412" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38BDF8"/>
+      <stop offset="0.52" stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#F59E0B"/>
+    </linearGradient>
+    <linearGradient id="nxMetal" x1="140" y1="120" x2="360" y2="400" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1E293B"/>
+      <stop offset="0.5" stop-color="#0F172A"/>
+      <stop offset="1" stop-color="#334155"/>
+    </linearGradient>
+  </defs>
+  <polygon points="134,388 134,124 206,124 206,388" fill="url(#nxMetal)" stroke="url(#nxGlow)" stroke-width="6" stroke-linejoin="round"/>
+  <polygon points="306,388 306,124 378,124 378,388" fill="url(#nxMetal)" stroke="url(#nxGlow)" stroke-width="6" stroke-linejoin="round"/>
+  <polygon points="134,124 206,124 378,388 306,388" fill="url(#nxGlow)"/>
+  <polygon points="164,124 206,124 338,326 306,356" fill="#0B1120" opacity="0.28"/>
+</svg>

@@ -717,6 +717,7 @@ export type GameTargetEngine =
   | 'webapp'
   | 'blender'
   | 'unity'
+  | 'unreal'
   | 'roblox';
 
 export type StudioCreationMode = 'game' | 'game2d' | 'webapp' | 'video3d';

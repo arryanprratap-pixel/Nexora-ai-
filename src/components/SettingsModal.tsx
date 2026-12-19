@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Moon, Sun, Trash2, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Moon, Smartphone, Sun, Trash2, X } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 import { fetchElevenLabsVoices } from '../utils/apiClient';
 import {
   DEFAULT_ELEVENLABS_VOICE_ID,
@@ -40,6 +41,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClearHistory,
 }) => {
   const [confirmClear, setConfirmClear] = useState(false);
+  const [copiedTwa, setCopiedTwa] = useState(false);
   const [elVoices, setElVoices] = useState<ElevenLabsVoice[]>(ELEVENLABS_PRESET_VOICES);
   const [elConfigured, setElConfigured] = useState(false);
 
@@ -388,6 +390,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Play Store & Android App Readiness */}
+          <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Smartphone className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
+                <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                  Play Store & Mobile App
+                </h3>
+              </div>
+              <PWAInstallButton />
+            </div>
+            <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+              NEXORA AI is configured as a standalone installable PWA with maskable icons, offline caching, and Android Digital Asset Links ready for Google Play Store packaging via Trusted Web Activity (Bubblewrap).
+            </p>
+            <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-700 dark:text-slate-300">
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/70">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                <span>Manifest & Maskable Icon</span>
+              </div>
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/70">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                <span>Offline Service Worker</span>
+              </div>
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/70">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                <span>Edge-to-Edge Safe Area</span>
+              </div>
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/70">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                <span>TWA assetlinks.json Ready</span>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-950 px-3 py-2 font-mono text-[11px] text-cyan-300 dark:border-slate-800">
+              <span className="truncate">npx @bubblewrap/cli init --manifest=/manifest.webmanifest</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const cmd = 'npx @bubblewrap/cli init --manifest=' + window.location.origin + '/manifest.webmanifest';
+                  try {
+                    navigator.clipboard?.writeText(cmd).catch(() => {});
+                  } catch {}
+                  setCopiedTwa(true);
+                  setTimeout(() => setCopiedTwa(false), 1800);
+                }}
+                aria-label="Copy Bubblewrap Play Store command"
+                className="shrink-0 rounded-md p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                {copiedTwa ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              </button>
             </div>
           </div>
 

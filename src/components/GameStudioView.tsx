@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { buildEngineWebPreviewHtml } from '../utils/enginePreviewBuilder';
+import { buildEngineExportZipBlob } from '../utils/engineExportBuilders';
 import { extractDirectTypedCode } from '../utils/directCodeRunner';
 import {
   assembleModularFilesToHtml,
@@ -153,10 +154,11 @@ interface GameStudioViewProps {
 
 const VALID_ENGINES: GameTargetEngine[] = [
   'threejs',
+  'unity',
+  'unreal',
   'canvas2d',
   'webapp',
   'blender',
-  'unity',
   'roblox',
 ];
 
@@ -282,6 +284,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
   const [prompt, setPrompt] = useState('');
   const [studioModelId, setStudioModelId] = useState<string>('auto');
+  const [selectedTargetEngine, setSelectedTargetEngine] = useState<'auto' | GameTargetEngine>('auto');
   const [studioPane, setStudioPane] = useState<StudioPane>('builder');
   const [selectedFileIndex, setSelectedFileIndex] = useState(0);
   const [deviceMode, setDeviceMode] = useState<'desktop' | 'mobile'>('desktop');
@@ -706,7 +709,12 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     const baseProject = isIncremental ? activeProject : null;
     const baseProjectState = isIncremental ? activeProjectState : null;
     const chosenEngine: GameTargetEngine | 'auto' =
-      overrideSpec?.eng ?? (baseProject ? baseProject.engine || 'auto' : 'auto');
+      overrideSpec?.eng ??
+      (selectedTargetEngine !== 'auto'
+        ? selectedTargetEngine
+        : baseProject
+          ? baseProject.engine || 'auto'
+          : 'auto');
     const chosenMode: StudioCreationMode | 'auto' =
       overrideSpec?.mode ?? (baseProject ? baseProject.creationKind || 'auto' : 'auto');
     const targetDiff = overrideSpec?.diff ?? baseProject?.difficulty ?? 'Balanced';
@@ -1284,6 +1292,33 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportToEngine = (engine: 'unity' | 'unreal') => {
+    if (!activeProject) return;
+    const baseState =
+      activeProject.projectState ||
+      parseUniversalPrompt(
+        activeProject.prompt || activeProject.title,
+        engine,
+        activeProject.creationKind || 'game',
+        activeProject.difficulty || 'Balanced',
+        null
+      );
+    const safeSlug =
+      activeProject.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '') || 'nexora-build';
+    const zipBlob = buildEngineExportZipBlob(engine, baseState, activeProject.title);
+    const url = URL.createObjectURL(zipBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${safeSlug}-${engine === 'unreal' ? 'ue5-cpp' : 'unity-csharp'}.zip`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const handleDownloadProject = () => {
     if (!activeProject) return;
     const safeSlug =
@@ -1444,6 +1479,25 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
                     {spec.label} — {spec.tagline}
                   </option>
                 ))}
+              </select>
+
+              <label htmlFor="studio-engine-select" className="sr-only">
+                Target Game Engine
+              </label>
+              <select
+                id="studio-engine-select"
+                value={selectedTargetEngine}
+                onChange={(e) => setSelectedTargetEngine(e.target.value as 'auto' | GameTargetEngine)}
+                aria-label="Target Game Engine"
+                className="h-9 max-w-[150px] sm:max-w-[175px] truncate rounded-full border border-indigo-500/35 bg-indigo-50/70 px-3 text-xs font-semibold text-indigo-700 focus:border-indigo-500 focus:outline-none dark:border-cyan-500/35 dark:bg-cyan-500/10 dark:text-cyan-300"
+              >
+                <option value="auto">Engine: Auto</option>
+                <option value="threejs">Three.js 3D (Web)</option>
+                <option value="unity">Unity Engine (C#)</option>
+                <option value="unreal">Unreal Engine 5 (C++)</option>
+                <option value="canvas2d">HTML5 2D Canvas</option>
+                <option value="webapp">Full Web App</option>
+                <option value="blender">Blender 3D (bpy)</option>
               </select>
             </div>
 
@@ -2335,6 +2389,30 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
               <span className="hidden sm:inline text-[11px] font-mono text-slate-400 tabular-nums">
                 {(activeFile?.content || activeProject?.html || '').split('\n').length} lines · Live Editable
               </span>
+              {activeProject && activeProject.creationKind !== 'webapp' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleExportToEngine('unity')}
+                    aria-label="Export to Unity C# ZIP"
+                    title="Export complete Unity 6 / URP C# project package"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Unity (.zip)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportToEngine('unreal')}
+                    aria-label="Export to Unreal Engine 5 ZIP"
+                    title="Export complete Unreal Engine 5.4+ C++ & Python project package"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-500/25 dark:border-indigo-400/40 dark:bg-indigo-500/20 dark:text-indigo-200 dark:hover:bg-indigo-500/30 whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>UE5 (.zip)</span>
+                  </button>
+                </>
+              )}
               {projectFiles.length > 0 && (
                 <button
                   type="button"

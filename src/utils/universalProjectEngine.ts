@@ -6,6 +6,7 @@ import {
 } from './synthesizeCanvas2dAndApps';
 import { ensureModularProjectFiles } from './projectFileTree';
 import { buildEngineWebPreviewHtml } from './enginePreviewBuilder';
+import { buildUnityProjectFiles, buildUnreal5ProjectFiles } from './engineExportBuilders';
 import { extractDirectTypedCode } from './directCodeRunner';
 import { inferAutoGameCamera, validatePlayableGameHtml } from './nexoraLogic';
 import type {
@@ -806,6 +807,8 @@ export function parseUniversalPrompt(
       subArchetype === 'brick_breaker' ||
       subArchetype === 'pong');
   const asksBlender = !isApp && /\b(blender|bpy|python 3d)\b/.test(lower);
+  const asksUnity = !isApp && /\b(unity|unity3d|unity 6|urp|hdrp|c#\s*game)\b/.test(lower);
+  const asksUnreal = !isApp && /\b(unreal|ue5|ue 5|unreal engine|lumen|nanite)\b/.test(lower);
   const asksVideo3D = !isApp && /\b(3d video|cutscene|animated movie|animated video|cinematic film)\b/.test(lower);
 
   let resolvedKind: StudioCreationMode;
@@ -815,8 +818,16 @@ export function parseUniversalPrompt(
     const wantsConvertTo2D = /\b(convert|switch|make it)\s+(?:to\s+)?2d\b/i.test(lower);
     const wantsConvertTo3D = /\b(convert|switch|make it)\s+(?:to\s+)?3d\b/i.test(lower);
     const wantsBlenderUpgrade = /\b(export|switch|convert)\s+(?:to\s+)?blender\b/i.test(lower);
+    const wantsUnityUpgrade = /\b(export|switch|convert|connect)\s+(?:to|with)?\s*unity\b/i.test(lower);
+    const wantsUnrealUpgrade = /\b(export|switch|convert|connect)\s+(?:to|with)?\s*(?:unreal|ue5)\b/i.test(lower);
 
-    if (wantsBlenderUpgrade && !isApp) {
+    if (wantsUnrealUpgrade && !isApp) {
+      resolvedKind = prevState.kind;
+      resolvedEngine = 'unreal';
+    } else if (wantsUnityUpgrade && !isApp) {
+      resolvedKind = prevState.kind;
+      resolvedEngine = 'unity';
+    } else if (wantsBlenderUpgrade && !isApp) {
       resolvedKind = prevState.kind;
       resolvedEngine = 'blender';
     } else if (wantsConvertTo2D && !isApp) {
@@ -852,6 +863,10 @@ export function parseUniversalPrompt(
       resolvedEngine = 'webapp';
     } else if (resolvedKind === 'game2d') {
       resolvedEngine = 'canvas2d';
+    } else if (engine === 'unreal' || asksUnreal) {
+      resolvedEngine = 'unreal';
+    } else if (engine === 'unity' || asksUnity) {
+      resolvedEngine = 'unity';
     } else if (engine === 'blender' || asksBlender) {
       resolvedEngine = 'blender';
     } else {
@@ -1501,6 +1516,54 @@ export function synthesizeUniversalProject(
       creationKind: 'game2d',
       projectState,
       quality,
+    };
+  }
+
+  if (projectState.engine === 'unity') {
+    const unityFiles = buildUnityProjectFiles(projectState, projectState.title);
+    const threePreview = synthesizeCompleteThreeJsProject(projectState);
+    const totalLines = unityFiles.reduce((acc, f) => acc + f.content.split('\n').length, 0);
+    const previewQuality = validatePlayableGameHtml(threePreview.html);
+    return {
+      title: projectState.title,
+      summary:
+        projectState.aiDirectedSummary ||
+        `Generated complete Unity 6 / URP C# project "${projectState.title}" (PlayerController, SmoothFollowCamera, GameManager, Editor scene builder) with a live playable 3D web preview.`,
+      html: threePreview.html,
+      files: [...unityFiles, { path: 'Preview/web_viewer.html', language: 'html', content: threePreview.html }],
+      setupGuide:
+        'Click "Export Unity (.zip)" or "Download .zip", extract into a Unity 3D (URP) project, and click NEXORA -> Build Scene in the top menu bar.',
+      engine: 'unity',
+      creationKind: projectState.kind === 'video3d' ? 'video3d' : 'game',
+      projectState,
+      quality: {
+        ...previewQuality,
+        lineCount: totalLines,
+      },
+    };
+  }
+
+  if (projectState.engine === 'unreal') {
+    const ue5Files = buildUnreal5ProjectFiles(projectState, projectState.title);
+    const threePreview = synthesizeCompleteThreeJsProject(projectState);
+    const totalLines = ue5Files.reduce((acc, f) => acc + f.content.split('\n').length, 0);
+    const previewQuality = validatePlayableGameHtml(threePreview.html);
+    return {
+      title: projectState.title,
+      summary:
+        projectState.aiDirectedSummary ||
+        `Generated complete Unreal Engine 5.4+ C++/Python project "${projectState.title}" (NexoraCharacter, NexoraGameMode, Lumen/VSM DefaultEngine.ini, UE5 Editor Python level builder) with a live playable 3D web preview.`,
+      html: threePreview.html,
+      files: [...ue5Files, { path: 'Preview/web_viewer.html', language: 'html', content: threePreview.html }],
+      setupGuide:
+        'Click "Export UE5 (.zip)" or "Download .zip", merge Source/, Config/, and Scripts/ into your UE5 C++ project, then run Scripts/build_ue5_level.py.',
+      engine: 'unreal',
+      creationKind: projectState.kind === 'video3d' ? 'video3d' : 'game',
+      projectState,
+      quality: {
+        ...previewQuality,
+        lineCount: totalLines,
+      },
     };
   }
 

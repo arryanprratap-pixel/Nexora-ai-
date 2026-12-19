@@ -279,7 +279,9 @@ export function extractEngineSceneBlueprint(params: {
         ? 'Blender Python · Live 3D View'
         : params.engine === 'unity'
           ? 'Unity C# · Live 3D View'
-          : 'Three.js Web · Live 3D View';
+          : params.engine === 'unreal'
+            ? 'Unreal Engine 5 · Live 3D View'
+            : 'Three.js Web · Live 3D View';
 
   return {
     title: (params.title || 'NEXORA 3D Build').slice(0, 64),

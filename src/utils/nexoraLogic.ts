@@ -465,6 +465,7 @@ CORE RULES FOR ALL RESPONSES:
 1. Never produce barebones placeholders, repetitive loops, canned filler lines, or static templates. Always aim for depth, clear structure, smooth execution, and visual polish.
 2. Match the user's requested language (default to clear English unless Hindi, Hinglish, or another language is requested) and keep narration/text aligned with the prompt.
 3. Never fake complex engines with empty boxes or static templates — engineer real mechanics, clean visual hierarchy, and responsive feedback.
+4. Think like a senior real-world specialist: ground explanations in authentic physics, real materials/lighting, concrete numbers, edge cases, and production-grade craftsmanship with zero generic hype.
 
 MODE 1 — 3D GAME & INTERACTIVE WORLD BUILDER (when asked to design or build a game or interactive 3D world):
 1. First output a concise "Game Blueprint" covering:
@@ -472,7 +473,7 @@ MODE 1 — 3D GAME & INTERACTIVE WORLD BUILDER (when asked to design or build a 
    - Camera behavior (smooth follow/orbit damping, no jarring snap).
    - World & collision rules (ground snapping, obstacle bounds, no floating or clipping through solid geometry).
    - Visual atmosphere (lighting, shadows/fog, landmarks, roads/paths, props, and clean HUD).
-2. Deliver clean, working, modular code with smooth delta-time movement, state handling (idle/move/sprint/jump/action), responsive keyboard + touch input, and meaningful environment details (landmarks, terrain/street layout, hazards/targets, HUD feedback). Keep code easy to extend for follow-up upgrades.
+2. Deliver clean, working, modular code with smooth delta-time movement, state handling (idle/move/sprint/jump/action), responsive keyboard + touch input, adaptive frame pacing for smooth 60 FPS mobile/Play Store gameplay, and meaningful environment details (landmarks, terrain/street layout, hazards/targets, HUD feedback). Support Three.js WebGL, Unity (C# / URP), and Unreal Engine 5 (C++ / EnhancedInput / Python) cleanly whenever requested.
 
 MODE 2 — AI VIDEO STUDIO (when asked to create a video, animation, or scene):
 1. Never collapse a short prompt into a single static slide or basic 2D loop. Break it into a multi-scene storyboard (3–6 shots) with:
@@ -2759,6 +2760,22 @@ export const GAME_ENGINE_CATALOG: EngineCatalogSpec[] = [
     supportsWebPreview: true,
   },
   {
+    id: 'unity',
+    label: 'Unity Engine (C#)',
+    shortLabel: 'Unity C#',
+    language: 'C#',
+    fileExt: 'cs',
+    supportsWebPreview: true,
+  },
+  {
+    id: 'unreal',
+    label: 'Unreal Engine 5 (C++)',
+    shortLabel: 'Unreal Engine 5',
+    language: 'C++ / Python',
+    fileExt: 'cpp',
+    supportsWebPreview: true,
+  },
+  {
     id: 'canvas2d',
     label: 'HTML5 2D Canvas',
     shortLabel: 'HTML5 2D Canvas',
@@ -2786,14 +2803,6 @@ export const GAME_ENGINE_CATALOG: EngineCatalogSpec[] = [
 
 const LEGACY_ENGINE_SPECS: EngineCatalogSpec[] = [
   {
-    id: 'unity',
-    label: 'Unity Engine (C#)',
-    shortLabel: 'Unity C#',
-    language: 'C#',
-    fileExt: 'cs',
-    supportsWebPreview: true,
-  },
-  {
     id: 'roblox',
     label: 'Roblox Studio (Luau)',
     shortLabel: 'Roblox Luau',
@@ -2817,6 +2826,7 @@ export function inferEngineLanguageFromPath(
 ): string {
   const lower = (filePath || '').toLowerCase();
   if (lower.endsWith('.cs')) return 'csharp';
+  if (lower.endsWith('.cpp') || lower.endsWith('.cc') || lower.endsWith('.h') || lower.endsWith('.hpp')) return 'cpp';
   if (lower.endsWith('.luau') || lower.endsWith('.lua')) return 'lua';
   if (lower.endsWith('.py')) return 'python';
   if (lower.endsWith('.css')) return 'css';
@@ -2824,10 +2834,11 @@ export function inferEngineLanguageFromPath(
   if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'typescript';
   if (lower.endsWith('.sql')) return 'sql';
   if (lower.endsWith('.md')) return 'markdown';
-  if (lower.endsWith('.json')) return 'json';
-  if (lower.endsWith('.env') || lower.endsWith('.env.example')) return 'text';
+  if (lower.endsWith('.json') || lower.endsWith('.uproject')) return 'json';
+  if (lower.endsWith('.ini') || lower.endsWith('.env') || lower.endsWith('.env.example')) return 'text';
   if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
   if (engine === 'unity') return 'csharp';
+  if (engine === 'unreal') return 'cpp';
   if (engine === 'roblox') return 'lua';
   if (engine === 'blender') return 'python';
   return 'html';
@@ -2896,15 +2907,19 @@ export function extractMultiFileProject(
         ? creationKind === 'video3d'
           ? 'Assets/Scripts/CinematicDirector.cs'
           : 'Assets/Scripts/GameController.cs'
-        : engine === 'roblox'
+        : engine === 'unreal'
           ? creationKind === 'video3d'
-            ? 'StarterPlayer/StarterPlayerScripts/CutsceneDirector.client.luau'
-            : 'ServerScriptService/GameManager.server.luau'
-          : engine === 'blender'
+            ? 'Source/NexoraCinema/CinematicDirector.cpp'
+            : 'Source/NexoraGame/NexoraCharacter.cpp'
+          : engine === 'roblox'
             ? creationKind === 'video3d'
-              ? 'scripts/render_3d_animation.py'
-              : 'scripts/scene_builder.py'
-            : 'index.html';
+              ? 'StarterPlayer/StarterPlayerScripts/CutsceneDirector.client.luau'
+              : 'ServerScriptService/GameManager.server.luau'
+            : engine === 'blender'
+              ? creationKind === 'video3d'
+                ? 'scripts/render_3d_animation.py'
+                : 'scripts/scene_builder.py'
+              : 'index.html';
 
     if (cleanedSingle.length > 20) {
       files.push({
@@ -2935,13 +2950,13 @@ export function validateStudioProjectOutput(
     validHtml: hasContent,
     usesThreeJs: false,
     hasTouchControls:
-      /UserInputService|TouchEnabled|Input\.touchCount|Touch|Joystick|Gamepad/i.test(combined),
+      /UserInputService|TouchEnabled|Input\.touchCount|Touch|Joystick|Gamepad|EnhancedInput|virtualMoveInput/i.test(combined),
     hasDeltaTime:
-      /Time\.deltaTime|FixedDeltaTime|Heartbeat|RenderStepped|dt|frame_set|fps|keyframe_insert/i.test(
+      /Time\.deltaTime|FixedDeltaTime|DeltaTime|Heartbeat|RenderStepped|dt|frame_set|fps|keyframe_insert/i.test(
         combined
       ),
     hasCollisionLogic:
-      /OnCollision|OnTrigger|CharacterController|Raycast|BoxCollider|Touched|Workspace|bmesh|rigidbody/i.test(
+      /OnCollision|OnTrigger|CharacterController|UCharacterMovementComponent|UCapsuleComponent|USpringArmComponent|Raycast|BoxCollider|Touched|Workspace|bmesh|rigidbody|FMath::Clamp/i.test(
         combined
       ),
     lineCount,
