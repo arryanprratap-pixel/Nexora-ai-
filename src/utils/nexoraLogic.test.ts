@@ -4573,6 +4573,32 @@ test('free cinema mode costs 0 credits, motion engine omits debug keyPoints over
   for (const f of ueFiles) {
     assert.equal(/\/\/\s*TODO\b/i.test(f.content), false, `Found TODO stub in ${f.path}`);
   }
+
+  // 5. Both Unity and UE5 exports include real NumPy & Pandas terrain analytics pipeline + requirements.txt
+  assert.ok(unityPaths.includes('Scripts/nexora_terrain_analytics.py'));
+  assert.ok(unityPaths.includes('requirements.txt'));
+  assert.ok(uePaths.includes('Scripts/nexora_terrain_analytics.py'));
+  assert.ok(uePaths.includes('requirements.txt'));
+  const unityPy = unityFiles.find((f) => f.path === 'Scripts/nexora_terrain_analytics.py')!.content;
+  assert.ok(unityPy.includes('import numpy as np'));
+  assert.ok(unityPy.includes('import pandas as pd'));
+  assert.ok(unityPy.includes('np.gradient'));
+  assert.ok(unityPy.includes('pd.DataFrame'));
+  assert.ok(unityPy.includes('np.linalg.eigh'));
+  assert.ok(unityPy.includes('np.cov'));
+  assert.ok(unityPy.includes('np.cross'));
+  assert.ok(unityPy.includes('np.linalg.det'));
+  assert.ok(unityPy.includes('laplacian'));
+  assert.ok(unityPy.includes('integrate_1d'));
+  assert.ok(unityPy.includes('shannonEntropyBits'));
+  assert.ok(unityPy.includes('bayesianLootPosterior'));
+  assert.ok(unityPy.includes('softmaxSpawnTiers'));
+  const reqTxt = unityFiles.find((f) => f.path === 'requirements.txt')!.content;
+  assert.ok(reqTxt.includes('numpy>='));
+  assert.ok(reqTxt.includes('pandas>='));
+  const ueSketchfabPy = ueFiles.find((f) => f.path === 'Content/Python/import_sketchfab_assets.py')!.content;
+  assert.ok(ueSketchfabPy.includes('pd.DataFrame'));
+  assert.ok(ueSketchfabPy.includes('np.mean'));
 });
 
 

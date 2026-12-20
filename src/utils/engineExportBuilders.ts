@@ -1062,6 +1062,12 @@ namespace ${safeProj}.EditorTools
     2
   );
 
+  const requirementsTxt = `numpy>=1.26.0
+pandas>=2.2.0
+`;
+
+  const terrainAnalyticsPy = buildTerrainAnalyticsPythonScript(seedHash, state.worldBiome || 'city', enemyCount);
+
   const readmeMd = `# ${title} — Unity 6 / URP Complete Project Package
 
 ## Quick Start
@@ -1071,7 +1077,7 @@ namespace ${safeProj}.EditorTools
 4. Set \`SKETCHFAB_API_TOKEN\` and click **NEXORA → Sync Sketchfab Manifest** to query the downloadable 3D models listed in \`Assets_Manifest.json\`.
 5. Press **Play** to test procedural terrain, combat, AI patrol/chase/attack, and HUD immediately.
 
-## Included Modules (15 Files)
+## Included Modules (18 Files)
 - \`Assets/Scripts/Core/InputReader.cs\` — Unified keyboard & mobile touch input reader
 - \`Assets/Scripts/PlayerController.cs\` — Delta-time CharacterController with coyote jump & mobile hooks
 - \`Assets/Scripts/Player/PlayerCombat.cs\` — Stamina-gated attack & hit detection
@@ -1082,8 +1088,17 @@ namespace ${safeProj}.EditorTools
 - \`Assets/Scripts/GameManager.cs\` — Core state, scoring, combo timer & synthesized AudioClip SFX
 - \`Assets/Editor/NexoraSceneBuilderEditor.cs\` — One-click scene assembler
 - \`Assets/Editor/SketchfabSceneBuilder.cs\` — Manifest-driven Sketchfab API importer
+- \`Scripts/nexora_terrain_analytics.py\` — **NumPy & Pandas** heightmap, slope mask, 16-bit RAW exporter & spawn DataFrame analyzer
+- \`requirements.txt\` — \`numpy>=1.26.0\`, \`pandas>=2.2.0\`
 - \`Assets_Manifest.json\` — Downloadable Sketchfab search queries, scales & colliders
 - \`ProjectSettings/ProjectVersion.txt\`, \`Packages/manifest.json\`, \`ProjectSettings/NexoraBlueprint.json\`
+
+## NumPy & Pandas World Pipeline
+\`\`\`bash
+pip install -r requirements.txt
+python3 Scripts/nexora_terrain_analytics.py --seed ${seedHash} --biome ${state.worldBiome || 'city'} --grid 129
+\`\`\`
+Generates \`nexora_heightmap_16bit.raw\`, \`world_spawn_table.csv\`, and \`terrain_report.json\`.
 `;
 
   return [
@@ -1097,6 +1112,8 @@ namespace ${safeProj}.EditorTools
     { path: 'Assets/Scripts/GameManager.cs', language: 'csharp', content: managerCs },
     { path: 'Assets/Editor/NexoraSceneBuilderEditor.cs', language: 'csharp', content: editorCs },
     { path: 'Assets/Editor/SketchfabSceneBuilder.cs', language: 'csharp', content: sketchfabEditorCs },
+    { path: 'Scripts/nexora_terrain_analytics.py', language: 'python', content: terrainAnalyticsPy },
+    { path: 'requirements.txt', language: 'text', content: requirementsTxt },
     { path: 'Assets_Manifest.json', language: 'json', content: assetsManifestJson },
     { path: 'ProjectSettings/ProjectVersion.txt', language: 'text', content: projectVersionTxt },
     { path: 'Packages/manifest.json', language: 'json', content: manifestJson },
@@ -1540,13 +1557,21 @@ void U${safeProj}HUDWidget::SyncFromGameMode(int32 NewScore, int32 NewCombo)
 
   const importSketchfabPy = `"""
 NEXORA AI — Sketchfab Asset Importer for Unreal Engine 5.4+
-Reads Assets_Manifest.json and queries downloadable GLB/GLTF models using SKETCHFAB_API_TOKEN.
+Reads Assets_Manifest.json, validates scale/collider tables with NumPy & Pandas when available,
+and queries downloadable GLB/GLTF models using SKETCHFAB_API_TOKEN.
 Run in UE5: Tools -> Execute Python Script -> Content/Python/import_sketchfab_assets.py
 """
 import json
 import os
 import urllib.request
 import unreal
+
+try:
+    import numpy as np
+    import pandas as pd
+    HAS_NUMPY_PANDAS = True
+except ImportError:
+    HAS_NUMPY_PANDAS = False
 
 def main():
     project_dir = unreal.Paths.project_dir()
@@ -1558,11 +1583,22 @@ def main():
     with open(manifest_path, "r", encoding="utf-8") as fh:
         manifest = json.load(fh)
 
-    token = os.environ.get("SKETCHFAB_API_TOKEN", "").strip()
+    assets = manifest.get("assets", [])
     out_dir = os.path.join(project_dir, "Content", "NexoraAssets")
     os.makedirs(out_dir, exist_ok=True)
 
-    for entry in manifest.get("assets", []):
+    if HAS_NUMPY_PANDAS and assets:
+        df = pd.DataFrame(assets)
+        scales = df["scaleFactor"].astype(float).to_numpy()
+        unreal.log(
+            f"[NEXORA NumPy/Pandas] Validated {len(df)} asset slots "
+            f"(mean scale={np.mean(scales):.2f}, max scale={np.max(scales):.2f})."
+        )
+        summary_cols = [c for c in ["slot", "role", "query", "scaleFactor", "preferredFormat"] if c in df.columns]
+        df[summary_cols].to_csv(os.path.join(out_dir, "nexora_assets_summary.csv"), index=False)
+
+    token = os.environ.get("SKETCHFAB_API_TOKEN", "").strip()
+    for entry in assets:
         slot = entry.get("slot", "prop")
         endpoint = entry.get("searchEndpoint", "")
         unreal.log(f"[NEXORA Sketchfab] Slot={slot} query='{entry.get('query')}' scale={entry.get('scaleFactor')}")
@@ -1652,6 +1688,13 @@ TargetSDKVersion=34
 bPackageDataInsideApk=False
 `;
 
+  const seedHash = Array.from(title).reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) & 0xffff, 1337);
+  const ueEnemyCount = Math.max(2, Math.min(24, Number(state.enemyCount) || 6));
+  const requirementsTxt = `numpy>=1.26.0
+pandas>=2.2.0
+`;
+  const terrainAnalyticsPy = buildTerrainAnalyticsPythonScript(seedHash, state.worldBiome || 'city', ueEnemyCount);
+
   const readmeMd = `# ${title} — Unreal Engine 5.4+ Complete Project Package
 
 ## Quick Setup
@@ -1659,11 +1702,16 @@ bPackageDataInsideApk=False
 2. Right-click \`${safeProj}.uproject\` → **Generate Visual Studio / Xcode project files** and compile.
 3. Open the project in **UE 5.4+** and run:
    - \`Scripts/build_ue5_level.py\` (creates lighting, atmosphere & POIs)
-   - \`Content/Python/import_sketchfab_assets.py\` (queries downloadable 3D models from \`Assets_Manifest.json\`)
-4. Drag \`A${safeProj}LevelGenerator\` into your level for seeded Perlin heightmap terrain.
-5. Set \`NexoraGameMode\` in **World Settings** and press **Play**.
+   - \`Content/Python/import_sketchfab_assets.py\` (queries downloadable 3D models & logs NumPy/Pandas manifest table)
+4. Run the standalone **NumPy & Pandas** terrain pipeline:
+\`\`\`bash
+pip install -r requirements.txt
+python3 Scripts/nexora_terrain_analytics.py --seed ${seedHash} --biome ${state.worldBiome || 'city'} --grid 129
+\`\`\`
+5. Drag \`A${safeProj}LevelGenerator\` into your level or import \`nexora_heightmap_16bit.raw\` as a UE5 Landscape.
+6. Set \`NexoraGameMode\` in **World Settings** and press **Play**.
 
-## Included Files (20 Files)
+## Included Files (22 Files)
 - \`${safeProj}.uproject\` (Unreal 5.4 + EnhancedInput + ProceduralMeshComponent)
 - \`Source/${safeProj}.Target.cs\`, \`Source/${safeProj}Editor.Target.cs\`, \`Source/${safeProj}/${safeProj}.Build.cs\`
 - \`Source/${safeProj}/${safeProj}.h / .cpp\`
@@ -1671,6 +1719,7 @@ bPackageDataInsideApk=False
 - \`Source/${safeProj}/NexoraGameMode.h / .cpp\`
 - \`Source/${safeProj}/${safeProj}LevelGenerator.h / .cpp\` (procedural Perlin heightmap mesh)
 - \`Source/${safeProj}/${safeProj}HUDWidget.h / .cpp\`
+- \`Scripts/nexora_terrain_analytics.py\` & \`requirements.txt\` (**NumPy & Pandas** heightmap, slope & spawn DataFrame exporter)
 - \`Content/Python/import_sketchfab_assets.py\` & \`Scripts/build_ue5_level.py\`
 - \`Assets_Manifest.json\`, \`Config/DefaultEngine.ini\`
 `;
@@ -1690,6 +1739,8 @@ bPackageDataInsideApk=False
     { path: `Source/${safeProj}/${safeProj}LevelGenerator.cpp`, language: 'cpp', content: levelGenCpp },
     { path: `Source/${safeProj}/${safeProj}HUDWidget.h`, language: 'cpp', content: hudH },
     { path: `Source/${safeProj}/${safeProj}HUDWidget.cpp`, language: 'cpp', content: hudCpp },
+    { path: 'Scripts/nexora_terrain_analytics.py', language: 'python', content: terrainAnalyticsPy },
+    { path: 'requirements.txt', language: 'text', content: requirementsTxt },
     { path: 'Assets_Manifest.json', language: 'json', content: assetsManifestJson },
     { path: 'Content/Python/import_sketchfab_assets.py', language: 'python', content: importSketchfabPy },
     { path: 'Scripts/build_ue5_level.py', language: 'python', content: uePython },
@@ -1697,6 +1748,169 @@ bPackageDataInsideApk=False
     { path: 'README.md', language: 'markdown', content: readmeMd },
     { path: 'README_UNREAL5_SETUP.md', language: 'markdown', content: readmeMd },
   ];
+}
+
+function buildTerrainAnalyticsPythonScript(seed: number, biome: string, enemyCount: number): string {
+  const safeBiome = biome.replace(/[^a-zA-Z0-9_-]/g, '') || 'forest';
+  return `"""
+NEXORA AI — NumPy, Pandas, Linear Algebra, Calculus & Probability Pipeline
+Run: pip install -r requirements.txt && python3 Scripts/nexora_terrain_analytics.py
+"""
+import argparse
+import json
+import numpy as np
+import pandas as pd
+
+def integrate_1d(y, dx):
+    trap_fn = getattr(np, "trapezoid", None) or getattr(np, "trapz")
+    return trap_fn(y, dx=dx, axis=-1)
+
+def generate_heightmap(grid_size=129, world_size=160.0, max_height=14.0, seed=${seed}):
+    coords = np.linspace(-world_size * 0.5, world_size * 0.5, grid_size, dtype=np.float64)
+    xv, zv = np.meshgrid(coords, coords)
+    dist = np.hypot(xv, zv)
+    t = np.clip((dist - 14.0) / 22.0, 0.0, 1.0)
+    center_mask = t * t * (3.0 - 2.0 * t)
+
+    def hash2d(ix, iz, s):
+        raw = np.sin(ix * 127.1 + iz * 311.7 + float(s % 997) * 19.37) * 43758.5453123
+        return raw - np.floor(raw)
+
+    def noise2d(x, z, s):
+        ix, iz = np.floor(x), np.floor(z)
+        fx, fz = x - ix, z - iz
+        ux, uz = fx * fx * (3.0 - 2.0 * fx), fz * fz * (3.0 - 2.0 * fz)
+        a, b = hash2d(ix, iz, s), hash2d(ix + 1.0, iz, s)
+        c, d = hash2d(ix, iz + 1.0, s), hash2d(ix + 1.0, iz + 1.0, s)
+        return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz
+
+    n1 = noise2d(xv * 0.025, zv * 0.025, seed) - 0.5
+    n2 = (noise2d(xv * 0.06, zv * 0.06, seed + 17) - 0.5) * 0.45
+    n3 = (noise2d(xv * 0.13, zv * 0.13, seed + 43) - 0.5) * 0.2
+    combined = np.clip((n1 + n2 + n3 + 0.85) / 1.7, 0.0, 1.0)
+    height_norm = np.clip(combined * center_mask, 0.0, 1.0)
+    heights_m = height_norm * max_height
+    cell_spacing = world_size / max(1, grid_size - 1)
+    dz, dx = np.gradient(heights_m, cell_spacing)
+    slope_deg = np.degrees(np.arctan(np.hypot(dx, dz)))
+    return xv, zv, dx, dz, heights_m, height_norm, slope_deg, cell_spacing
+
+def compute_linear_algebra(dx, dz, heights_m, xv, zv):
+    normals = np.stack([-dx, np.ones_like(dx), -dz], axis=-1)
+    unit_normals = normals / np.maximum(np.linalg.norm(normals, axis=-1, keepdims=True), 1e-8)
+    mean_n = np.mean(unit_normals.reshape(-1, 3), axis=0)
+    mean_n = mean_n / max(float(np.linalg.norm(mean_n)), 1e-8)
+    high = heights_m >= np.percentile(heights_m, 75)
+    pts = np.stack([xv[high], heights_m[high], zv[high]], axis=1)
+    eigvals, eigvecs = np.linalg.eigh(np.cov(pts, rowvar=False))
+    order = np.argsort(eigvals)[::-1]
+    eigvals, eigvecs = eigvals[order], eigvecs[:, order]
+    ref = np.array([1.0, 0.0, 0.0]) if abs(mean_n[0]) < 0.85 else np.array([0.0, 0.0, 1.0])
+    right = np.cross(mean_n, ref)
+    right = right / max(float(np.linalg.norm(right)), 1e-8)
+    forward = np.cross(right, mean_n)
+    basis = np.column_stack([right, mean_n, forward])
+    return {
+        "meanNormalVector": [round(float(v), 4) for v in mean_n],
+        "dominantRidgeVector": [round(float(v), 4) for v in eigvecs[:, 0]],
+        "pcaVarianceExplained": [round(float(v), 4) for v in eigvals / max(float(np.sum(eigvals)), 1e-8)],
+        "basisDeterminant": round(float(np.linalg.det(basis)), 4),
+    }
+
+def compute_calculus(heights_m, dx, dz, cell_spacing, world_size):
+    laplacian = np.gradient(dx, cell_spacing, axis=1) + np.gradient(dz, cell_spacing, axis=0)
+    volume_m3 = float(integrate_1d(integrate_1d(heights_m, cell_spacing), cell_spacing))
+    rz, rx = map(float, np.unravel_index(int(np.argmax(heights_m)), heights_m.shape))
+    max_i, half, path = heights_m.shape[0] - 1, world_size * 0.5, []
+    for _ in range(8):
+        iz, ix = int(np.clip(round(rz), 0, max_i)), int(np.clip(round(rx), 0, max_i))
+        path.append({"x": round(-half + ix * cell_spacing, 2), "y": round(float(heights_m[iz, ix]), 2), "z": round(-half + iz * cell_spacing, 2)})
+        gx, gz = float(dx[iz, ix]), float(dz[iz, ix])
+        gn = float(np.hypot(gx, gz))
+        if gn < 1e-3:
+            break
+        rx = float(np.clip(rx - 1.5 * (gx / gn), 0, max_i))
+        rz = float(np.clip(rz - 1.5 * (gz / gn), 0, max_i))
+    return {
+        "meanCurvatureLaplacian": round(float(np.mean(laplacian)), 5),
+        "maxRidgeLaplacian": round(float(np.max(laplacian)), 4),
+        "terrainVolumeIntegralM3": round(volume_m3, 1),
+        "gradientDescentPath": path,
+    }
+
+def compute_probability(heights_m, slope_deg, biome):
+    mu, sigma = float(np.mean(heights_m)), max(float(np.std(heights_m)), 0.5)
+    gauss = np.exp(-0.5 * ((heights_m - mu) / sigma) ** 2) / (sigma * np.sqrt(2.0 * np.pi))
+    logits = (gauss * 4.0 + np.where(slope_deg < 32.0, 1.0, -3.5)).ravel()
+    probs = np.exp(logits - np.max(logits))
+    probs = probs / np.sum(probs)
+    nz = probs[probs > 1e-12]
+    entropy_bits = float(-np.sum(nz * np.log2(nz)))
+    high_ratio = float(np.mean(heights_m > np.percentile(heights_m, 70)))
+    steep_ratio = float(np.mean(slope_deg > 18.0))
+    priors = np.array([0.62, 0.28, 0.10])
+    evidence = np.array([max(0.1, 1.0 - 0.55 * steep_ratio), max(0.1, 0.45 + 0.65 * high_ratio), max(0.05, 0.2 + 1.25 * (high_ratio * steep_ratio + 0.12))])
+    if biome in ("space", "colosseum", "snow_peak"):
+        evidence[2] *= 1.3
+    post = (priors * evidence) / np.sum(priors * evidence)
+    t_logits = np.array([1.2, 0.35, -0.85]) + np.array([0.0, high_ratio * 0.6, steep_ratio * 0.9])
+    t_prob = np.exp(t_logits - np.max(t_logits))
+    t_prob = t_prob / np.sum(t_prob)
+    return {
+        "elevationMeanMu": round(mu, 3),
+        "elevationStdSigma": round(sigma, 3),
+        "shannonEntropyBits": round(entropy_bits, 3),
+        "softmaxSpawnTiers": {"standard": round(float(t_prob[0]), 4), "veteran": round(float(t_prob[1]), 4), "boss": round(float(t_prob[2]), 4)},
+        "bayesianLootPosterior": {"common": round(float(post[0]), 4), "rare": round(float(post[1]), 4), "mythic": round(float(post[2]), 4)},
+    }
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seed", type=int, default=${seed})
+    parser.add_argument("--biome", type=str, default="${safeBiome}")
+    parser.add_argument("--grid", type=int, default=129)
+    parser.add_argument("--enemies", type=int, default=${enemyCount})
+    args = parser.parse_args()
+
+    xv, zv, dx, dz, heights_m, height_norm, slope_deg, cell_spacing = generate_heightmap(grid_size=args.grid, seed=args.seed)
+    df_grid = pd.DataFrame({"x": xv.ravel(), "z": zv.ravel(), "y": heights_m.ravel(), "slope_deg": slope_deg.ravel()})
+    df_grid["dist_origin"] = np.hypot(df_grid["x"], df_grid["z"])
+    walkable = df_grid[(df_grid["slope_deg"] < 32.0) & (df_grid["dist_origin"] >= 16.0)].copy()
+
+    mu, sigma = float(walkable["y"].mean()), max(float(walkable["y"].std()), 0.5)
+    raw_w = np.exp(-0.5 * ((walkable["y"].to_numpy() - mu) / sigma) ** 2)
+    walkable["spawn_prob"] = raw_w / np.sum(raw_w)
+
+    rng = np.random.default_rng(args.seed)
+    sample_n = min(args.enemies + 24, len(walkable))
+    chosen = walkable.loc[rng.choice(walkable.index.to_numpy(), size=sample_n, replace=False, p=walkable["spawn_prob"].to_numpy())].copy()
+    chosen["role"] = ["enemy"] * min(args.enemies, sample_n) + ["prop"] * max(0, sample_n - args.enemies)
+    chosen["biome"] = args.biome
+
+    height_u16 = np.clip(height_norm * 65535.0, 0, 65535).astype(np.uint16)
+    height_u16.tofile("nexora_heightmap_16bit.raw")
+    chosen.to_csv("world_spawn_table.csv", index=False)
+
+    report = {
+        "engine": "python_numpy_pandas",
+        "numpyVersion": np.__version__,
+        "pandasVersion": pd.__version__,
+        "seed": args.seed,
+        "biome": args.biome,
+        "walkablePercent": round(float(np.mean(slope_deg < 32.0) * 100.0), 2),
+        "elevationDescribe": {k: round(float(v), 3) for k, v in df_grid["y"].describe().to_dict().items()},
+        "linearAlgebra": compute_linear_algebra(dx, dz, heights_m, xv, zv),
+        "calculus": compute_calculus(heights_m, dx, dz, cell_spacing, 160.0),
+        "probability": compute_probability(heights_m, slope_deg, args.biome),
+        "spawnCounts": chosen["role"].value_counts().to_dict(),
+    }
+    with open("terrain_report.json", "w", encoding="utf-8") as fh:
+        json.dump(report, fh, indent=2)
+    print(f"[NEXORA Math Pipeline] Exported heightmap, CSV ({len(chosen)} rows), and terrain_report.json")
+
+if __name__ == "__main__":
+    main()
+`;
 }
 
 export function buildEngineExportZipBlob(

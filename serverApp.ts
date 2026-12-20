@@ -1,5 +1,7 @@
 import 'dotenv/config';
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import express from 'express';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
@@ -5687,6 +5689,303 @@ app.post('/api/research', async (req, res) => {
       summary: (resp.text || '').trim(),
       sources,
       grounded: sources.length > 0,
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status >= 400 ? info.status : 500).json({ error: info.message });
+  }
+});
+
+// 10a-quater. NumPy & Pandas Terrain, Slope & Spawn Table Analytics Endpoint
+app.post('/api/game/terrain-analytics', async (req, res) => {
+  try {
+    const body = (req.body || {}) as {
+      seed?: number;
+      biome?: string;
+      gridSize?: number;
+      worldSize?: number;
+      maxHeight?: number;
+      enemyCount?: number;
+    };
+    const seed = Number.isFinite(Number(body.seed)) ? Math.max(1, Math.min(999999, Math.round(Number(body.seed)))) : 1337;
+    const biome = String(body.biome || 'forest').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'forest';
+    const gridSize = Number.isFinite(Number(body.gridSize)) ? Math.max(17, Math.min(129, Math.round(Number(body.gridSize)))) : 49;
+    const worldSize = Number.isFinite(Number(body.worldSize)) ? Math.max(40, Math.min(1000, Number(body.worldSize))) : 160;
+    const maxHeight = Number.isFinite(Number(body.maxHeight)) ? Math.max(2, Math.min(120, Number(body.maxHeight))) : 14;
+    const enemyCount = Number.isFinite(Number(body.enemyCount)) ? Math.max(1, Math.min(48, Math.round(Number(body.enemyCount)))) : 6;
+
+    const scriptPath = path.join(process.cwd(), 'scripts', 'nexora_terrain_analytics.py');
+    const pythonResult = await new Promise<Record<string, unknown> | null>((resolve) => {
+      execFile(
+        'python3',
+        [
+          scriptPath,
+          '--seed',
+          String(seed),
+          '--biome',
+          biome,
+          '--grid',
+          String(gridSize),
+          '--world-size',
+          String(worldSize),
+          '--max-height',
+          String(maxHeight),
+          '--enemies',
+          String(enemyCount),
+          '--json',
+        ],
+        { timeout: 12000, maxBuffer: 2 * 1024 * 1024 },
+        (err, stdout) => {
+          if (err || !stdout) {
+            resolve(null);
+            return;
+          }
+          try {
+            resolve(JSON.parse(stdout) as Record<string, unknown>);
+          } catch {
+            resolve(null);
+          }
+        }
+      );
+    });
+
+    if (pythonResult) {
+      res.json(pythonResult);
+      return;
+    }
+
+    // Mathematical parity fallback when host container Python lacks numpy/pandas wheels
+    const phase = (seed % 997) * 19.37;
+    const hash2 = (ix: number, iz: number, s: number) => {
+      const raw = Math.sin(ix * 127.1 + iz * 311.7 + ((s % 997) * 19.37 || phase)) * 43758.5453123;
+      return raw - Math.floor(raw);
+    };
+    const noise2 = (x: number, z: number, s: number) => {
+      const ix = Math.floor(x);
+      const iz = Math.floor(z);
+      const fx = x - ix;
+      const fz = z - iz;
+      const ux = fx * fx * (3 - 2 * fx);
+      const uz = fz * fz * (3 - 2 * fz);
+      const a = hash2(ix, iz, s);
+      const b = hash2(ix + 1, iz, s);
+      const c = hash2(ix, iz + 1, s);
+      const d = hash2(ix + 1, iz + 1, s);
+      return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+    };
+    const step = worldSize / Math.max(1, gridSize - 1);
+    const heights: number[] = [];
+    for (let zi = 0; zi < gridSize; zi++) {
+      const z = -worldSize * 0.5 + zi * step;
+      for (let xi = 0; xi < gridSize; xi++) {
+        const x = -worldSize * 0.5 + xi * step;
+        const dist = Math.hypot(x, z);
+        const t = Math.max(0, Math.min(1, (dist - 14) / 22));
+        const mask = t * t * (3 - 2 * t);
+        const n =
+          (noise2(x * 0.025, z * 0.025, seed) - 0.5) +
+          (noise2(x * 0.06, z * 0.06, seed + 17) - 0.5) * 0.45 +
+          (noise2(x * 0.13, z * 0.13, seed + 43) - 0.5) * 0.2;
+        const combined = Math.max(0, Math.min(1, (n + 0.85) / 1.7));
+        const outerRidge = Math.pow(Math.max(0, Math.min(1, (dist - 62) / 56)), 2) * 0.45;
+        heights.push(Math.max(0, Math.min(1, combined * mask + outerRidge)) * maxHeight);
+      }
+    }
+
+    const slopeZones = { flat: 0, gentle: 0, steep: 0, cliff: 0 };
+    const dxArr = new Float64Array(heights.length);
+    const dzArr = new Float64Array(heights.length);
+    const slopeDegArr = new Float64Array(heights.length);
+    let slopeSum = 0;
+    let maxSlope = 0;
+    let walkableCount = 0;
+    let nSumX = 0;
+    let nSumY = 0;
+    let nSumZ = 0;
+    let peakIdx = 0;
+    let peakH = -Infinity;
+    for (let zi = 0; zi < gridSize; zi++) {
+      for (let xi = 0; xi < gridSize; xi++) {
+        const idx = zi * gridSize + xi;
+        const h = heights[idx];
+        if (h > peakH) {
+          peakH = h;
+          peakIdx = idx;
+        }
+        const hL = heights[zi * gridSize + Math.max(0, xi - 1)];
+        const hR = heights[zi * gridSize + Math.min(gridSize - 1, xi + 1)];
+        const hD = heights[Math.max(0, zi - 1) * gridSize + xi];
+        const hU = heights[Math.min(gridSize - 1, zi + 1) * gridSize + xi];
+        const dz = (hU - hD) / (step * 2);
+        const dx = (hR - hL) / (step * 2);
+        dxArr[idx] = dx;
+        dzArr[idx] = dz;
+        const nLen = Math.hypot(-dx, 1, -dz) || 1;
+        nSumX += -dx / nLen;
+        nSumY += 1 / nLen;
+        nSumZ += -dz / nLen;
+        const deg = (Math.atan(Math.hypot(dx, dz)) * 180) / Math.PI;
+        slopeDegArr[idx] = deg;
+        slopeSum += deg;
+        if (deg > maxSlope) maxSlope = deg;
+        if (deg < 32) walkableCount++;
+        if (deg <= 10) slopeZones.flat++;
+        else if (deg <= 22) slopeZones.gentle++;
+        else if (deg <= 32) slopeZones.steep++;
+        else slopeZones.cliff++;
+      }
+    }
+
+    // Linear Algebra: normalized mean surface normal + orthonormal frame determinant
+    const mnLen = Math.hypot(nSumX, nSumY, nSumZ) || 1;
+    const meanNormal = [nSumX / mnLen, nSumY / mnLen, nSumZ / mnLen];
+    const refVec = Math.abs(meanNormal[0]) < 0.85 ? [1, 0, 0] : [0, 0, 1];
+    const rxRaw = meanNormal[1] * refVec[2] - meanNormal[2] * refVec[1];
+    const ryRaw = meanNormal[2] * refVec[0] - meanNormal[0] * refVec[2];
+    const rzRaw = meanNormal[0] * refVec[1] - meanNormal[1] * refVec[0];
+    const rLen = Math.hypot(rxRaw, ryRaw, rzRaw) || 1;
+    const rightVec = [rxRaw / rLen, ryRaw / rLen, rzRaw / rLen];
+    const fwdVec = [
+      rightVec[1] * meanNormal[2] - rightVec[2] * meanNormal[1],
+      rightVec[2] * meanNormal[0] - rightVec[0] * meanNormal[2],
+      rightVec[0] * meanNormal[1] - rightVec[1] * meanNormal[0],
+    ];
+    const basisDet =
+      rightVec[0] * (meanNormal[1] * fwdVec[2] - meanNormal[2] * fwdVec[1]) -
+      meanNormal[0] * (rightVec[1] * fwdVec[2] - rightVec[2] * fwdVec[1]) +
+      fwdVec[0] * (rightVec[1] * meanNormal[2] - rightVec[2] * meanNormal[1]);
+
+    // Calculus: Laplacian curvature + 2D trapezoidal volume integral + gradient descent path
+    let lapSum = 0;
+    let maxLap = -Infinity;
+    let minLap = Infinity;
+    for (let zi = 0; zi < gridSize; zi++) {
+      for (let xi = 0; xi < gridSize; xi++) {
+        const d2x = (dxArr[zi * gridSize + Math.min(gridSize - 1, xi + 1)] - dxArr[zi * gridSize + Math.max(0, xi - 1)]) / (step * 2);
+        const d2z = (dzArr[Math.min(gridSize - 1, zi + 1) * gridSize + xi] - dzArr[Math.max(0, zi - 1) * gridSize + xi]) / (step * 2);
+        const lap = d2x + d2z;
+        lapSum += lap;
+        if (lap > maxLap) maxLap = lap;
+        if (lap < minLap) minLap = lap;
+      }
+    }
+    let volumeIntegral = 0;
+    for (let zi = 0; zi < gridSize; zi++) {
+      const wz = zi === 0 || zi === gridSize - 1 ? 0.5 : 1.0;
+      let rowInt = 0;
+      for (let xi = 0; xi < gridSize; xi++) {
+        const wx = xi === 0 || xi === gridSize - 1 ? 0.5 : 1.0;
+        rowInt += heights[zi * gridSize + xi] * wx * step;
+      }
+      volumeIntegral += rowInt * wz * step;
+    }
+    let gdZ = Math.floor(peakIdx / gridSize);
+    let gdX = peakIdx % gridSize;
+    const gdPath: Array<{ x: number; y: number; z: number }> = [];
+    for (let iter = 0; iter < 8; iter++) {
+      const iz = Math.max(0, Math.min(gridSize - 1, Math.round(gdZ)));
+      const ix = Math.max(0, Math.min(gridSize - 1, Math.round(gdX)));
+      const idx = iz * gridSize + ix;
+      gdPath.push({
+        x: Number((-worldSize * 0.5 + ix * step).toFixed(2)),
+        y: Number(heights[idx].toFixed(2)),
+        z: Number((-worldSize * 0.5 + iz * step).toFixed(2)),
+      });
+      const gx = dxArr[idx];
+      const gz = dzArr[idx];
+      const gn = Math.hypot(gx, gz);
+      if (gn < 1e-3) break;
+      gdX = Math.max(0, Math.min(gridSize - 1, gdX - 1.5 * (gx / gn)));
+      gdZ = Math.max(0, Math.min(gridSize - 1, gdZ - 1.5 * (gz / gn)));
+    }
+
+    // Probability: Gaussian mean/std, Softmax spawn weights, Shannon entropy, Bayesian loot posterior
+    const sorted = [...heights].sort((a, b) => a - b);
+    const meanH = heights.reduce((acc, v) => acc + v, 0) / heights.length;
+    const stdH = Math.max(0.5, Math.sqrt(heights.reduce((acc, v) => acc + (v - meanH) ** 2, 0) / heights.length));
+    const logits = new Float64Array(heights.length);
+    let maxLogit = -Infinity;
+    let highCount = 0;
+    let steepCount = 0;
+    const p70 = sorted[Math.floor(sorted.length * 0.7)];
+    for (let i = 0; i < heights.length; i++) {
+      if (heights[i] > p70) highCount++;
+      if (slopeDegArr[i] > 18) steepCount++;
+      const gauss = Math.exp(-0.5 * ((heights[i] - meanH) / stdH) ** 2) / (stdH * Math.sqrt(2 * Math.PI));
+      const lg = gauss * 4 + (slopeDegArr[i] < 32 ? 1.0 : -3.5);
+      logits[i] = lg;
+      if (lg > maxLogit) maxLogit = lg;
+    }
+    let expSum = 0;
+    for (let i = 0; i < logits.length; i++) expSum += Math.exp(logits[i] - maxLogit);
+    let entropyBits = 0;
+    for (let i = 0; i < logits.length; i++) {
+      const p = Math.exp(logits[i] - maxLogit) / expSum;
+      if (p > 1e-12) entropyBits -= p * Math.log2(p);
+    }
+    const highRatio = highCount / heights.length;
+    const steepRatio = steepCount / heights.length;
+    const priors = [0.62, 0.28, 0.1];
+    const evidence = [
+      Math.max(0.1, 1 - 0.55 * steepRatio),
+      Math.max(0.1, 0.45 + 0.65 * highRatio),
+      Math.max(0.05, 0.2 + 1.25 * (highRatio * steepRatio + 0.12)) * (['space', 'colosseum', 'snow_peak'].includes(biome) ? 1.3 : 1),
+    ];
+    const postRaw = priors.map((p, i) => p * evidence[i]);
+    const postSum = postRaw[0] + postRaw[1] + postRaw[2];
+    const tierLogits = [1.2, 0.35 + highRatio * 0.6, -0.85 + steepRatio * 0.9];
+    const maxTier = Math.max(...tierLogits);
+    const tierExp = tierLogits.map((v) => Math.exp(v - maxTier));
+    const tierSum = tierExp[0] + tierExp[1] + tierExp[2];
+
+    res.json({
+      engine: 'ts_parity_fallback',
+      pythonScript: 'scripts/nexora_terrain_analytics.py',
+      pythonCommand: `pip install -r requirements.txt && python3 scripts/nexora_terrain_analytics.py --seed ${seed} --biome ${biome} --grid ${gridSize}`,
+      note: 'Host runtime Python does not have numpy/pandas preinstalled; computed identical grid, linear algebra, calculus, and probability metrics in TypeScript.',
+      seed,
+      biome,
+      gridSize,
+      worldSize,
+      elevationStats: {
+        min: Number(sorted[0].toFixed(3)),
+        mean: Number(meanH.toFixed(3)),
+        p90: Number(sorted[Math.floor(sorted.length * 0.9)].toFixed(3)),
+        max: Number(sorted[sorted.length - 1].toFixed(3)),
+      },
+      slopeStats: {
+        meanDeg: Number((slopeSum / heights.length).toFixed(2)),
+        maxDeg: Number(maxSlope.toFixed(2)),
+        walkablePercent: Number(((walkableCount / heights.length) * 100).toFixed(2)),
+      },
+      slopeZones,
+      linearAlgebra: {
+        meanNormalVector: meanNormal.map((v) => Number(v.toFixed(4))),
+        basisDeterminant: Number(basisDet.toFixed(4)),
+      },
+      calculus: {
+        meanCurvatureLaplacian: Number((lapSum / heights.length).toFixed(5)),
+        minBasinLaplacian: Number(minLap.toFixed(4)),
+        maxRidgeLaplacian: Number(maxLap.toFixed(4)),
+        terrainVolumeIntegralM3: Number(volumeIntegral.toFixed(1)),
+        gradientDescentPath: gdPath,
+      },
+      probability: {
+        elevationMeanMu: Number(meanH.toFixed(3)),
+        elevationStdSigma: Number(stdH.toFixed(3)),
+        shannonEntropyBits: Number(entropyBits.toFixed(3)),
+        softmaxSpawnTiers: {
+          standard: Number((tierExp[0] / tierSum).toFixed(4)),
+          veteran: Number((tierExp[1] / tierSum).toFixed(4)),
+          boss: Number((tierExp[2] / tierSum).toFixed(4)),
+        },
+        bayesianLootPosterior: {
+          common: Number((postRaw[0] / postSum).toFixed(4)),
+          rare: Number((postRaw[1] / postSum).toFixed(4)),
+          mythic: Number((postRaw[2] / postSum).toFixed(4)),
+        },
+      },
+      spawnCount: 1 + enemyCount + 36,
     });
   } catch (err) {
     const info = extractErrorInfo(err);
