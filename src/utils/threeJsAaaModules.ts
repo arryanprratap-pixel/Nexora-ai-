@@ -406,33 +406,56 @@ export function createWorldEnvironment({
     return t * t * (3 - 2 * t);
   }
 
-  // Smooth contoured terrain heightmap (keeps plazas/roads/track/stadium flat while surrounding worlds flow into realistic hills)
+  // Seeded multi-octave value noise (fBm) for unique hills, ridges, and valleys per prompt
+  function terrainHash2(ix, iz) {
+    const n = Math.sin(ix * 127.1 + iz * 311.7 + racePhase * 19.37) * 43758.5453123;
+    return n - Math.floor(n);
+  }
+  function valueNoise2D(x, z) {
+    const ix = Math.floor(x);
+    const iz = Math.floor(z);
+    const fx = x - ix;
+    const fz = z - iz;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uz = fz * fz * (3 - 2 * fz);
+    const a = terrainHash2(ix, iz);
+    const b = terrainHash2(ix + 1, iz);
+    const c = terrainHash2(ix, iz + 1);
+    const d = terrainHash2(ix + 1, iz + 1);
+    return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+  }
+  function fbmTerrain(x, z) {
+    return (
+      (valueNoise2D(x * 0.025, z * 0.025) - 0.5) * 8.5 +
+      (valueNoise2D(x * 0.06, z * 0.06) - 0.5) * 3.4 +
+      (valueNoise2D(x * 0.13, z * 0.13) - 0.5) * 1.25
+    );
+  }
+
+  // Smooth contoured terrain heightmap (keeps plazas/roads/track/stadium flat while surrounding worlds flow into unique hills)
   function groundHeightAt(x, z) {
     if (isParkour) return -7.2;
     if (isVoxel || isBoatTheme || CFG.worldBiome === 'stadium') return 0;
     const dist = Math.hypot(x, z);
-    const wave =
-      Math.sin(x * 0.038 + racePhase * 0.4) * Math.cos(z * 0.036) * 2.4 +
-      Math.sin(x * 0.082 + z * 0.065) * 1.15 +
-      Math.cos(z * 0.022 - x * 0.019) * 3.1;
+    const wave = fbmTerrain(x, z);
 
     if (isGtaCity) {
       const innerFlat = smoothstep(76, 102, Math.max(Math.abs(x), Math.abs(z)));
-      return innerFlat * (4.0 + Math.abs(wave) * 1.9);
+      return innerFlat * (4.2 + Math.abs(wave) * 1.7);
     }
     if (CFG.category === 'racing') {
       const rx = roadCenterX(z);
       const roadMargin = smoothstep(14.5, 30, Math.abs(x - rx));
-      return roadMargin * (2.2 + Math.abs(wave) * 1.6);
+      return roadMargin * (2.2 + Math.abs(wave) * 1.5);
     }
     if (isMaze || isHorror) {
       const manorMargin = smoothstep(26, 46, Math.max(Math.abs(x), Math.abs(z)));
-      return manorMargin * (1.8 + Math.abs(wave) * 1.3);
+      return manorMargin * (1.8 + Math.abs(wave) * 1.25);
     }
     // Natural open survival / fantasy / desert / coastal / space worlds
     const centerClear = smoothstep(12, 34, dist);
-    const outerRidge = smoothstep(66, 118, dist) * 11.5;
-    return Math.max(0, centerClear * (1.6 + wave * 0.72) + outerRidge);
+    const outerRidge = smoothstep(64, 118, dist) * 12.5;
+    return Math.max(0, centerClear * (1.8 + wave * 0.95) + outerRidge);
   }
 
   // Equirectangular Sky Dome with Rayleigh Horizon Gradient, Sun Halo, & Volumetric Layered Clouds

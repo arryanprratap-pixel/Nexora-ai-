@@ -1929,7 +1929,7 @@ test('Zero-settings auto-detection switches cleanly across 3D, 2D, and Web Apps 
     { prompt: 'Color palette and gradient picker', expectEngine: 'webapp', expectSub: 'color_studio' },
     { prompt: 'Italian restaurant menu website', expectEngine: 'webapp', expectSub: 'portfolio_site' },
     { prompt: '2D supercar highway racing', expectEngine: 'canvas2d', expectSub: 'supercar' },
-    { prompt: 'Pirate ship ocean battle 3D', expectEngine: 'threejs', expectSub: 'flight_sim' },
+    { prompt: 'Pirate ship ocean battle 3D', expectEngine: 'threejs', expectSub: 'sandbox_world' },
   ];
 
   let prevState = null;
@@ -4331,6 +4331,251 @@ test('Play Store PWA icons and Digital Asset Links template are present', () => 
   assert.equal(Array.isArray(assetlinks), true);
   assert.equal(assetlinks[0]?.target?.namespace, 'android_app');
 });
+
+test('Upgrading preserves existing game identity across English, Hinglish, and detailed prompts without replacing the whole game', () => {
+  const baseRace = parseUniversalPrompt('Neon city supercar racing game', 'threejs', 'game', 'Balanced');
+  assert.equal(baseRace.category, 'racing');
+  assert.equal(baseRace.engine, 'threejs');
+  assert.equal(baseRace.worldBiome, 'city');
+
+  // Natural & detailed upgrade prompts must stay incremental
+  const upgradePrompts = [
+    'make graphics better with rain, police chase, and turbo drift smoke',
+    'isme drift smoke aur police chase daal do aur night lighting mast karo',
+    'red ferrari drift smoke exhaust flames wet asphalt puddles and minimap radar',
+    'fix floating trees, smoother camera damping, boss wave, and shield power-up',
+  ];
+  for (const up of upgradePrompts) {
+    assert.equal(
+      isIncrementalTweakPrompt(up, baseRace),
+      true,
+      `Expected upgrade prompt to stay incremental: "${up}"`
+    );
+    const merged = parseUniversalPrompt(up, 'auto', 'auto', 'Balanced', baseRace);
+    assert.equal(merged.category, 'racing', `Category wiped by: "${up}"`);
+    assert.equal(merged.subArchetype, baseRace.subArchetype, `subArchetype wiped by: "${up}"`);
+    assert.equal(merged.title, baseRace.title, `Title wiped by: "${up}"`);
+    assert.equal(merged.engine, 'threejs', `Engine wiped by: "${up}"`);
+    assert.equal(merged.upgrades.includes(up), true);
+  }
+
+  // Detail-scaled feature extraction injects concrete mechanics from long prompts
+  const detailedUpgrade = parseUniversalPrompt(
+    'add drift smoke, police chase, turbo nitro, shield power-up, minimap radar, and wet reflections',
+    'auto',
+    'auto',
+    'Balanced',
+    baseRace
+  );
+  assert.ok(detailedUpgrade.features.includes('drift smoke & skid FX'));
+  assert.ok(detailedUpgrade.features.includes('police pursuit AI'));
+  assert.ok(detailedUpgrade.features.includes('turbo nitro burst'));
+  assert.ok(detailedUpgrade.features.includes('shield & power-ups'));
+  assert.ok(detailedUpgrade.features.includes('live minimap radar'));
+  assert.ok(detailedUpgrade.features.includes('enhanced PBR reflections'));
+
+  // Explicit fresh-game commands must still reset cleanly
+  assert.equal(isIncrementalTweakPrompt('new game from scratch: medieval knight arena', baseRace), false);
+  assert.equal(isIncrementalTweakPrompt('naya game banao', baseRace), false);
+  assert.equal(isIncrementalTweakPrompt('build a new website for my bakery', baseRace), false);
+});
+
+test('Detailed multi-sentence video prompts scale shot count and visual direction beyond short prompts', () => {
+  const shortBoard = synthesizeLocalVideoStoryboard({
+    topic: 'Supercar racing at night',
+    durationSeconds: 60,
+    videoType: 'cinematic_story',
+    style: 'Realistic 3D',
+    aspectRatio: '16:9',
+    language: 'English',
+  });
+  const detailedBoard = synthesizeLocalVideoStoryboard({
+    topic:
+      'A sleek crimson supercar idles in a rain-soaked neon alley as steam rises from the vents. The driver shifts into first gear and launches onto the wet coastal highway under flickering streetlights. Police cruisers ignite sirens and surge into pursuit through curving tunnel shadows. Sparks erupt as the car drifts wide around a cliffside hairpin overlooking crashing ocean waves. A searchlight helicopter swoops low through the fog above the glowing bridge. Finally the supercar blasts past the golden sunrise crest leaving luminous tail light trails behind.',
+    durationSeconds: 60,
+    videoType: 'cinematic_story',
+    style: 'Realistic 3D',
+    aspectRatio: '16:9',
+    language: 'English',
+  });
+  assert.ok(
+    detailedBoard.scenes.length > shortBoard.scenes.length,
+    `Expected detailed prompt (${detailedBoard.scenes.length} shots) > short prompt (${shortBoard.scenes.length} shots)`
+  );
+  assert.ok(detailedBoard.scenes.length >= 6);
+  assert.ok(detailedBoard.scenes.some((sc) => sc.narration.toLowerCase().includes('police cruisers')));
+  assert.ok(detailedBoard.scenes.some((sc) => sc.narration.toLowerCase().includes('helicopter')));
+  assert.ok((detailedBoard.scenes[0].imagePrompt || '').includes('mm '));
+  assert.ok((detailedBoard.scenes[0].imagePrompt || '').includes('Specific moment'));
+});
+
+test('Upgraded enginePreviewBuilder renders PBR bump maps, contact shadows, particles, sculpted rigs, and adaptive DPR', () => {
+  const ue5Preview = buildEngineWebPreviewHtml({
+    engine: 'unreal',
+    creationKind: 'game',
+    title: 'Mountain Knight Arena',
+    prompt: 'Unreal Engine 5 mountain knight combat arena',
+    cameraView: 'Third-Person',
+    difficulty: 'Balanced',
+  });
+  assert.ok(ue5Preview.includes('bumpMap'));
+  assert.ok(ue5Preview.includes('addContactShadow'));
+  assert.ok(ue5Preview.includes('ambientParticles'));
+  assert.ok(ue5Preview.includes('pauldronGeo'));
+  assert.ok(ue5Preview.includes('emaFrameMs'));
+  assert.ok(ue5Preview.includes('renderer.compile(scene, camera)'));
+
+  const carPreview = buildEngineWebPreviewHtml({
+    engine: 'unity',
+    creationKind: 'game',
+    title: 'Neon GT Apex',
+    prompt: 'Unity neon city supercar racing game',
+    cameraView: 'Chase Cam',
+    difficulty: 'Balanced',
+  });
+  assert.ok(carPreview.includes('noseWedge'));
+  assert.ok(carPreview.includes('exhaustGlow'));
+  assert.ok(carPreview.includes('tailBar'));
+});
+
+test('custom game prompts match intended genre and switch cleanly without getting trapped in prior game', () => {
+  const farmState = parseUniversalPrompt(
+    'Indian village tractor farming game with crop fields and red barn',
+    'threejs',
+    'game',
+    'Balanced'
+  );
+  assert.equal(farmState.category, 'sandbox');
+  assert.equal(farmState.subArchetype, 'sandbox_world');
+  assert.equal(farmState.worldBiome, 'forest');
+  assert.notEqual(farmState.subArchetype, 'flight_sim');
+
+  const hindiTractor = parseUniversalPrompt(
+    'gaon mein tractor kheti game chalana hai',
+    'threejs',
+    'game',
+    'Balanced'
+  );
+  assert.equal(hindiTractor.category, 'sandbox');
+  assert.equal(hindiTractor.worldBiome, 'forest');
+  assert.notEqual(hindiTractor.subArchetype, 'flight_sim');
+
+  const pirateState = parseUniversalPrompt(
+    'Pirate ship ocean cannon battle on tropical island',
+    'threejs',
+    'game',
+    'Balanced'
+  );
+  assert.equal(pirateState.category, 'sandbox');
+  assert.equal(pirateState.subArchetype, 'sandbox_world');
+  assert.equal(pirateState.worldBiome, 'coastal');
+  assert.notEqual(pirateState.subArchetype, 'flight_sim');
+
+  const truckState = parseUniversalPrompt(
+    'Truck offroad mountain driving',
+    'threejs',
+    'game',
+    'Balanced'
+  );
+  assert.equal(truckState.category, 'racing');
+  assert.notEqual(truckState.subArchetype, 'flight_sim');
+
+  // Switching to a brand-new game WITHOUT "make a" while a racing game is open must start fresh
+  const baseRace = parseUniversalPrompt('Neon city supercar racing game', 'threejs', 'game', 'Balanced');
+  assert.equal(isIncrementalTweakPrompt('granny horror house escape 3d', baseRace), false);
+  assert.equal(isIncrementalTweakPrompt('indian village tractor farming', baseRace), false);
+  assert.equal(isIncrementalTweakPrompt('pirate ship ocean cannon battle with rain and fog', baseRace), false);
+
+  // Genuine upgrades inside the open racing game still stay incremental
+  assert.equal(
+    isIncrementalTweakPrompt('make graphics better with rain, police chase, and turbo drift smoke', baseRace),
+    true
+  );
+  assert.equal(
+    isIncrementalTweakPrompt('isme drift smoke aur police chase daal do', baseRace),
+    true
+  );
+});
+
+test('free cinema mode costs 0 credits, motion engine omits debug keyPoints overlays, and Unity/UE5 exports include 12+/14+ complete nested files with Sketchfab manifests', () => {
+  // 1. Free Cinema Mode is strictly 0 credits
+  assert.equal(getToolCreditCostTenths('video', { mode: 'free_cinema', durationSeconds: 30 }), 0);
+  assert.equal(getToolCreditCostTenths('video', { mode: 'free_cinema', durationSeconds: 120 }), 0);
+
+  // 2. drawMotionCinemaOverlay in Motion2DEngine has no floating keyPoints debug box renderer and supports showSubtitles toggle
+  const motionSrc = readFileSync(path.join(process.cwd(), 'src/utils/motion2DEngine.ts'), 'utf8');
+  const cinemaFnStart = motionSrc.indexOf('private drawMotionCinemaOverlay');
+  const cinemaFnEnd = motionSrc.indexOf('private drawPresentationSlideshow');
+  const cinemaFnBody = cinemaFnStart >= 0 && cinemaFnEnd > cinemaFnStart ? motionSrc.slice(cinemaFnStart, cinemaFnEnd) : '';
+  assert.ok(cinemaFnBody.length > 100);
+  assert.equal(cinemaFnBody.includes('scene.keyPoints'), false);
+  assert.equal(cinemaFnBody.includes('Camera:'), false);
+  assert.equal(cinemaFnBody.includes('Audio/Pacing cue'), false);
+  assert.ok(motionSrc.includes('showSubtitles'));
+
+  // 3. Unity complete project package (>=12 nested files, zero // TODO, Sketchfab manifest)
+  const gameState = parseUniversalPrompt(
+    'Open world medieval castle knight sword survival in forest',
+    'unity',
+    'game',
+    'Balanced'
+  );
+  const unityFiles = buildUnityProjectFiles(gameState, 'Castle Knight Quest');
+  assert.ok(unityFiles.length >= 12, `Expected >=12 Unity files, got ${unityFiles.length}`);
+  const unityPaths = unityFiles.map((f) => f.path);
+  for (const required of [
+    'Assets/Scripts/Core/InputReader.cs',
+    'Assets/Scripts/PlayerController.cs',
+    'Assets/Scripts/Player/PlayerCombat.cs',
+    'Assets/Scripts/SmoothFollowCamera.cs',
+    'Assets/Scripts/World/ProceduralMapGenerator.cs',
+    'Assets/Scripts/AI/EnemyAIController.cs',
+    'Assets/Scripts/UI/GameHUDController.cs',
+    'Assets/Scripts/GameManager.cs',
+    'Assets/Editor/NexoraSceneBuilderEditor.cs',
+    'Assets/Editor/SketchfabSceneBuilder.cs',
+    'Assets_Manifest.json',
+    'ProjectSettings/ProjectVersion.txt',
+    'Packages/manifest.json',
+    'README.md',
+    'README_UNITY_SETUP.md',
+  ]) {
+    assert.ok(unityPaths.includes(required), `Missing Unity file: ${required}`);
+  }
+  for (const f of unityFiles) {
+    assert.equal(/\/\/\s*TODO\b/i.test(f.content), false, `Found TODO stub in ${f.path}`);
+  }
+  const unityManifest = JSON.parse(
+    unityFiles.find((f) => f.path === 'Assets_Manifest.json')!.content
+  ) as { assets: Array<{ slot: string; searchEndpoint: string; scaleFactor: number; collider: { type: string } }> };
+  assert.ok(unityManifest.assets.length >= 4);
+  assert.ok(unityManifest.assets[0].searchEndpoint.includes('api.sketchfab.com/v3/search'));
+  assert.ok(unityManifest.assets[0].collider.type.length > 0);
+
+  // 4. Unreal Engine 5 complete project package (>=14 nested files, zero // TODO, Sketchfab Python importer)
+  const ueFiles = buildUnreal5ProjectFiles(gameState, 'Castle Knight Quest');
+  assert.ok(ueFiles.length >= 14, `Expected >=14 UE5 files, got ${ueFiles.length}`);
+  const uePaths = ueFiles.map((f) => f.path);
+  assert.ok(uePaths.some((p) => p.endsWith('.uproject')));
+  assert.ok(uePaths.some((p) => p.endsWith('Target.cs') && !p.endsWith('Editor.Target.cs')));
+  assert.ok(uePaths.some((p) => p.endsWith('Editor.Target.cs')));
+  const buildCsFile = ueFiles.find((f) => f.path.endsWith('.Build.cs'))!;
+  assert.ok(buildCsFile.content.includes('ProceduralMeshComponent'));
+  assert.ok(buildCsFile.content.includes('AIModule'));
+  assert.ok(buildCsFile.content.includes('EnhancedInput'));
+  assert.ok(uePaths.some((p) => p.endsWith('LevelGenerator.h')));
+  assert.ok(uePaths.some((p) => p.endsWith('LevelGenerator.cpp')));
+  assert.ok(uePaths.some((p) => p.endsWith('HUDWidget.h')));
+  assert.ok(uePaths.includes('Content/Python/import_sketchfab_assets.py'));
+  assert.ok(uePaths.includes('Assets_Manifest.json'));
+  assert.ok(uePaths.includes('Scripts/build_ue5_level.py'));
+  assert.ok(uePaths.includes('Config/DefaultEngine.ini'));
+  for (const f of ueFiles) {
+    assert.equal(/\/\/\s*TODO\b/i.test(f.content), false, `Found TODO stub in ${f.path}`);
+  }
+});
+
+
 
 
 

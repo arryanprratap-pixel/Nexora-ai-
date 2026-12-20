@@ -18,6 +18,7 @@ export interface CinemaRenderOptions {
   filmGrade: VideoFilmGrade;
   cinemaBars: boolean;
   isSpeaking: boolean;
+  showSubtitles?: boolean;
 }
 
 export interface AutoGlbAssetPayload {
@@ -86,6 +87,7 @@ export class Motion2DEngine implements VideoEngineController {
     filmGrade: 'auto',
     cinemaBars: false,
     isSpeaking: false,
+    showSubtitles: true,
   };
 
   constructor(
@@ -281,28 +283,37 @@ export class Motion2DEngine implements VideoEngineController {
           ? 1.25
           : 1.0;
 
+    // Smooth cinematic cubic-bezier ease + gentle organic handheld micro-shake
     const t = easeInOutCosine(sceneProgress);
+    const cubicT = t * t * (3 - 2 * t);
     let zoom = 1.08;
     let panX = 0;
     let panY = 0;
+    let microAngle = 0;
 
     if (motion === 'zoom-in') {
-      zoom = 1.03 + 0.13 * intensityBoost * t;
-      panY = -0.015 * h * t;
+      zoom = 1.03 + 0.145 * intensityBoost * cubicT;
+      panY = -0.018 * h * cubicT;
     } else if (motion === 'zoom-out') {
-      zoom = 1.03 + 0.13 * intensityBoost * (1 - t);
-      panY = 0.012 * h * (1 - t);
+      zoom = 1.03 + 0.145 * intensityBoost * (1 - cubicT);
+      panY = 0.014 * h * (1 - cubicT);
     } else if (motion === 'pan-left') {
-      zoom = 1.12;
-      panX = (0.045 - 0.09 * t) * w * intensityBoost;
+      zoom = 1.13;
+      panX = (0.05 - 0.1 * cubicT) * w * intensityBoost;
     } else if (motion === 'pan-right') {
-      zoom = 1.12;
-      panX = (-0.045 + 0.09 * t) * w * intensityBoost;
+      zoom = 1.13;
+      panX = (-0.05 + 0.1 * cubicT) * w * intensityBoost;
     } else {
-      zoom = 1.1 + 0.05 * Math.sin(t * Math.PI);
-      panX = Math.sin(t * Math.PI * 1.2) * w * 0.03 * intensityBoost;
-      panY = Math.cos(t * Math.PI) * h * 0.02 * intensityBoost;
+      zoom = 1.11 + 0.06 * Math.sin(cubicT * Math.PI);
+      panX = Math.sin(cubicT * Math.PI * 1.2) * w * 0.032 * intensityBoost;
+      panY = Math.cos(cubicT * Math.PI) * h * 0.022 * intensityBoost;
     }
+
+    // Subtle handheld lens drift (feels like a real gimbal camera rather than a rigid slide)
+    const phase = sceneIndex * 3.17 + sceneProgress * 6.283185;
+    panX += Math.sin(phase * 1.3) * w * 0.0028 * intensityBoost;
+    panY += Math.cos(phase * 1.7) * h * 0.0026 * intensityBoost;
+    microAngle = Math.sin(phase * 0.9) * 0.0032 * intensityBoost;
 
     const drawW = baseW * zoom;
     const drawH = baseH * zoom;
@@ -311,12 +322,27 @@ export class Motion2DEngine implements VideoEngineController {
     const clampedPanX = Math.max(-maxOffsetX, Math.min(maxOffsetX, panX));
     const clampedPanY = Math.max(-maxOffsetY, Math.min(maxOffsetY, panY));
 
-    const dx = (w - drawW) / 2 + clampedPanX;
-    const dy = (h - drawH) / 2 + clampedPanY;
-
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.drawImage(img, dx, dy, drawW, drawH);
+    ctx.translate(w / 2 + clampedPanX, h / 2 + clampedPanY);
+    ctx.rotate(microAngle);
+    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+
+    // Subtle 2.5D depth parallax highlight sheen across foreground plane
+    const sheenShift = (cubicT - 0.5) * w * 0.7;
+    const lightLeak = ctx.createRadialGradient(
+      sheenShift,
+      -h * 0.22,
+      w * 0.04,
+      sheenShift,
+      -h * 0.1,
+      w * 0.58
+    );
+    lightLeak.addColorStop(0, 'rgba(251, 191, 36, 0.08)');
+    lightLeak.addColorStop(0.5, 'rgba(56, 189, 248, 0.03)');
+    lightLeak.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = lightLeak;
+    ctx.fillRect(-w * 0.75, -h * 0.75, w * 1.5, h * 1.5);
     ctx.restore();
   }
 
@@ -340,7 +366,7 @@ export class Motion2DEngine implements VideoEngineController {
     const prevScene = sceneIndex > 0 ? storyboard.scenes[sceneIndex - 1] : undefined;
     const prevImg = this.getLoadedSceneImage(prevScene);
     const currImg = this.getLoadedSceneImage(scene);
-    const fadeWindow = 0.14;
+    const fadeWindow = 0.2;
 
     if (currImg) {
       if (prevImg && sceneProgress < fadeWindow) {
@@ -587,23 +613,47 @@ export class Motion2DEngine implements VideoEngineController {
       ctx.fillRect(0, h - barH, w, barH);
     }
 
-    if (burnOverlays && this.mode !== 'shorts') {
+    if (
+      burnOverlays &&
+      this.mode !== 'shorts' &&
+      this.renderOptions.showSubtitles !== false
+    ) {
       ctx.save();
-      const subText = scene.subtitle || scene.narration;
+      const subText = (scene.subtitle || scene.narration || '').trim();
       if (subText) {
-        const yBase =
+        const fontSize = Math.max(13, Math.min(24, Math.round(w * 0.019)));
+        ctx.font = `600 ${fontSize}px "DM Sans", sans-serif`;
+        ctx.textAlign = 'center';
+        const maxLineWidth = w * 0.82;
+        const words = subText.split(/\s+/);
+        const lines: string[] = [];
+        let current = '';
+        for (const word of words) {
+          const next = current ? `${current} ${word}` : word;
+          if (ctx.measureText(next).width > maxLineWidth && current) {
+            lines.push(current);
+            current = word;
+          } else {
+            current = next;
+          }
+        }
+        if (current) lines.push(current);
+        const clippedLines = lines.slice(0, 2);
+        const lineH = Math.round(fontSize * 1.35);
+        const yBottom =
           this.mode === 'presentation_slideshow'
             ? h - 22
             : this.renderOptions.cinemaBars || storyboard.cinemaBars
-              ? h - Math.max(32, Math.round(h * 0.115))
-              : h - 30;
-        ctx.font = `600 ${Math.max(13, Math.round(w * 0.016))}px "DM Sans", sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-        ctx.shadowBlur = 12;
+              ? h - Math.max(30, Math.round(h * 0.115))
+              : h - 28;
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+        ctx.shadowBlur = 14;
         ctx.shadowOffsetY = 2;
         ctx.fillStyle = '#F8FAFC';
-        ctx.fillText(subText.slice(0, 86), w / 2, yBase);
+        clippedLines.forEach((line, idx) => {
+          const y = yBottom - (clippedLines.length - 1 - idx) * lineH;
+          ctx.fillText(line, w / 2, y);
+        });
       }
       ctx.restore();
     }
@@ -614,73 +664,27 @@ export class Motion2DEngine implements VideoEngineController {
     w: number,
     h: number,
     scene: VideoScene,
-    sceneIndex: number,
-    totalScenes: number,
-    sceneProgress: number,
+    _sceneIndex: number,
+    _totalScenes: number,
+    _sceneProgress: number,
     hasImage: boolean
   ) {
-    // Bottom & top legibility gradients over photorealistic Imagen scene
-    const scrimTop = ctx.createLinearGradient(0, 0, 0, h * 0.25);
-    scrimTop.addColorStop(0, 'rgba(4, 7, 15, 0.65)');
-    scrimTop.addColorStop(1, 'rgba(4, 7, 15, 0)');
-    ctx.fillStyle = scrimTop;
-    ctx.fillRect(0, 0, w, h * 0.25);
-
-    const scrimBottom = ctx.createLinearGradient(0, h * 0.65, 0, h);
-    scrimBottom.addColorStop(0, 'rgba(4, 7, 15, 0)');
-    scrimBottom.addColorStop(1, 'rgba(4, 7, 15, 0.82)');
-    ctx.fillStyle = scrimBottom;
-    ctx.fillRect(0, h * 0.65, w, h * 0.35);
-
-    const accent = scene.background?.accentColor || '#38BDF8';
-    const points =
-      scene.keyPoints && scene.keyPoints.length > 0
-        ? scene.keyPoints
-        : [scene.title];
-
-    // Kinetic callout pill(s) cleanly framed
-    points.slice(0, 2).forEach((kp, idx) => {
-      const enter = Math.max(0.88 - idx * 0.1, easeOutCubic((sceneProgress + 0.14 - idx * 0.08) / 0.28));
-      ctx.save();
-      ctx.globalAlpha = enter;
-      const cardW = Math.min(w * 0.44, 320);
-      const cardX = w - cardW - 20 + (1 - enter) * 20;
-      const cardY = 48 + idx * 46;
-      ctx.fillStyle = 'rgba(6, 10, 20, 0.72)';
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(cardX, cardY, cardW, 38, 10);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(cardX + 10, cardY + 9);
-      ctx.lineTo(cardX + 10, cardY + 29);
-      ctx.stroke();
-
-      ctx.fillStyle = '#F8FAFC';
-      ctx.font = '500 12.5px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(kp.slice(0, 42), cardX + 20, cardY + 23.5);
-      ctx.restore();
-    });
+    // 100% clean cinema frame — zero debug boxes or "Camera/Audio cue" cards!
+    // Only apply a subtle bottom scrim when movie subtitles are enabled for legibility.
+    if (this.renderOptions.showSubtitles !== false) {
+      const scrimBottom = ctx.createLinearGradient(0, h * 0.72, 0, h);
+      scrimBottom.addColorStop(0, 'rgba(4, 7, 15, 0)');
+      scrimBottom.addColorStop(1, 'rgba(4, 7, 15, 0.62)');
+      ctx.fillStyle = scrimBottom;
+      ctx.fillRect(0, h * 0.72, w, h * 0.28);
+    }
 
     if (!hasImage) {
       ctx.save();
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
-      ctx.font = `700 ${Math.max(15, Math.round(w * 0.022))}px "Plus Jakarta Sans", sans-serif`;
-      ctx.fillText(scene.title, w / 2, h * 0.46);
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
-      ctx.font = '500 12px "DM Sans", sans-serif';
-      ctx.fillText(
-        `Scene ${sceneIndex + 1} / ${Math.max(1, totalScenes)} · Generate to render AI scene visuals`,
-        w / 2,
-        h * 0.54
-      );
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.86)';
+      ctx.font = `600 ${Math.max(16, Math.round(w * 0.022))}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillText(scene.title, w / 2, h * 0.5);
       ctx.restore();
     }
   }

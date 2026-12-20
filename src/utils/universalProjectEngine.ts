@@ -179,7 +179,8 @@ const WEB_APP_KEYWORDS: Array<{
 const MULTILINGUAL_LEXICON: Array<[RegExp, string]> = [
   // Hindi / Hinglish / Urdu
   [/(?:जीटीए|\bgta\b|चोर\s*पुलिस|गैंगस्टर|माफिया|गुंडा|\bcrime city\b|\bdesi crime\b|\bgunda\b|\bchor\s*police\b|\bshahar\b|\bshehar\b|\bsheher\b)/i, ' open_world_gta gangster crime city sandbox game '],
-  [/(?:गाड़ी|कार|रेसिंग|बाइक|मोटरसाइकिल|ट्रक|\bgaadi\b|\bgadi\b|\bauto\s*rickshaw\b|\btez\s*daud\b|\bchala(?:na|o|ne)\b)/i, ' supercar racing car highway game '],
+  [/(?:गाड़ी|कार|रेसिंग|बाइक|मोटरसाइकिल|ट्रक|\bgaadi\b|\bgadi\b|\bauto\s*rickshaw\b|\btez\s*daud\b)/i, ' supercar racing car highway game '],
+  [/(?:ट्रैक्टर|खेती|किसान|गाँव|गांव|\btractor\b|\bkheti\b|\bkisan\b|\bgaon\b)/i, ' farm tractor village sandbox game '],
   [/(?:टैंक|तोप|गोला|\btank\b|\bartillery\b)/i, ' tank_war armored tank warfare game '],
   [/(?:माइनक्राफ्ट|ब्लॉक|ब्लाक|\bminecraft\b|\bvoxel\b)/i, ' voxel_sandbox minecraft block builder game '],
   [/(?:बंदूक|गोली|शूटर|लड़ाई|तलवार|जंग|फौजी|\bbandook\b|\bgoli\b|\bgoliyan\b|\bladai\b|\btalwar\b|\byudh\b|\bkushti\b)/i, ' shooter gun combat fighting game '],
@@ -277,9 +278,21 @@ const GAME_KEYWORDS: Array<{
     title: 'Voxel Craft 3D World',
   },
   {
+    category: 'sandbox',
+    subArchetype: 'sandbox_world',
+    rx: /\b(farm(?:ing)?|tractor|kheti|kisan|harvest|crop|barn|ranch|village\s*life|tycoon)\b/i,
+    title: 'Countryside Farm & Tractor 3D',
+  },
+  {
+    category: 'sandbox',
+    subArchetype: 'sandbox_world',
+    rx: /\b(pirate|ship\s*battle|naval|boat|yacht|sail(?:ing)?|submarine|naav|samundar)\b/i,
+    title: 'Ocean Voyage & Pirate Seas',
+  },
+  {
     category: 'racing',
     subArchetype: 'supercar',
-    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|motorbike|superbike|bike|ducati|harley|ktm|driving|open[- ]world driv|lamborghini|ferrari|bugatti|porsche|supra|mustang|bmw|thar)\b/i,
+    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|motorbike|superbike|bike|ducati|harley|ktm|driving|open[- ]world driv|lamborghini|ferrari|bugatti|porsche|supra|mustang|bmw|thar|truck|bus|train|locomotive|off[- ]?road|jeep)\b/i,
     title: 'Apex Supercar Circuit',
   },
   {
@@ -351,8 +364,8 @@ const GAME_KEYWORDS: Array<{
   {
     category: 'simulator',
     subArchetype: 'flight_sim',
-    rx: /\b(simulat(?:or|ion)|flight|pilot|plane|jet|airplane|helicopter|chopper|rocket|tycoon|farm|truck|train|locomotive|boat|ship|pirate)\b/i,
-    title: 'Aero Flight & World Sim',
+    rx: /\b(flight|pilot|plane|jet|airplane|helicopter|chopper|rocket|fly(?:ing)?\s*sim|aero)\b/i,
+    title: 'Aero Flight & Air Combat Sim',
   },
   {
     category: 'platformer',
@@ -594,7 +607,7 @@ function detectWorldBiome(
   if (/\b(colosseum|arena|gladiator|dojo|knight|medieval|castle|samurai|ninja)\b/.test(lower) || category === 'fighting') {
     return 'colosseum';
   }
-  if (/\b(forest|jungle|woods|park|nature|trees|dino|dinosaur|dragon)\b/.test(lower)) {
+  if (/\b(forest|jungle|woods|park|nature|trees|dino|dinosaur|dragon|farm|farming|tractor|village|kheti|crop|barn|ranch)\b/.test(lower)) {
     return 'forest';
   }
   if (/\b(cyber|neon grid|matrix|synthwave|tron|sci-?fi|futuristic|fps|sniper|valorant|halo)\b/.test(lower)) {
@@ -624,10 +637,10 @@ export function isIncrementalTweakPrompt(
 
   // Explicit fresh build commands always start a brand-new project (do NOT reset on "create a new level / boss / map / car / weapon")
   if (
-    /\b(new game|another game|different game|start over|reset game|from scratch|naya game|dusra game|new app|another app|different app|new website|instead of this|switch to (?:a )?new)\b/i.test(
+    /\b(new game|another game|different game|start over|reset game|from scratch|naya game|dusra game|new app|another app|different app|new website|naya app|dusra app|instead of this|switch to (?:a )?new|completely different)\b/i.test(
       lower
     ) ||
-    /\b(make a new|build a new|create a new)\s+(?:3d\s+|2d\s+)?(?:game|app|webapp|website|site|project|world)\b/i.test(
+    /\b(make a new|build a new|create a new|generate a new)\s+(?:ultra[- ]?realistic\s+)?(?:3d\s+|2d\s+)?(?:game|app|webapp|website|site|project|world)\b/i.test(
       lower
     )
   ) {
@@ -639,10 +652,21 @@ export function isIncrementalTweakPrompt(
   const prevWasApp = isWebAppCategory(prevState.category);
 
   // Explicit upgrade / edit / add intent anywhere in the prompt (English, Hindi, Hinglish)
-  const explicitUpgradeIntent =
-    /\b(upgrade|update|improve|enhance|modify|tweak|patch|fix|polish|refine|rework|redesign|revamp|overhaul|extend|expand|optimize|buff|nerf|level\s*\d+|next level|new level|new map|new stage|new boss|new car|new weapon|new mode|new feature|new enemy|new enemies|boss fight|better graphics|more realistic|ultra realistic graphics|realistic graphics|hd graphics|graphics|add|include|enable|switch|change|make it|make the|give me|give it|put|spawn|attach|equip|unlock|increase|reduce|more|less|harder|easier|faster|slower|bigger|smaller|apply|set|turn on|turn off|toggle|keep the|same game|existing game|current game|this game|this app|current app|in this|to this|badhao|sudhar|udgrade|upgarde|isme|iss game|iss app|yeh game|ye game|yeh app|ye app|dal do|laga do|jodo)\b/i.test(
+  const strongUpgradeVerb =
+    /\b(upgrade|update|improve|enhance|modify|tweak|patch|fix|polish|refine|rework|redesign|revamp|overhaul|extend|expand|optimize|buff|nerf|level\s*\d+|next level|new level|new map|new stage|new boss|new car|new weapon|new mode|new feature|new enemy|new enemies|boss fight|better graphics|more realistic|ultra realistic graphics|realistic graphics|hd graphics|4k graphics|rtx|graphics|add|also add|include|enable|switch|change|make it|make the|make this|give me|give it|put|spawn|attach|equip|unlock|increase|reduce|more|less|harder|easier|faster|slower|bigger|smaller|taller|wider|darker|brighter|smoother|cooler|cleaner|better|apply|set|turn on|turn off|toggle|keep the|same game|existing game|current game|this game|this app|current app|in this|to this|inside|detail|details|detailed|badhao|sudhar|udgrade|upgarde|isme|iss game|iss app|yeh game|ye game|yeh app|ye app|dal do|daal do|laga do|jodo|karo|kar do|aur|jyada|mast|theek|sahi|behtar)\b/i.test(
       lower
     );
+  const gameFeatureNoun =
+    /\b(drift|smoke|flames?|fire|police chase|wanted|shield|boost|nitro|turbo|power-?ups?|coins?|missions?|checkpoints?|lag|bugs?|float(?:ing)?|clip(?:ping)?|stiff|recoil|sfx|vfx|fx|hud|minimap|radar|shadows?|reflections?|lighting|particles?|rainy?|foggy?|snowy?|stormy?)\b/i.test(
+      lower
+    );
+  const matchesDifferentGameGenre = Boolean(
+    matchedGame &&
+      !prevWasApp &&
+      (matchedGame.category !== prevState.category || matchedGame.subArchetype !== prevState.subArchetype)
+  );
+  const explicitUpgradeIntent =
+    strongUpgradeVerb || (!matchedApp && !matchesDifferentGameGenre && gameFeatureNoun);
 
   if (explicitUpgradeIntent) {
     // Only reset if user explicitly asked to switch from a game into a standalone web app/website
@@ -664,29 +688,49 @@ export function isIncrementalTweakPrompt(
     return true;
   }
 
-  if (matchedApp && (matchedApp.category !== prevState.category || matchedApp.subArchetype !== prevState.subArchetype)) {
+  // Only treat matchedApp/matchedGame as a fresh build when user uses standalone creation verbs OR clearly switches genre/domain
+  const hasFreshCreationVerb =
+    /\b(make an?|build an?|create an?|generate an?|design an?|banao)\b/i.test(lower);
+  const mentionsSameProjectContext =
+    /\b(it|its|this|same|current|existing|here|also|plus)\b/i.test(lower);
+
+  if (
+    matchedApp &&
+    (matchedApp.category !== prevState.category || matchedApp.subArchetype !== prevState.subArchetype) &&
+    (hasFreshCreationVerb || !mentionsSameProjectContext)
+  ) {
     return false;
   }
   if (
     matchedGame &&
-    (matchedGame.category !== prevState.category || matchedGame.subArchetype !== prevState.subArchetype)
+    (matchedGame.category !== prevState.category || matchedGame.subArchetype !== prevState.subArchetype) &&
+    (hasFreshCreationVerb || (!prevWasApp && !mentionsSameProjectContext))
   ) {
     return false;
   }
 
-  // Distinct subject entity words signal a fresh build only if there's no upgrade intent
+  // Distinct subject entity words signal a fresh build when there's NO explicit upgrade intent or same-project pronoun
   const subjectTokenMatch = lower.match(
-    /\b(dragon|dinosaur|trex|t-rex|bike|motorcycle|ducati|pirate|ship|boat|train|spiderman|spider-man|batman|ironman|cricket|football|soccer|zombie|granny|minecraft|gta|tank|helicopter|lamborghini|ferrari|knight|samurai|ninja|calculator|weather|piano|beatmaker|music|fitness|workout|timer|pomodoro|clock|quiz|notes|converter|password|portfolio|restaurant|tic|memory|typing|palette|kanban|fullstack|full-stack|express|sqlite|database|backend)\b/
+    /\b(dragon|dinosaur|trex|t-rex|bike|motorcycle|ducati|pirate|ship|boat|train|tractor|farm|farming|village|kheti|cooking|kitchen|restaurant|chef|hospital|school|spiderman|spider-man|batman|ironman|cricket|football|soccer|zombie|granny|horror|ghost|bhoot|minecraft|gta|tank|helicopter|lamborghini|ferrari|knight|samurai|ninja|archery|bow|shark|submarine|calculator|weather|piano|beatmaker|music|fitness|workout|timer|pomodoro|clock|quiz|notes|converter|password|portfolio|tic|memory|typing|palette|kanban|fullstack|full-stack|express|sqlite|database|backend)\b/
   );
-  if (subjectTokenMatch && !(prevState.rawPrompt || '').toLowerCase().includes(subjectTokenMatch[1])) {
+  if (
+    subjectTokenMatch &&
+    !mentionsSameProjectContext &&
+    !(prevState.rawPrompt || '').toLowerCase().includes(subjectTokenMatch[1])
+  ) {
     return false;
   }
 
-  // Short modifier-only prompts ("rain", "faster", "hardcore", "sunset lighting", "combo multiplier")
+  // Modifier-only or descriptive enhancement prompts (up to 24 words) inside an existing project
   const words = raw.toLowerCase().split(/\s+/);
   const modifierOnlyRx =
-    /\b(rain|snow|mist|fog|night|sunset|daylight|dark mode|light mode|faster|turbo|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore|camera|first-person|third-person|isometric|harder|easier|level|boss|multiplayer)\b/;
-  if (words.length <= 8 && modifierOnlyRx.test(lower) && !matchedApp && !matchedGame) {
+    /\b(rain|rainy|snow|snowy|mist|fog|foggy|night|sunset|daylight|dark mode|light mode|faster|turbo|nitro|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore|camera|first-person|third-person|isometric|harder|easier|level|boss|multiplayer|realistic|ultra|hd|sky|trees|buildings|roads?|water|lights?|shadows?|drift|smoke|flames?|police|helicopter|music|sound|hud|minimap|fps|controls?|mobile|touch|menu|shop|garage)\b/;
+  if (words.length <= 24 && modifierOnlyRx.test(lower) && !hasFreshCreationVerb) {
+    return true;
+  }
+
+  // Only treat uncategorized prompts as upgrades if the user explicitly references the current project
+  if (mentionsSameProjectContext && !hasFreshCreationVerb && !(matchedApp && !prevWasApp) && !(matchedGame && prevWasApp)) {
     return true;
   }
 
@@ -983,16 +1027,36 @@ export function parseUniversalPrompt(
   if (hasComboMultiplier) featuresSet.add('combo multiplier');
   if (resolvedKind === 'video3d') featuresSet.add('cinematic orbit cut');
 
+  // Detail-scaled feature extraction so longer, explained prompts inject concrete mechanics & FX
+  const detailFeatureMatchers: Array<[RegExp, string]> = [
+    [/\b(drift|tire smoke|skid)\b/i, 'drift smoke & skid FX'],
+    [/\b(police|cop|wanted|chase|siren)\b/i, 'police pursuit AI'],
+    [/\b(boss|titan|dragon boss|mega)\b/i, 'boss encounter wave'],
+    [/\b(shield|armor|invincib|power-?up)\b/i, 'shield & power-ups'],
+    [/\b(nitro|turbo|afterburner|overdrive)\b/i, 'turbo nitro burst'],
+    [/\b(minimap|radar|gps|compass)\b/i, 'live minimap radar'],
+    [/\b(mission|quest|objective|checkpoint|stage)\b/i, 'mission checkpoints'],
+    [/\b(reflection|puddle|wet|rtx|ultra realistic|hd|4k)\b/i, 'enhanced PBR reflections'],
+    [/\b(helicopter|chopper|jet|drone|aircraft)\b/i, 'aerial patrols'],
+    [/\b(headlight|neon|glow|spotlight|volumetric)\b/i, 'volumetric light cones'],
+    [/\b(sound|music|audio|sfx|engine roar|synth)\b/i, 'procedural Web Audio SFX'],
+    [/\b(coin|gem|ring|loot|treasure|pickup)\b/i, 'collectible reward pickups'],
+    [/\b(explosion|blast|fire|flame|spark)\b/i, 'dynamic explosion & flame VFX'],
+  ];
+  for (const [rx, label] of detailFeatureMatchers) {
+    if (rx.test(lower)) featuresSet.add(label);
+  }
+
   const promptKeywords = extractPromptKeywords(text);
   const mergedKeywords =
     incremental && prevState
-      ? Array.from(new Set([...(prevState.promptKeywords || []), ...promptKeywords])).slice(0, 12)
+      ? Array.from(new Set([...(prevState.promptKeywords || []), ...promptKeywords])).slice(0, 20)
       : promptKeywords;
   const combinedRawPrompt =
     incremental && prevState?.rawPrompt
       ? prevState.rawPrompt.toLowerCase().includes(text.toLowerCase()) || !text
         ? prevState.rawPrompt
-        : `${prevState.rawPrompt} | ${text}`.slice(0, 600)
+        : `${prevState.rawPrompt} | ${text}`.slice(0, 1200)
       : text || prevState?.rawPrompt || title;
 
   return {

@@ -57,10 +57,10 @@ import {
   parseUniversalPrompt,
   synthesizeUniversalProject,
 } from '../utils/universalProjectEngine';
+import { synthesizeCompleteThreeJsProject } from '../utils/synthesizeThreeJsGame';
 import {
   autoResolveFreeSketchfabAssets,
   consumeToolCreditsAndGetReceipt,
-  directThreeJsGame,
   fetchCachedAssetGlbBuffer,
   getLatestActiveAccountRecord,
   refundConsumeReceipt,
@@ -428,9 +428,19 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       projEngine === 'threejs' ||
       projEngine === 'canvas2d' ||
       projEngine === 'webapp' ||
-      (projEngine === 'blender' && Boolean(activeProject.html && activeProject.html.trim()))
+      Boolean(activeProject.html && activeProject.html.trim().length > 200)
     ) {
       return injectPreviewSafetyWrapper(activeProject.html);
+    }
+    if (activeProjectState) {
+      try {
+        const highFidelity = synthesizeCompleteThreeJsProject(activeProjectState);
+        if (highFidelity.html && highFidelity.html.trim().length > 200) {
+          return injectPreviewSafetyWrapper(highFidelity.html);
+        }
+      } catch {
+        // Fall through cleanly to upgraded enginePreviewBuilder
+      }
     }
     const synthesized = buildEngineWebPreviewHtml({
       engine: projEngine,
@@ -443,7 +453,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
       files: projectFiles,
     });
     return injectPreviewSafetyWrapper(synthesized);
-  }, [activeProject, projectFiles]);
+  }, [activeProject, activeProjectState, projectFiles]);
 
   useEffect(() => {
     try {
@@ -708,13 +718,19 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
     const baseProject = isIncremental ? activeProject : null;
     const baseProjectState = isIncremental ? activeProjectState : null;
+    const explicitEngineSwitchInPrompt =
+      /\b(export|switch|convert|connect)\s+(?:to|with)?\s*(?:unity|unreal|ue5|blender|roblox|2d|3d)\b/i.test(
+        rawPrompt
+      );
     const chosenEngine: GameTargetEngine | 'auto' =
       overrideSpec?.eng ??
-      (selectedTargetEngine !== 'auto'
-        ? selectedTargetEngine
-        : baseProject
-          ? baseProject.engine || 'auto'
-          : 'auto');
+      (baseProject && !explicitEngineSwitchInPrompt
+        ? baseProject.engine || 'auto'
+        : selectedTargetEngine !== 'auto'
+          ? selectedTargetEngine
+          : baseProject
+            ? baseProject.engine || 'auto'
+            : 'auto');
     const chosenMode: StudioCreationMode | 'auto' =
       overrideSpec?.mode ?? (baseProject ? baseProject.creationKind || 'auto' : 'auto');
     const targetDiff = overrideSpec?.diff ?? baseProject?.difficulty ?? 'Balanced';
@@ -804,57 +820,6 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
         resolvedState = localRes.projectState;
         resolvedQuality = localRes.quality;
         resolvedHasCustomCode = true;
-      } else if (predictedIntent.engine === 'threejs' && !baseProject?.hasCustomCode) {
-        let directorOverride: Partial<import('../types/nexora').UniversalProjectState> | null = null;
-        try {
-          directorOverride = await directThreeJsGame(
-            {
-              prompt: rawPrompt,
-              cameraView: overrideSpec?.cam ?? 'Auto',
-              difficulty: targetDiff,
-              previousState: baseProjectState,
-              modelId: dispatchProfile.model.id,
-              provider: dispatchProfile.model.provider,
-            },
-            controller.signal
-          );
-        } catch (dirErr) {
-          if (
-            controller.signal.aborted ||
-            (dirErr instanceof Error && dirErr.name === 'AbortError')
-          ) {
-            if (consumeReceipt) {
-              void refundConsumeReceipt(consumeReceipt);
-            }
-            if (!overrideSpec?.promptText) {
-              setPrompt(rawPrompt);
-            }
-            return;
-          }
-          directorOverride = null;
-        }
-
-        const aaaRes = synthesizeUniversalProject(
-          {
-            prompt: rawPrompt,
-            engine: chosenEngine,
-            creationKind: chosenMode,
-            difficulty: targetDiff,
-            cameraView: overrideSpec?.cam ?? 'Auto',
-            speedMode: dispatchProfile.speedMode,
-          },
-          baseProjectState,
-          directorOverride
-        );
-        resolvedEngine = aaaRes.engine;
-        resolvedKind = aaaRes.creationKind;
-        resolvedTitle = aaaRes.title;
-        resolvedSummary = aaaRes.summary;
-        resolvedSetupGuide = aaaRes.setupGuide;
-        resolvedHtml = aaaRes.html;
-        resolvedFiles = aaaRes.files;
-        resolvedState = aaaRes.projectState;
-        resolvedQuality = aaaRes.quality;
       } else if (predictedIntent.isFullStack && !baseProject) {
         const fsRes = synthesizeUniversalProject(
           {
@@ -900,9 +865,9 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             controller.signal
           );
 
-          resolvedEngine = (baseProject?.engine && isIncremental ? baseProject.engine : aiRes.engine) || 'threejs';
+          resolvedEngine = (baseProject?.engine && isIncremental && !explicitEngineSwitchInPrompt ? baseProject.engine : aiRes.engine) || 'threejs';
           resolvedKind = (baseProject?.creationKind && isIncremental ? baseProject.creationKind : aiRes.creationKind) || 'game';
-          let candidateHtml = aiRes.html || '';
+          let candidateHtml = aiRes.html || (baseProject && isIncremental ? baseProject.html : '');
           if (resolvedEngine === 'threejs' && candidateHtml) {
             candidateHtml = repairGeneratedThreeJsHtml(candidateHtml);
           }
@@ -980,6 +945,19 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
             return;
           }
 
+          if (isIncremental && baseProject?.hasCustomCode) {
+            if (consumeReceipt) {
+              void refundConsumeReceipt(consumeReceipt);
+            }
+            if (!overrideSpec?.promptText) {
+              setPrompt(rawPrompt);
+            }
+            setError(
+              `Upgrade did not complete — your existing "${baseProject.title}" was kept safe and credits were refunded. Try a shorter, focused upgrade prompt or retry.`
+            );
+            return;
+          }
+
           const fallbackRes = synthesizeUniversalProject(
             {
               prompt: rawPrompt,
@@ -993,7 +971,7 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
           );
           resolvedEngine = fallbackRes.engine;
           resolvedKind = fallbackRes.creationKind;
-          resolvedTitle = fallbackRes.title;
+          resolvedTitle = baseProject && isIncremental ? baseProject.title : fallbackRes.title;
           resolvedSummary = fallbackRes.summary;
           resolvedSetupGuide = fallbackRes.setupGuide;
           resolvedHtml = fallbackRes.html;
@@ -1428,6 +1406,22 @@ export const GameStudioView: React.FC<GameStudioViewProps> = ({
 
       <div className="rounded-3xl bg-gradient-to-r from-blue-500/45 via-purple-500/35 to-cyan-400/45 p-[1.5px] shadow-md shadow-indigo-500/5">
         <div className="rounded-[22.5px] bg-white p-3 sm:p-3.5 dark:bg-[#101726]">
+          {activeProject && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-blue-500/20 bg-blue-50/70 px-2.5 py-1 text-[11px] dark:border-cyan-500/20 dark:bg-cyan-500/10">
+              <span className="truncate font-medium text-blue-700 dark:text-cyan-300">
+                {!prompt.trim() || isUpdatingActive
+                  ? `Upgrading: ${activeProject.title} (keeps existing game intact)`
+                  : `New build detected — click "New" to start fresh or phrase as an upgrade`}
+              </span>
+              <button
+                type="button"
+                onClick={handleNewGameSession}
+                className="shrink-0 font-semibold text-slate-600 hover:text-slate-900 underline-offset-2 hover:underline dark:text-slate-300 dark:hover:text-white"
+              >
+                Start New
+              </button>
+            </div>
+          )}
           <textarea
             rows={variant === 'hero' ? 3 : 2}
             value={prompt}

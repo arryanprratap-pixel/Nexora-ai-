@@ -92,6 +92,9 @@ export function getToolCreditCostTenths(
     return APP_GEN_COST_TENTHS;
   }
   if (tool === 'video') {
+    if (options?.mode === 'free_cinema') {
+      return 0;
+    }
     const rawDuration = options?.durationSeconds;
     const durationSeconds =
       typeof rawDuration === 'number' && Number.isFinite(rawDuration)

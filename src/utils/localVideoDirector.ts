@@ -461,65 +461,113 @@ function buildShortsBeats(
   });
 }
 
+function extractPromptDetailBeats(topic: string): {
+  clauses: string[];
+  wordCount: number;
+  detailTier: 'concise' | 'standard' | 'detailed';
+  lensNotes: string[];
+} {
+  const clean = topic.trim();
+  const wordCount = clean.split(/\s+/).filter(Boolean).length;
+  const rawClauses = clean
+    .split(/(?:[.!?;\n]+|,\s*(?:then|and\s+then|next|after\s+that|suddenly|finally|while|as\s+the)\s+)/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 6);
+  const clauses = rawClauses.length > 0 ? rawClauses : [clean];
+  const detailTier: 'concise' | 'standard' | 'detailed' =
+    wordCount >= 32 || clauses.length >= 4 ? 'detailed' : wordCount >= 14 || clauses.length >= 2 ? 'standard' : 'concise';
+  const lensNotes = [
+    '24mm wide anamorphic establish, sweeping parallax',
+    '35mm dynamic gimbal tracking, natural depth compression',
+    '50mm low-angle push-in, sculpted rim lighting',
+    '85mm shallow-DOF hero close-up, crisp micro-textures',
+    '28mm aerial drone crane sweep, volumetric atmosphere',
+    '40mm side-pan motion blur, glowing specular highlights',
+    '70mm over-the-shoulder reveal, layered foreground bokeh',
+    '24mm sunset horizon pullback, long dramatic shadows',
+    '50mm orbit arc freeze-frame, floating atmospheric particles',
+    '35mm golden epilogue glide, reflective wet surfaces',
+  ];
+  return { clauses, wordCount, detailTier, lensNotes };
+}
+
 function buildCinematicBeats(
   topic: string,
   count: number,
   primaryBiome: VideoBiome,
-  language: AppLanguage
+  language: AppLanguage,
+  clauses?: string[]
 ): Array<{ title: string; narration: string; subtitle: string; keyPoint: string }> {
   const clean = topic.trim();
-  const sentences = clean
-    .split(/[.!?;\n]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 5);
+  const sentences =
+    clauses && clauses.length > 0
+      ? clauses
+      : clean
+          .split(/[.!?;\n]+/)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 5);
 
   const shortSubject =
     clean
       .replace(/^(create|make|generate|a|an|the|explain)\s+/i, '')
       .split(/\s+/)
-      .slice(0, 7)
+      .slice(0, 8)
       .join(' ') || 'the journey';
 
   const isHindi = language === 'Hindi' || language === 'Hinglish';
 
   const actBlueprints = [
     {
-      title: 'Shot 1 · Wide Horizon Establish',
+      title: 'Wide Horizon Establish',
       narration: isHindi
         ? `Kahani ki shuruat hoti hai — ${shortSubject} ek shandaar drishya mein jeevant ho uthta hai.`
         : `Sweeping wide across the horizon as ${shortSubject} steps into motion under dramatic light.`,
       keyPoint: 'Wide orbit · Opening establish',
     },
     {
-      title: 'Shot 2 · Tracking Momentum',
+      title: 'Tracking Momentum',
       narration: isHindi
         ? `Raftar tez hoti hai jab ${shortSubject} aage badhta hai aur camera saath track karta hai.`
         : `Momentum surges forward through the world as the camera locks into a fluid tracking push on ${shortSubject}.`,
       keyPoint: 'Tracking pan · Rising pace',
     },
     {
-      title: 'Shot 3 · Low-Angle Tension',
+      title: 'Low-Angle Tension',
       narration: isHindi
         ? `Mausam aur roshni badalti hai — ab ${shortSubject} ke har kadam par romanch dikhta hai.`
         : `Atmosphere deepens and shadows stretch as a low-angle push brings ${shortSubject} into sharp focus.`,
       keyPoint: 'Low-angle dolly · Dramatic tension',
     },
     {
-      title: 'Shot 4 · Climax Breakthrough',
+      title: 'Detail Close-Up Beat',
+      narration: isHindi
+        ? `Har chhota detail ubhar kar aata hai — textures, reflections, aur tez energy poora mahaul badal deti hai.`
+        : `A razor-sharp close-up lingers on intricate surface detail, dynamic reflections, and focused energy.`,
+      keyPoint: '85mm close-up · Visual craft',
+    },
+    {
+      title: 'Climax Breakthrough',
       narration: isHindi
         ? `Sabse bada mod — tez movement aur roshan energy ke beech poora scene chamak uthta hai.`
         : `At peak velocity, light trails and dynamic motion converge in a high-energy climax sequence.`,
       keyPoint: 'Dolly-in · Peak climax beat',
     },
     {
-      title: 'Shot 5 · Golden Crane Finale',
+      title: 'Escalation Sequence',
+      narration: isHindi
+        ? `Kahani aur gehri hoti hai — naye angles aur dramatic shadows action ko agle level par le jaate hain.`
+        : `The sequence escalates with swept camera angles, layered atmospheric depth, and accelerating pace.`,
+      keyPoint: 'Dynamic orbit · Escalation',
+    },
+    {
+      title: 'Golden Crane Finale',
       narration: isHindi
         ? `Oonchai se aakhiri drishya — sunahri roshni mein ${shortSubject} ka poora safar dikhta hai.`
         : `Rising into a sweeping aerial crane shot, golden light bathes the landscape as the finale unfolds.`,
       keyPoint: 'Aerial flyover · Resolution',
     },
     {
-      title: 'Shot 6 · Epilogue Sweep',
+      title: 'Epilogue Sweep',
       narration: isHindi
         ? `Safar poora hota hai, aur ek yaadgar nazara screen par chhod jaata hai.`
         : `A serene horizon sweep closes the sequence with lingering reflections and glowing atmosphere.`,
@@ -530,18 +578,22 @@ function buildCinematicBeats(
   return Array.from({ length: count }, (_, idx) => {
     const bp = actBlueprints[idx % actBlueprints.length];
     const uniqueSentence =
-      sentences[idx] && sentences[idx].toLowerCase() !== sentences[0]?.toLowerCase()
+      sentences.length > 1 && sentences[idx]
         ? sentences[idx]
-        : idx === 0 && sentences.length > 1
+        : idx === 0 && sentences.length === 1 && sentences[0].length > 35
           ? sentences[0]
           : undefined;
+    const derivedShortLabel = uniqueSentence
+      ? uniqueSentence.split(/\s+/).slice(0, 4).join(' ').replace(/[,:;]+$/, '')
+      : '';
+    const title = `Shot ${idx + 1} · ${derivedShortLabel && derivedShortLabel.length >= 4 && sentences.length > 1 ? derivedShortLabel : bp.title}`;
     const narration = uniqueSentence || bp.narration;
     return {
-      title: bp.title,
+      title,
       narration,
-      subtitle: narration.length > 82 ? `${narration.slice(0, 79).trimEnd()}...` : narration,
+      subtitle: narration.length > 88 ? `${narration.slice(0, 85).trimEnd()}...` : narration,
       keyPoint:
-        uniqueSentence && uniqueSentence.length <= 48
+        uniqueSentence && uniqueSentence.length <= 52
           ? uniqueSentence
           : `${bp.keyPoint} · ${primaryBiome.replace('_', ' ')}`,
     };
@@ -571,23 +623,28 @@ export function synthesizeLocalVideoStoryboard(
   const baseWeather = isSlideshow ? 'clear' : inferWeatherFromText(rawLower, primaryBiome, baseMood);
   const actorTemplates = inferActorsFromTopic(rawLower);
 
-  const sceneCount = Math.max(
-    3,
-    Math.min(
-      6,
-      isSlideshow
-        ? params.durationSeconds >= 120
-          ? 6
-          : 5
-        : isShorts
-          ? 4
-          : params.durationSeconds >= 180
-            ? 6
-            : params.durationSeconds >= 90
-              ? 5
-              : 4
-    )
-  );
+  const detailMeta = extractPromptDetailBeats(rawTopic);
+  const baseSceneCount = isSlideshow
+    ? params.durationSeconds >= 120
+      ? 6
+      : 5
+    : isShorts
+      ? detailMeta.detailTier === 'detailed'
+        ? 6
+        : 4
+      : params.durationSeconds >= 180
+        ? 6
+        : params.durationSeconds >= 90
+          ? 5
+          : 4;
+  // Scale shots dynamically when the user explains a richer, multi-sentence / multi-clause story
+  const detailBonus =
+    detailMeta.detailTier === 'detailed'
+      ? Math.max(2, detailMeta.clauses.length - baseSceneCount)
+      : detailMeta.detailTier === 'standard'
+        ? 1
+        : 0;
+  const sceneCount = Math.max(3, Math.min(10, baseSceneCount + detailBonus));
 
   const slideBeats = isSlideshow
     ? buildPresentationSlides(rawTopic, sceneCount, params.language)
@@ -598,7 +655,7 @@ export function synthesizeLocalVideoStoryboard(
   const beats =
     slideBeats ||
     shortsBeats ||
-    buildCinematicBeats(rawTopic, sceneCount, primaryBiome, params.language).map((b) => ({
+    buildCinematicBeats(rawTopic, sceneCount, primaryBiome, params.language, detailMeta.clauses).map((b) => ({
       title: b.title,
       narration: b.narration,
       subtitle: b.subtitle,
@@ -740,7 +797,7 @@ export function synthesizeLocalVideoStoryboard(
       actors,
       props: buildPropsForAct(arc.biome, idx, lower),
       elements: [],
-      imagePrompt: `Ultra-realistic 35mm anamorphic cinema still, ${shot.replace(/-/g, ' ')} framing, ${isSlideshow ? 'editorial studio composition' : idx % 2 === 0 ? 'sweeping orbit tracking shot' : 'dramatic shallow-DOF dolly-in'}: ${expandedSubject}. Scene moment: ${beat.title} — ${beat.narration}. Environment: ${arc.biome.replace('_', ' ')} setting, ${arc.mood.replace('_', ' ')} volumetric rim lighting, ${arc.weather} atmosphere, rich surface micro-textures, natural skin/metal specular highlights, optical bokeh depth, zero embedded text or watermark.`,
+      imagePrompt: `Ultra-realistic 35mm anamorphic cinema still, ${detailMeta.lensNotes[idx % detailMeta.lensNotes.length]}, ${shot.replace(/-/g, ' ')} framing, ${isSlideshow ? 'editorial studio composition' : idx % 2 === 0 ? 'sweeping orbit tracking shot' : 'dramatic shallow-DOF dolly-in'}: ${expandedSubject}. Specific moment (${idx + 1}/${sceneCount}): ${beat.title} — ${beat.narration}. Environment: ${arc.biome.replace('_', ' ')} setting, ${arc.mood.replace('_', ' ')} volumetric rim lighting, ${arc.weather} atmosphere, rich surface micro-textures, natural skin/metal specular highlights, optical bokeh depth, physically plausible shadows, zero embedded text or watermark.`,
     };
   });
 

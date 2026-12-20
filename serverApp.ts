@@ -18,6 +18,7 @@ import {
   ensureModularProjectFiles,
 } from './src/utils/projectFileTree.ts';
 import { isIncrementalTweakPrompt, parseUniversalPrompt, synthesizeUniversalProject } from './src/utils/universalProjectEngine.ts';
+import { synthesizeCompleteThreeJsProject } from './src/utils/synthesizeThreeJsGame.ts';
 import {
   BLENDSWAP_DAILY_LIMIT,
   BlendSwapDailyQuotaTracker,
@@ -4971,8 +4972,8 @@ app.post('/api/video/veo', async (req, res) => {
           : effectiveSource === 'zsky_ai'
             ? 'ZSky AI · Motion Director'
             : effectiveSource === 'meta_ai'
-              ? 'Meta AI Visual Director'
-              : 'Meta AI · YT AI · Google Vids';
+              ? 'NEXORA Free Cinema Director'
+              : 'NEXORA Free Cinema Director';
 
     const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
     const togetherKey = (process.env.TOGETHER_API_KEY || '').trim();
@@ -4992,6 +4993,8 @@ app.post('/api/video/veo', async (req, res) => {
         : 'meta-llama/llama-3.3-70b-instruct';
 
     let scriptApplied = false;
+    const promptWordCount = cleanPrompt.split(/\s+/).filter(Boolean).length;
+    const isDetailedVideoPrompt = promptWordCount >= 22 || cleanPrompt.includes('.');
     const directorJsonPrompt = `Create a cohesive ${Math.max(3, baseBoard.scenes.length)}-shot ${sourceDisplayName} (${
       inferredFormat === 'presentation_slideshow'
         ? 'widescreen executive presentation deck with 3 crisp bullets per slide'
@@ -4999,9 +5002,10 @@ app.post('/api/video/veo', async (req, res) => {
           ? 'vertical YouTube Shorts with scroll-stopping hook and fast non-repetitive narration'
           : 'cinematic motion video storyboard with evolving camera shots, subject motion, and dramatic lighting'
     }) about: "${cleanPrompt}". Style: ${style}. Language for title/narration/subtitle/keyPoints: ${language}.
+${isDetailedVideoPrompt ? 'DETAILED PROMPT SCALING: The user wrote a detailed prompt. Cover EVERY character, location, action beat, mood, color, lighting cue, and transition mentioned across distinct shots — never omit, summarize away, or flatten specific user details!' : 'Expand creatively with rich environments, distinct camera lenses/movements, volumetric lighting, and specific visual textures for every shot.'}
 Never repeat identical lines, loops, or canned filler across shots. Match tone and language cleanly.
 Return ONLY valid JSON:
-{"title":"...","scenes":[{"title":"Shot 1 · ...","narration":"...","subtitle":"...","keyPoints":["Camera & Lighting note","Audio/Pacing cue"],"imagePrompt":"rich English visual direction specifying environment, subject details, motion, camera framing (pan/dolly/tracking/close-up/wide), color palette, and lighting with zero text overlays"}]}`;
+{"title":"...","scenes":[{"title":"Shot 1 · ...","narration":"...","subtitle":"...","keyPoints":[],"imagePrompt":"rich English visual direction specifying environment, subject details, lens/framing (pan/dolly/tracking/close-up/wide), motion, color palette, and volumetric lighting with zero text overlays"}]}`;
 
     if (llamaAuthUrl && llamaAuthKey && !isExtend) {
       try {
@@ -5073,16 +5077,32 @@ Return ONLY valid JSON:
 
     if (!scriptApplied && ai && !isExtend) {
       try {
+        let groundedFacts = '';
+        try {
+          const searchResp = await ai.models.generateContent({
+            model: FREE_SCRIPT_MODEL,
+            contents: `Provide 3 concise, verified, unbiased factual highlights about: "${cleanPrompt}". No fluff.`,
+            config: {
+              tools: [{ googleSearch: {} }],
+              abortSignal: AbortSignal.timeout(7000),
+            },
+          });
+          if (searchResp.text && searchResp.text.trim().length > 20) {
+            groundedFacts = `\n\nGrounded real-world context (use accurately without bias):\n${searchResp.text.trim().slice(0, 700)}`;
+          }
+        } catch {
+          // Search grounding optional on keys/quotas that disable it
+        }
         const gemResp = await generateContentWithFallback(
           (modelName) =>
             ai.models.generateContent({
               model: modelName,
-              contents: directorJsonPrompt,
+              contents: `${directorJsonPrompt}${groundedFacts}`,
               config: {
                 ...(sanitizeCustomInstructions(customInstructions)
                   ? {
                       systemInstruction: appendCustomInstructions(
-                        `You are ${sourceDisplayName} Video Director inside NEXORA AI.`,
+                        `You are NEXORA AI Cinema Director. Output clean JSON storyboards with zero debug overlays or canned templates.`,
                         customInstructions
                       ),
                     }
@@ -5407,6 +5427,266 @@ Return ONLY valid JSON:
       resolution: veoRes,
       interactionId: sessionId,
       storyboard: finalStoryboard,
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status >= 400 ? info.status : 500).json({ error: info.message });
+  }
+});
+
+// 10a-bis. Native Gemini Video API (Optional real MP4 model with async polling — honest error if key lacks billing/access)
+const nativeVideoOperations = new Map<
+  string,
+  { done: boolean; status: string; videoUri?: string; videoBase64?: string; mimeType?: string; error?: string; operation?: unknown }
+>();
+
+app.post('/api/video/generate-native', async (req, res) => {
+  try {
+    const {
+      prompt,
+      aspectRatio = '16:9',
+      mode = 'text_to_video',
+      imageBase64,
+      imageMimeType = 'image/png',
+      model = 'gemini-omni-1.2-flash',
+    } = req.body as {
+      prompt?: string;
+      aspectRatio?: string;
+      mode?: 'text_to_video' | 'frames_to_video' | 'extend';
+      imageBase64?: string;
+      imageMimeType?: string;
+      model?: string;
+    };
+
+    const cleanPrompt = (prompt || '').trim();
+    if (!cleanPrompt) {
+      res.status(400).json({ error: 'Please enter a video prompt first.' });
+      return;
+    }
+
+    const geminiKey = (process.env.GEMINI_API_KEY || process.env.MY_GEMINI_API_KEY || '').trim();
+    if (!geminiKey) {
+      res.status(403).json({
+        error:
+          'A Gemini API key with video model access (billing enabled) is required for native MP4 video models. Switch to Free Cinema Mode for unlimited 0-credit generation.',
+        requiresPaidVideoAccess: true,
+      });
+      return;
+    }
+
+    const targetModel = model === 'veo-3.1-generate-001' ? 'veo-3.1-generate-001' : 'gemini-omni-1.2-flash';
+    const mediaBetaAi = new GoogleGenAI({
+      apiKey: geminiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 120000 },
+    });
+
+    if (targetModel === 'gemini-omni-1.2-flash') {
+      const inputBlocks: Array<Record<string, unknown>> = [];
+      if (mode === 'frames_to_video' && imageBase64 && imageBase64.trim().length > 32) {
+        inputBlocks.push({
+          type: 'image',
+          mime_type: imageMimeType,
+          data: imageBase64.replace(/^data:[^;]+;base64,/, ''),
+        });
+      }
+      inputBlocks.push({ type: 'text', text: cleanPrompt });
+      const opId = `omni_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      nativeVideoOperations.set(opId, { done: false, status: 'Rendering motion & physics...' });
+      try {
+        const interaction = await (mediaBetaAi.interactions.create as unknown as (p: Record<string, unknown>) => Promise<{
+          output_video?: { data?: string; uri?: string; mime_type?: string };
+        }>)({
+          model: targetModel,
+          input: inputBlocks.length === 1 ? cleanPrompt : inputBlocks,
+          response_format: {
+            type: 'video',
+            aspect_ratio: aspectRatio === '9:16' ? '9:16' : '16:9',
+          },
+          store: false,
+        });
+        const vid = interaction?.output_video;
+        if (vid?.data || vid?.uri) {
+          nativeVideoOperations.set(opId, {
+            done: true,
+            status: 'Finalizing MP4...',
+            videoBase64: vid.data,
+            videoUri: vid.uri,
+            mimeType: vid.mime_type || 'video/mp4',
+          });
+          res.json({
+            operationId: opId,
+            done: true,
+            model: targetModel,
+            status: 'MP4 ready',
+            videoBase64: vid.data || '',
+            videoUri: vid.uri || '',
+            mimeType: vid.mime_type || 'video/mp4',
+          });
+          return;
+        }
+        nativeVideoOperations.set(opId, {
+          done: true,
+          status: 'No video output returned.',
+          error: 'The video model did not return an MP4 stream for this API key.',
+        });
+        res.status(403).json({
+          error:
+            'A Gemini API key with paid video model access (billing enabled) is required for native MP4 video generation. Switch to Free Cinema Mode for 0-credit unlimited video creation.',
+          requiresPaidVideoAccess: true,
+        });
+        return;
+      } catch (err) {
+        const info = extractErrorInfo(err);
+        const isAccessIssue = info.status === 400 || info.status === 401 || info.status === 403 || info.status === 404 || info.status === 429;
+        res.status(isAccessIssue ? 403 : info.status || 500).json({
+          error: isAccessIssue
+            ? `Native video generation (${targetModel}) requires a Gemini API key with billing/video model access (${info.status}). No fake fallback was substituted — switch to Free Cinema Mode for 0-credit unlimited videos.`
+            : info.message,
+          requiresPaidVideoAccess: isAccessIssue,
+        });
+        return;
+      }
+    }
+
+    // Async Veo polling flow via operations.getVideosOperation
+    const op = await (mediaBetaAi.models as unknown as {
+      generateVideos: (p: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    }).generateVideos({
+      model: targetModel,
+      prompt: cleanPrompt,
+      config: {
+        aspectRatio: aspectRatio === '9:16' ? '9:16' : '16:9',
+        numberOfVideos: 1,
+      },
+      ...(mode === 'frames_to_video' && imageBase64
+        ? {
+            image: {
+              imageBytes: imageBase64.replace(/^data:[^;]+;base64,/, ''),
+              mimeType: imageMimeType,
+            },
+          }
+        : {}),
+    });
+
+    const opId = `veo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    nativeVideoOperations.set(opId, {
+      done: Boolean(op?.done),
+      status: 'Rendering motion & physics...',
+      operation: op,
+    });
+    res.json({
+      operationId: opId,
+      done: Boolean(op?.done),
+      model: targetModel,
+      status: 'Sending prompt to video model...',
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    const isAccessIssue = info.status === 400 || info.status === 401 || info.status === 403 || info.status === 404 || info.status === 429;
+    res.status(isAccessIssue ? 403 : info.status || 500).json({
+      error: isAccessIssue
+        ? `Native video generation requires a Gemini API key with video model access/billing (${info.status}). Switch to Free Cinema Mode for unlimited 0-credit generation.`
+        : info.message,
+      requiresPaidVideoAccess: isAccessIssue,
+    });
+  }
+});
+
+app.get('/api/video/generate-native/status', async (req, res) => {
+  const opId = String(req.query.operationId || '').trim();
+  const entry = nativeVideoOperations.get(opId);
+  if (!entry) {
+    res.status(404).json({ error: 'Video operation not found.' });
+    return;
+  }
+  if (entry.done) {
+    res.json({
+      done: true,
+      status: entry.error ? 'Failed' : 'Finalizing MP4...',
+      videoUri: entry.videoUri || '',
+      videoBase64: entry.videoBase64 || '',
+      mimeType: entry.mimeType || 'video/mp4',
+      error: entry.error,
+    });
+    return;
+  }
+  try {
+    const geminiKey = (process.env.GEMINI_API_KEY || process.env.MY_GEMINI_API_KEY || '').trim();
+    const mediaBetaAi = new GoogleGenAI({
+      apiKey: geminiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    const updated = await (mediaBetaAi.operations as unknown as {
+      getVideosOperation: (p: { operation: unknown }) => Promise<{
+        done?: boolean;
+        response?: { generatedVideos?: Array<{ video?: { uri?: string; videoBytes?: string } }> };
+      }>;
+    }).getVideosOperation({ operation: entry.operation });
+
+    if (updated?.done) {
+      const genVid = updated.response?.generatedVideos?.[0]?.video;
+      entry.done = true;
+      entry.status = 'Finalizing MP4...';
+      entry.videoUri = genVid?.uri || '';
+      entry.videoBase64 = genVid?.videoBytes || '';
+      entry.mimeType = 'video/mp4';
+      res.json({
+        done: true,
+        status: 'Finalizing MP4...',
+        videoUri: entry.videoUri,
+        videoBase64: entry.videoBase64,
+        mimeType: entry.mimeType,
+      });
+      return;
+    }
+    entry.operation = updated;
+    res.json({ done: false, status: 'Rendering motion & physics...' });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status >= 400 ? info.status : 500).json({ error: info.message });
+  }
+});
+
+// 10a-ter. Google Search Grounded Research Endpoint (unbiased verified sources)
+app.post('/api/research', async (req, res) => {
+  try {
+    const { query } = req.body as { query?: string };
+    const cleanQuery = (query || '').trim();
+    if (!cleanQuery) {
+      res.status(400).json({ error: 'Research query is required.' });
+      return;
+    }
+    const ai = isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY') ? getGeminiClient() : null;
+    if (!ai) {
+      res.status(503).json({ error: 'Gemini API key is not configured for grounded search.' });
+      return;
+    }
+    const resp = await ai.models.generateContent({
+      model: FREE_SCRIPT_MODEL,
+      contents: `Provide concise, neutral, evidence-based research highlights for: "${cleanQuery}". Avoid bias or speculation.`,
+      config: {
+        tools: [{ googleSearch: {} }],
+        abortSignal: AbortSignal.timeout(15000),
+      },
+    });
+    const chunks = (resp as unknown as {
+      candidates?: Array<{
+        groundingMetadata?: {
+          groundingChunks?: Array<{ web?: { title?: string; uri?: string } }>;
+        };
+      }>;
+    }).candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const sources = chunks
+      .map((c) => ({ title: c.web?.title || '', uri: c.web?.uri || '' }))
+      .filter((s) => s.uri.startsWith('https://'))
+      .slice(0, 8);
+    res.json({
+      query: cleanQuery,
+      summary: (resp.text || '').trim(),
+      sources,
+      grounded: sources.length > 0,
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -6002,6 +6282,9 @@ RULES:
       accentColor,
       playerSpeed: isIncremental && !askedSlowOrEasy ? Math.max(baseParsed.playerSpeed, parsedSpeed) : parsedSpeed,
       enemyCount: isIncremental && !askedSlowOrEasy ? Math.max(baseParsed.enemyCount, parsedEnemies) : parsedEnemies,
+      features: baseParsed.features,
+      upgrades: baseParsed.upgrades,
+      promptKeywords: baseParsed.promptKeywords,
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -6141,8 +6424,12 @@ app.post('/api/game', async (req, res) => {
     const modelCandidates = isFastMode
       ? ['gemini-3.1-flash-lite', TEXT_MODEL]
       : profile.geminiCandidates;
-    const thinkingLevel = isFastMode ? ThinkingLevel.LOW : profile.thinkingLevel;
-    const timeoutMs = isFastMode ? 28000 : 38000;
+    const thinkingLevel = isFastMode
+      ? ThinkingLevel.LOW
+      : targetEngine === 'threejs'
+        ? ThinkingLevel.MEDIUM
+        : profile.thinkingLevel;
+    const timeoutMs = isFastMode ? 35000 : 75000;
     const maxOutputTokens = 16384;
 
     /* ---------- NON-WEB ENGINES: UNITY C# | UNREAL ENGINE 5 C++ | ROBLOX LUAU | BLENDER PYTHON ---------- */
@@ -6332,6 +6619,13 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
         }
 
         const parsedProject = extractMultiFileProject(rawSuccess, targetEngine, targetMode, fallbackTitle);
+        const livePreviewHtml = (() => {
+          try {
+            return synthesizeCompleteThreeJsProject(parsedIntent).html;
+          } catch {
+            return '';
+          }
+        })();
         sendSse({
           done: true,
           engine: targetEngine,
@@ -6340,7 +6634,7 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
           summary: parsedProject.summary,
           setupGuide: parsedProject.setupGuide,
           projectState: parsedIntent,
-          html: '',
+          html: livePreviewHtml,
           files: parsedProject.files,
         });
         res.end();
@@ -6384,6 +6678,13 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
       }
 
       const parsedProject = extractMultiFileProject(rawSuccess, targetEngine, targetMode, fallbackTitle);
+      const livePreviewHtml = (() => {
+        try {
+          return synthesizeCompleteThreeJsProject(parsedIntent).html;
+        } catch {
+          return '';
+        }
+      })();
       res.json({
         engine: targetEngine,
         creationKind: targetMode,
@@ -6391,7 +6692,7 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
         summary: parsedProject.summary,
         setupGuide: parsedProject.setupGuide,
         projectState: parsedIntent,
-        html: '',
+        html: livePreviewHtml,
         files: parsedProject.files,
       });
       return;
@@ -6590,26 +6891,39 @@ NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).
       }`;
 
       const hasFlawFeedback = /\b(basic|broken|repetitive|stiff|clipping|floating|empty|flat|boring|glitch|lag)\b/i.test(cleanPrompt);
+      const isDetailedGamePrompt = cleanPrompt.split(/\s+/).filter(Boolean).length >= 18;
+      const detailScalingNote = isDetailedGamePrompt
+        ? `\nDETAILED PROMPT SCALING (MANDATORY): The user provided a detailed specification. Implement EVERY specific mechanic, enemy, vehicle, landmark, weather cue, color palette, HUD element, camera angle, and visual effect mentioned in: "${cleanPrompt}". Active parsed modules: ${parsedIntent.features.join(', ') || 'enhanced PBR lighting & VFX'}. Never compress or skip user details!`
+        : '';
       userPrompt = isRefinement
         ? `STRICT UPGRADE PRESERVATION: Modify and upgrade the existing ultra-realistic Three.js 3D HTML ${targetMode === 'video3d' ? 'animation' : 'game'} below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}).
-${hasFlawFeedback ? 'SELF-CORRECTION PRIORITY: The user flagged flaws in the current build (e.g., stiff camera, missing ground snapping/AABB collision, floating objects, empty terrain, or repetitive layout). Diagnose and fix those exact weaknesses while noticeably upgrading visual depth, landmarks, and responsiveness!' : ''}
+${hasFlawFeedback ? 'SELF-CORRECTION PRIORITY: The user flagged flaws in the current build (e.g., stiff camera, missing ground snapping/AABB collision, floating objects, empty terrain, or repetitive layout). Diagnose and fix those exact weaknesses while noticeably upgrading visual depth, landmarks, and responsiveness!' : ''}${detailScalingNote}
 CRITICAL: Keep the existing game title (<title>), core genre, player/vehicle/entities, 3D world, controls, and working gameplay mechanics intact. ONLY add or upgrade what the user specifically requested—do NOT reset or replace the game with a different game! ${atmosphereInstruction}
 Ensure <script type="module">, <!-- BLUEPRINT: ... -->, GLTFLoader/DRACOLoader + procedural PBR fallbacks, document.body.appendChild(renderer.domElement), articulated hierarchical THREE.Group rigs (pelvis/shoulder/elbow/thigh/knee), grounded radial contact shadows + AABB solid bounds, smooth damped camera + state handling (idle/move/sprint/jump/action), seamless fBm CanvasTexture ground, EffectComposer + UnrealBloomPass + OutputPass, right-half touch-drag camera orbit, hit-stop frames, icon-only top-right HUD SVG buttons, non-overlapping bottom-right action arc & prompt-toast, zero backdrop-filter, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
 
 EXISTING HTML:
 ${previousHtml.slice(0, 64000)}`
-        : `Build a richly sculpted (~360-480 lines), ultra-realistic single-file Three.js ${targetMode === 'video3d' ? '3D cinematic animated video' : 'playable 3D game'} specifically crafted for:
+        : `Build a richly sculpted, full-depth (320-520 lines, NEVER a short <220 line stub!), ultra-realistic single-file Three.js ${targetMode === 'video3d' ? '3D cinematic animated video' : 'playable 3D game'} specifically crafted for:
 CONCEPT: "${cleanPrompt}"
-CAMERA: ${cameraView} | ${atmosphereInstruction} | TUNING: ${difficulty}
+CAMERA: ${cameraView} | ${atmosphereInstruction} | TUNING: ${difficulty}${detailScalingNote}
 
-Mandatory checklist:
+PROMPT FAITHFULNESS (CRITICAL — ZERO GENERIC SUBSTITUTIONS, ZERO BOX STUBS):
+- Build the EXACT game world, hero/vehicle/character, enemies/obstacles, setting, props, colors, HUD metrics, and win/loss objective requested in CONCEPT!
+- Every hero/vehicle/landmark MUST have sculpted multi-part geometry (NEVER 2 plain BoxGeometry blocks!):
+  * Farm/tractor -> tractor chassis + hood grille + exhaust pipe + steering cabin with glass windows + 4 rotating CylinderGeometry wheels (large rear tires with rims/treads, smaller front tires) + headlights + plowed crop rows with golden swaying wheat stalks + pitched-roof red barn with wooden double doors & silo + village trees/fences + golden sunset sky dome & harvest score + win/restart screen.
+  * Pirate/ship/ocean -> flared wooden galleon hull + 3 masts + curved billowed sails + cannons + animated vertex-wave ocean shader + tropical island fortress + enemy ships + cannonball arc physics & hit splashes.
+  * Horror house/granny -> textured multi-room mansion walls/floors/doors/furniture + flickering flashlight SpotLight + patrolling articulated enemy + collectible keys/lock puzzle + tense Web Audio drone.
+  * Cricket/football/sports -> stadium turf with white pitch/field lines + wickets/goals + articulated player + ball physics + scoring & restart.
+  * Hindi/Hinglish concept -> understand it fully and build that EXACT rich 3D game (never default to an unrelated highway racer or bare box!).
+
+Mandatory runtime checklist (ALL required — incomplete stubs are rejected):
 - <script type="module"> at end of <body>, <!-- BLUEPRINT: ... --> in <head>, renderer.setSize(innerWidth, innerHeight), document.body.appendChild(renderer.domElement)
-- Support GLTFLoader + DRACOLoader Sketchfab GLB slot swap via window.addEventListener('message', ...) NEXORA_INJECT_GLB_ASSETS alongside procedural PBR geometry fallbacks
-- Articulated hero/actors/vehicles in root THREE.Group at y=0 (pelvis/shoulder/elbow/thigh/knee joints, animated limbs/wheels, grounded soft contact shadow discs, ground snapping & AABB solid obstacle bounds)
-- Rich thematic environment matching "${cleanPrompt}" (trimmed stepped buildings, foliage, mountain horizon, roads/arenas, practical lights, collectibles, interactive mechanics, clear objective)
-- Seamless fBm CanvasTexture ground + RoomEnvironment PMREM + EffectComposer/UnrealBloomPass/OutputPass + ACESFilmicToneMapping (exposure 0.92)
-- Volumetric cloud Sky Dome (r=440, camera far=520) + distant mountain ridge + scene.background + FogExp2
-- Smooth damped camera + idle/move/sprint/jump/action states + non-overlapping safe-area HUD (top-right icon-only SVG buttons above minimap, no duplicate JUMP buttons, clean prompt-toast above buttons, right-half touch-drag orbit, hit-stop, no backdrop-filter) + Math.min(clock.getDelta(), 0.05) loop + Web Audio SFX
+- BOTH desktop keyboard controls (window.addEventListener('keydown'/'keyup', ...) for WASD/Arrows + Space/Shift) AND responsive touch buttons (onpointerdown/onpointerup/touchstart/touchend, NEVER only onmousedown!)
+- Real interactive game loop: collectibles/targets/enemies with collision detection, score/health updates, particle burst feedback, win/loss/restart overlay, and Web Audio SFX unlocked on first gesture
+- Support GLTFLoader + DRACOLoader Sketchfab GLB slot swap via window.addEventListener('message', ...) NEXORA_INJECT_GLB_ASSETS alongside rich procedural PBR geometry
+- Articulated hero/actors/vehicles in root THREE.Group at y=0 (spinning wheels / animated limbs, soft radial contact shadow disc under hero, ground snapping & solid obstacle push-out)
+- Procedural 512x512 CanvasTexture ground & surfaces (albedo + RepeatWrapping, bump/roughness) + RoomEnvironment PMREM + HemisphereLight + shadow-casting DirectionalLight + EffectComposer/UnrealBloomPass/OutputPass (skip composer/shadows when isSoftwareGl)
+- Gradient/cloud Sky Dome SphereGeometry(440, 24, 16) BackSide + distant mountain/tree horizon + FogExp2 + smooth damped chase/orbit camera + safe-area HUD (no backdrop-filter) + Math.min(clock.getDelta(), 0.05) delta loop
 Start immediately with <!DOCTYPE html>.`;
     }
 
@@ -6619,7 +6933,30 @@ Start immediately with <!DOCTYPE html>.`;
         .replace(/^\s*export\s+(?:default\s+)?(?=(?:async\s+)?function\b|const\b|let\b|var\b|class\b)/gm, '')
         .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, '');
 
-    const parseAndValidateWebProject = (rawText: string): {
+    const isThreeJsRichEnough = (html: string): boolean => {
+      if (!/three/i.test(html) || !/requestAnimationFrame\s*\(/i.test(html)) return false;
+      if (/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(html)) return false;
+      if (isRefinement || targetMode !== 'game') return html.length >= 2200;
+      const hasSculptedGeo =
+        /\b(?:CylinderGeometry|SphereGeometry|ConeGeometry|CapsuleGeometry|ExtrudeGeometry|LatheGeometry|TubeGeometry|TorusGeometry|DodecahedronGeometry|IcosahedronGeometry)\b/.test(
+          html
+        );
+      const hasKeyboard = /keydown/i.test(html);
+      const hasGroundMesh = /\b(?:PlaneGeometry|RingGeometry)\b/.test(html);
+      const hasCollision = /\b(?:distanceTo|intersectsBox|Math\.hypot)\b/.test(html);
+      const hasTextureOrShader =
+        /\b(?:CanvasTexture|DataTexture|ShaderMaterial|onBeforeCompile)\b/.test(html);
+      return (
+        html.length >= 9500 &&
+        hasSculptedGeo &&
+        hasKeyboard &&
+        hasGroundMesh &&
+        hasCollision &&
+        hasTextureOrShader
+      );
+    };
+
+    const parseAndValidateWebProject = (rawText: string, allowMinimalThreeJs = false): {
       title: string;
       summary: string;
       setupGuide?: string;
@@ -6661,8 +6998,8 @@ Start immediately with <!DOCTYPE html>.`;
         const repairedHtml = extractServerGameHtml(assembled);
         if (!repairedHtml || repairedHtml.length < 400) return null;
         if (targetEngine === 'threejs') {
+          if (!allowMinimalThreeJs && !isThreeJsRichEnough(repairedHtml)) return null;
           if (!/three/i.test(repairedHtml) || !/requestAnimationFrame\s*\(/i.test(repairedHtml)) return null;
-          if (/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(repairedHtml)) return null;
         } else if (targetEngine === 'canvas2d') {
           if (!/<canvas/i.test(repairedHtml) || !/getContext\s*\(\s*['"]2d['"]\s*\)/i.test(repairedHtml) || !/requestAnimationFrame\s*\(/i.test(repairedHtml)) {
             return null;
@@ -6700,8 +7037,21 @@ Start immediately with <!DOCTYPE html>.`;
       if (!low.includes('<html') || !low.includes('</html>')) return null;
 
       if (targetEngine === 'threejs') {
+        if (!allowMinimalThreeJs && !isThreeJsRichEnough(candidateHtml)) return null;
         if (!/three/i.test(candidateHtml) || !/requestAnimationFrame\s*\(/i.test(candidateHtml)) return null;
         if (/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(candidateHtml)) return null;
+        const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+        let sm: RegExpExecArray | null;
+        while ((sm = scriptRe.exec(candidateHtml)) !== null) {
+          const attrs = sm[1] || '';
+          const code = (sm[2] || '').trim();
+          if (!code || /\bsrc\s*=/i.test(attrs) || /type\s*=\s*['"]importmap['"]/i.test(attrs)) continue;
+          try {
+            new Function(stripEsModuleForCheck(code));
+          } catch {
+            return null;
+          }
+        }
       } else if (targetEngine === 'canvas2d') {
         if (!/<canvas/i.test(candidateHtml) || !/getContext\s*\(\s*['"]2d['"]\s*\)/i.test(candidateHtml) || !/requestAnimationFrame\s*\(/i.test(candidateHtml)) {
           return null;
@@ -6793,14 +7143,20 @@ Start immediately with <!DOCTYPE html>.`;
         }
       }
 
+      let fallbackValidMinimal: ReturnType<typeof parseAndValidateWebProject> = null;
       if (!parsedWebOutput && ai) {
-        for (const candidateModel of modelCandidates) {
+        for (let ci = 0; ci < modelCandidates.length; ci++) {
+          const candidateModel = modelCandidates[ci];
           let rawBuffer = '';
           let sentAny = false;
+          const activePrompt =
+            ci === 0 || targetEngine !== 'threejs' || isRefinement
+              ? userPrompt
+              : `${userPrompt}\n\nCRITICAL RETRY: The previous draft was rejected as too minimal (missing terrain/ocean mesh in scene.add(), real distanceTo/intersectsBox collision scoring, sculpted multi-part geometry, procedural CanvasTexture surfaces, or keyboard controls). Write the COMPLETE 320-520 line polished, richly sculpted 3D game now — every created texture MUST be attached to a visible scene mesh!`;
           try {
             const genStream = await ai.models.generateContentStream({
               model: candidateModel,
-              contents: userPrompt,
+              contents: activePrompt,
               config: {
                 abortSignal: AbortSignal.timeout(timeoutMs),
                 maxOutputTokens,
@@ -6824,6 +7180,15 @@ Start immediately with <!DOCTYPE html>.`;
             if (candidate) {
               parsedWebOutput = candidate;
               break;
+            }
+            if (targetEngine === 'threejs') {
+              const minimal = parseAndValidateWebProject(rawBuffer, true);
+              if (
+                minimal &&
+                (!fallbackValidMinimal || minimal.html.length > fallbackValidMinimal.html.length)
+              ) {
+                fallbackValidMinimal = minimal;
+              }
             }
             if (!sentAny) continue;
           } catch (err) {
@@ -6859,6 +7224,10 @@ Start immediately with <!DOCTYPE html>.`;
         } catch (orErr) {
           lastErr = orErr;
         }
+      }
+
+      if (!parsedWebOutput && fallbackValidMinimal) {
+        parsedWebOutput = fallbackValidMinimal;
       }
 
       if (!parsedWebOutput) {

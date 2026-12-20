@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Clapperboard,
   Download,
   Film,
@@ -9,9 +11,12 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Subtitles,
+  Trash2,
   Volume2,
   VolumeX,
   Wand2,
@@ -32,8 +37,10 @@ import { formatCredits, getToolCreditCostTenths } from '../utils/creditsConfig';
 import { getFirebaseAuth, saveCloudHistoryItem } from '../firebase';
 import { saveVideoToHistory } from '../utils/creationHistory';
 import {
+  deleteVideoScene,
   formatDurationMMSS,
   inferVideoFormatFromText,
+  reorderVideoScene,
   resolveExportDimensions,
   resolveTimelineFrame,
   sanitizeGeneratedScenes,
@@ -88,12 +95,12 @@ const VIDEO_STARTER_CHIPS: Array<{
   durationSeconds?: number;
 }> = [
   {
-    label: 'Cinematic Supercar (Meta AI)',
+    label: 'Cinematic Supercar (Free Cinema)',
     prompt: 'A matte black supercar drifting through rain-soaked Tokyo neon streets at midnight, volumetric mist, anamorphic lens flare, photorealistic cinema',
     style: 'Realistic 3D',
-    engineMode: 'veo_ai',
-    directSource: 'meta_ai',
-    videoType: 'cinematic_story',
+    engineMode: 'nexora_cinema',
+    directSource: 'auto',
+    videoType: '2d_motion',
     aspectRatio: '16:9',
   },
   {
@@ -182,8 +189,8 @@ const LUMA_DURATION_OPTIONS = [5, 9];
 
 const INITIAL_EMPTY_STORYBOARD: VideoStoryboard = {
   id: 'initial_empty_deck',
-  title: 'AI Media Studio',
-  videoType: 'shorts',
+  title: 'NEXORA Free AI Cinema',
+  videoType: '2d_motion',
   style: 'Realistic 3D',
   aspectRatio: '16:9',
   totalDurationSeconds: 30,
@@ -191,11 +198,11 @@ const INITIAL_EMPTY_STORYBOARD: VideoStoryboard = {
   scenes: [
     {
       id: 'ready_1',
-      title: 'Ready for Meta AI · YT AI Generation',
+      title: 'NEXORA Free AI Cinema Ready',
       narration:
-        'Describe your scene to generate a Meta AI / YT AI video, YouTube Shorts, or Slideshow with synced voiceover.',
-      subtitle: 'Generate Meta AI & YT AI videos, Shorts, and Slideshows.',
-      keyPoints: ['Meta AI & YT AI Director', 'Ken Burns motion & voiceover'],
+        'Describe your movie scene to generate 4 cinematic keyframes with smooth camera motion, ambient audio, and optional voiceover — 100% free with 0 credits.',
+      subtitle: '',
+      keyPoints: [],
       durationSeconds: 30,
       biome: 'indoor_studio',
       mood: 'dramatic',
@@ -240,8 +247,11 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   onEditStoryboard,
 }) => {
   const [topic, setTopic] = useState('');
-  const [engineMode, setEngineMode] = useState<VideoEngineMode>('veo_ai');
-  const [videoType, setVideoType] = useState<VideoFormatType>('shorts');
+  const [engineMode, setEngineMode] = useState<VideoEngineMode>('nexora_cinema');
+  const [flowMode, setFlowMode] = useState<'text_to_video' | 'frames_to_video' | 'scenebuilder'>(
+    'text_to_video'
+  );
+  const [videoType, setVideoType] = useState<VideoFormatType>('2d_motion');
   const [durationSeconds, setDurationSeconds] = useState(30);
   const [veoDurationSeconds, setVeoDurationSeconds] = useState(15);
   const [metaYtSource, setMetaYtSource] = useState<VideoDirectSource>('auto');
@@ -257,6 +267,14 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [cinemaBars, setCinemaBars] = useState<boolean>(false);
   const [enableVoiceover, setEnableVoiceover] = useState(true);
   const [enableMusicAndSfx, setEnableMusicAndSfx] = useState(true);
+  const [showSubtitles, setShowSubtitles] = useState(true);
+  const [nativeVideoModel, setNativeVideoModel] = useState<
+    'gemini-omni-1.2-flash' | 'veo-3.1-generate-001'
+  >('gemini-omni-1.2-flash');
+  const [nativeVideoUrl, setNativeVideoUrl] = useState<string | null>(null);
+  const [nativeApiError, setNativeApiError] = useState<string | null>(null);
+  const [isNativeGenerating, setIsNativeGenerating] = useState(false);
+  const [regeneratingSceneId, setRegeneratingSceneId] = useState<string | null>(null);
 
   const [storyboard, setStoryboard] = useState<VideoStoryboard>(
     () => initialStoryboard || INITIAL_EMPTY_STORYBOARD
@@ -292,14 +310,20 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       : engineMode === 'veo_ai'
         ? veoDurationSeconds
         : durationSeconds;
-  const activeVideoCostTenths = getToolCreditCostTenths('video', {
-    durationSeconds: activeDurationSeconds,
-  });
+  const activeVideoCostTenths =
+    engineMode === 'nexora_cinema'
+      ? 0
+      : getToolCreditCostTenths('video', {
+          durationSeconds: activeDurationSeconds,
+        });
   const activeExtendDuration =
     engineMode === 'luma_ai' ? 5 : engineMode === 'veo_ai' ? 15 : 15;
-  const activeExtendCostTenths = getToolCreditCostTenths('video', {
-    durationSeconds: activeExtendDuration,
-  });
+  const activeExtendCostTenths =
+    engineMode === 'nexora_cinema'
+      ? 0
+      : getToolCreditCostTenths('video', {
+          durationSeconds: activeExtendDuration,
+        });
 
   const getDirectSourceLabel = (src: VideoDirectSource): string => {
     switch (src) {
@@ -412,6 +436,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       filmGrade,
       cinemaBars,
       isSpeaking: isPlayingRef.current && enableVoiceover,
+      showSubtitles,
     });
     engine.syncTimeline(storyboardRef.current, currentTimeRef.current, isPlayingRef.current);
 
@@ -436,8 +461,19 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       filmGrade,
       cinemaBars,
       isSpeaking: isPlaying && enableVoiceover,
+      showSubtitles,
     });
-  }, [cameraOverride, animationIntensity, style, aspectRatio, filmGrade, cinemaBars, isPlaying, enableVoiceover]);
+  }, [
+    cameraOverride,
+    animationIntensity,
+    style,
+    aspectRatio,
+    filmGrade,
+    cinemaBars,
+    isPlaying,
+    enableVoiceover,
+    showSubtitles,
+  ]);
 
   useEffect(() => {
     if (initialStoryboard && initialStoryboard.id) {
@@ -467,8 +503,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const activeFrame = resolveTimelineFrame(storyboard, currentTime);
   const hasRealImagenScenes = storyboard.scenes.some((sc) => Boolean(sc.imageUrl));
   const isCanvasPlaybackActive =
-    engineMode === 'nexora_cinema' ||
-    (engineMode === 'veo_ai' && !veoVideoUrl && hasRealImagenScenes);
+    !nativeVideoUrl &&
+    (engineMode === 'nexora_cinema' ||
+      (engineMode === 'veo_ai' && !veoVideoUrl && hasRealImagenScenes));
 
   useEffect(() => {
     engineRef.current?.resize();
@@ -646,9 +683,17 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         : targetEngine === 'veo_ai'
           ? veoDurationSeconds
           : durationSeconds;
-    const videoCostTenths = getToolCreditCostTenths('video', {
-      durationSeconds: effectiveCostDuration,
+    const videoCostTenths =
+      targetEngine === 'nexora_cinema'
+        ? 0
+        : getToolCreditCostTenths('video', {
+            durationSeconds: effectiveCostDuration,
+          });
+    setNativeVideoUrl((prev) => {
+      if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+      return null;
     });
+    setNativeApiError(null);
     let consumeReceipt: string | null = null;
 
     setIsGenerating(true);
@@ -1125,16 +1170,12 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       return;
     }
 
-    const extendCostTenths = getToolCreditCostTenths('video', { durationSeconds: 15 });
+    const extendCostTenths = 0;
     let imagenExtendReceipt: string | null = null;
     setIsExtending(true);
     setError(null);
     try {
-      if (extendCostTenths > 0) {
-        imagenExtendReceipt = await consumeToolCreditsAndGetReceipt('video', {
-          durationSeconds: 15,
-        });
-      }
+      void extendCostTenths;
       const prevTotal = storyboard.totalDurationSeconds;
       const extendedDraft = extendLocalVideoStoryboard(storyboard, 15, extendPrompt);
       const lastNewScene = extendedDraft.scenes[extendedDraft.scenes.length - 1];
@@ -1196,6 +1237,150 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     }
   };
 
+  const handleGenerateNativeVideo = async () => {
+    const cleanPrompt = topic.trim();
+    if (!cleanPrompt || isGenerating || isNativeGenerating) return;
+    setNativeApiError(null);
+    setError(null);
+    setIsPlaying(false);
+    setIsNativeGenerating(true);
+    setGenPercent(15);
+    setGenStage('Sending prompt to video model...');
+    const startedAt = Date.now();
+    const ticker = window.setInterval(() => {
+      setGenElapsed(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    try {
+      const firstRef = flowMode === 'frames_to_video' ? veoRefs[0] : undefined;
+      const startRes = await fetch('/api/video/generate-native', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: cleanPrompt,
+          aspectRatio: aspectRatio === '9:16' ? '9:16' : '16:9',
+          mode: firstRef ? 'frames_to_video' : 'text_to_video',
+          imageBase64: firstRef?.dataBase64,
+          imageMimeType: firstRef?.mimeType,
+          model: nativeVideoModel,
+        }),
+      });
+      const startData = (await startRes.json().catch(() => ({}))) as {
+        error?: string;
+        requiresPaidVideoAccess?: boolean;
+        operationId?: string;
+        done?: boolean;
+        status?: string;
+        videoBase64?: string;
+        videoUri?: string;
+        mimeType?: string;
+      };
+      if (!startRes.ok) {
+        throw new Error(
+          startData.error ||
+            'A Gemini API key with video model access (billing enabled) is required for native MP4 models.'
+        );
+      }
+      if (startData.done && (startData.videoBase64 || startData.videoUri)) {
+        const nextUrl = startData.videoBase64
+          ? base64VideoToObjectUrl(startData.videoBase64, startData.mimeType || 'video/mp4')
+          : String(startData.videoUri || '');
+        setNativeVideoUrl((prev) => {
+          if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+          return nextUrl;
+        });
+        setActiveMediaModel(nativeVideoModel);
+        setGenPercent(100);
+        setGenStage('Finalizing MP4...');
+        return;
+      }
+      if (!startData.operationId) {
+        throw new Error('Native video API returned no operation ID or video stream.');
+      }
+      let attempts = 0;
+      while (attempts < 36) {
+        attempts += 1;
+        setGenPercent(Math.min(92, 22 + attempts * 2));
+        setGenStage('Rendering motion & physics...');
+        await new Promise((r) => setTimeout(r, 5000));
+        const pollRes = await fetch(
+          `/api/video/generate-native/status?operationId=${encodeURIComponent(startData.operationId)}`
+        );
+        const pollData = (await pollRes.json().catch(() => ({}))) as {
+          done?: boolean;
+          status?: string;
+          videoBase64?: string;
+          videoUri?: string;
+          mimeType?: string;
+          error?: string;
+        };
+        if (!pollRes.ok || pollData.error) {
+          throw new Error(pollData.error || 'Native video generation failed while polling.');
+        }
+        if (pollData.done) {
+          setGenStage('Finalizing MP4...');
+          const nextUrl = pollData.videoBase64
+            ? base64VideoToObjectUrl(pollData.videoBase64, pollData.mimeType || 'video/mp4')
+            : String(pollData.videoUri || '');
+          if (!nextUrl) {
+            throw new Error('Native video model completed with an empty MP4 stream.');
+          }
+          setNativeVideoUrl((prev) => {
+            if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+            return nextUrl;
+          });
+          setActiveMediaModel(nativeVideoModel);
+          setGenPercent(100);
+          return;
+        }
+      }
+      throw new Error('Timed out waiting for native video generation to finish.');
+    } catch (err) {
+      setNativeApiError(
+        err instanceof Error
+          ? err.message
+          : 'A Gemini API key with video model access is required for native MP4 models.'
+      );
+      setGenPercent(0);
+      setGenStage('');
+    } finally {
+      window.clearInterval(ticker);
+      setIsNativeGenerating(false);
+    }
+  };
+
+  const handleRegenerateScene = async (scene: VideoScene) => {
+    if (isGenerating || regeneratingSceneId) return;
+    setRegeneratingSceneId(scene.id);
+    setError(null);
+    try {
+      const imgResp = await generateVideoSceneImages({
+        aspectRatio: storyboard.aspectRatio,
+        style: storyboard.style,
+        videoType: storyboard.videoType,
+        scenes: [
+          {
+            id: scene.id,
+            title: scene.title,
+            prompt:
+              `${scene.imagePrompt || `${scene.title}. ${scene.narration}`}, alternate dramatic angle, seed ${Date.now() % 997}`,
+          },
+        ],
+      });
+      const newUrl = imgResp.images?.[0]?.imageUrl;
+      if (!newUrl) throw new Error('Failed to regenerate scene frame.');
+      setStoryboard((prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((sc) =>
+          sc.id === scene.id ? { ...sc, imageUrl: newUrl } : sc
+        ),
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to regenerate scene.');
+    } finally {
+      setRegeneratingSceneId(null);
+    }
+  };
+
   const handleExportWebM = async () => {
     const engine = engineRef.current;
     if (!engine || typeof MediaRecorder === 'undefined') {
@@ -1228,6 +1413,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       filmGrade,
       cinemaBars,
       isSpeaking: enableVoiceover,
+      showSubtitles,
     });
 
     const canvasStream = exportCanvas.captureStream(fps);
@@ -1326,11 +1512,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               AI Video Studio
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Direct Meta AI, YT AI, Google Vids &amp; ZSky AI video studio ·{' '}
-              <span className="font-semibold text-amber-600 dark:text-amber-400">
-                {isAccountUnlimited
-                  ? 'Unlimited (0 Cr)'
-                  : `${formatCredits(getToolCreditCostTenths('video', { durationSeconds: 30 }))} Credits / 30s`}
+              100% Free Flow-style AI Cinema with smooth motion, ambient audio &amp; Scenebuilder ·{' '}
+              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                Free · 0 Credits · Unlimited
               </span>
             </p>
           </div>
@@ -1374,14 +1558,32 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             {/* AI Media Engine Switcher */}
             <div>
               <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
-                <span>AI Media Engine</span>
-                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300 tabular-nums">
-                  {isAccountUnlimited
-                    ? 'Unlimited · 0 Cr'
-                    : `${formatCredits(activeVideoCostTenths)} Cr · ${activeDurationSeconds}s`}
+                <span>Video Engine</span>
+                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300 tabular-nums">
+                  {engineMode === 'nexora_cinema'
+                    ? 'FREE · 0 Cr'
+                    : isAccountUnlimited
+                      ? 'Unlimited · 0 Cr'
+                      : `${formatCredits(activeVideoCostTenths)} Cr · ${activeDurationSeconds}s`}
                 </span>
               </div>
               <div className="mt-1.5 grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEngineMode('nexora_cinema');
+                    setNativeApiError(null);
+                    setIsPlaying(false);
+                  }}
+                  className={`flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10px] xl:text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    engineMode === 'nexora_cinema'
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
+                  }`}
+                >
+                  <Clapperboard className="h-3 w-3 shrink-0" />
+                  <span className="truncate">Free Cinema</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1395,7 +1597,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   }`}
                 >
                   <Wand2 className="h-3 w-3 shrink-0" />
-                  <span className="truncate">Direct AI (4)</span>
+                  <span className="truncate">Veo / Omni</span>
                 </button>
                 <button
                   type="button"
@@ -1412,34 +1614,36 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   <Sparkles className="h-3 w-3 shrink-0" />
                   <span className="truncate">Luma Ray-2</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEngineMode('nexora_cinema');
-                    if (videoType === 'shorts') {
-                      setAspectRatio('9:16');
-                      setCinemaBars(false);
-                    } else if (videoType === 'presentation_slideshow') {
-                      setAspectRatio('16:9');
-                      setCinemaBars(false);
-                    }
-                  }}
-                  className={`flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10px] xl:text-[11px] font-medium transition-colors whitespace-nowrap ${
-                    engineMode === 'nexora_cinema'
-                      ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
-                  }`}
-                >
-                  <Clapperboard className="h-3 w-3 shrink-0" />
-                  <span className="truncate">Shorts/Slides</span>
-                </button>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-1" role="group" aria-label="Flow creation mode">
+                {(
+                  [
+                    { id: 'text_to_video', label: 'Text-to-Video' },
+                    { id: 'frames_to_video', label: 'Frames-to-Video' },
+                    { id: 'scenebuilder', label: 'Scenebuilder' },
+                  ] as const
+                ).map((fm) => (
+                  <button
+                    key={fm.id}
+                    type="button"
+                    aria-pressed={flowMode === fm.id}
+                    onClick={() => setFlowMode(fm.id)}
+                    className={`rounded-lg border px-1.5 py-1 text-[10px] font-medium transition-colors whitespace-nowrap ${
+                      flowMode === fm.id
+                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                        : 'border-slate-200 text-slate-500 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    {fm.label}
+                  </button>
+                ))}
               </div>
               <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                 {engineMode === 'luma_ai'
-                  ? 'Generates native MP4 video streams via Luma Dream Machine Ray-2.'
+                  ? 'Streams native MP4 clips via Luma Dream Machine Ray-2.'
                   : engineMode === 'veo_ai'
-                    ? 'Meta AI, YT AI, Google Vids & ZSky AI directly connected inside NEXORA with zero external links.'
-                    : 'Gemini Flash Image (plus Pollinations Flux / Vector Studio) paired with script, voiceover & Ken Burns motion.'}
+                    ? 'Calls real Gemini Omni / Veo video API with async polling (billing-enabled key required).'
+                    : 'Generates 4 AI keyframes, smooth 60fps cubic-bezier camera motion, ambient audio & voiceover — 0 credits.'}
               </p>
             </div>
 
@@ -1676,9 +1880,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                 <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                   {DURATION_OPTIONS.map((opt) => {
                     const selected = durationSeconds === opt.seconds;
-                    const crLabel = isAccountUnlimited
-                      ? '0 Cr'
-                      : `${formatCredits(getToolCreditCostTenths('video', { durationSeconds: opt.seconds }))} Cr`;
+                    const crLabel = '0 Cr';
                     return (
                       <button
                         key={opt.seconds}
@@ -1687,7 +1889,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                         onClick={() => setDurationSeconds(opt.seconds)}
                         className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
                           selected
-                            ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
+                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                             : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
                         }`}
                       >
@@ -1887,6 +2089,24 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                         {enableMusicAndSfx ? 'On' : 'Off'}
                       </button>
                     </div>
+                    <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
+                      <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Movie Subtitles (CC)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowSubtitles((v) => !v)}
+                        aria-label="Toggle movie subtitles"
+                        aria-pressed={showSubtitles}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                          showSubtitles
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {showSubtitles ? 'On' : 'Off'}
+                      </button>
+                    </div>
                   </div>
                 </>
               )}
@@ -1931,9 +2151,55 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               </div>
             )}
 
+            {nativeApiError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-200"
+              >
+                <p className="font-semibold">Native Video Model Access Required</p>
+                <p className="mt-1">{nativeApiError}</p>
+              </div>
+            )}
+
+            {flowMode === 'frames_to_video' && engineMode === 'nexora_cinema' && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                    Starting Frame ({veoRefs.length}/1)
+                  </span>
+                  <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-700 hover:bg-cyan-500/20 dark:text-cyan-300">
+                    <ImagePlus className="h-3 w-3" />
+                    <span>Upload Image</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(ev) => {
+                        void handleVeoRefUpload(ev.target.files);
+                        ev.currentTarget.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+                {veoRefs[0] && (
+                  <div className="mt-2 relative h-14 w-24 overflow-hidden rounded-lg border border-slate-300 dark:border-slate-700">
+                    <img src={veoRefs[0].previewUrl} alt={veoRefs[0].name} className="h-full w-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setVeoRefs([])}
+                      aria-label="Remove starting frame"
+                      className="absolute top-0.5 right-0.5 rounded bg-black/70 p-0.5 text-white"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={!topic.trim() || isGenerating}
+              disabled={!topic.trim() || isGenerating || isNativeGenerating}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition-opacity hover:opacity-95 disabled:opacity-45"
             >
               {isGenerating ? (
@@ -1946,18 +2212,55 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   <Film className="h-4 w-4" />
                   <span>
                     {engineMode === 'nexora_cinema'
-                      ? `Generate AI ${videoType === 'presentation_slideshow' ? 'Deck' : 'Short'}`
+                      ? 'Generate Free AI Movie · 0 Cr'
                       : engineMode === 'veo_ai'
                         ? `Generate ${metaYtSource === 'auto' ? 'Direct AI' : getDirectSourceLabel(metaYtSource)} Video`
-                        : `Generate MP4 Video`}{' '}
-                    ·{' '}
-                    {isAccountUnlimited
-                      ? 'Unlimited (0 Cr)'
-                      : `${formatCredits(activeVideoCostTenths)} Cr (${activeDurationSeconds}s)`}
+                        : `Generate MP4 Video · ${isAccountUnlimited ? 'Unlimited (0 Cr)' : `${formatCredits(activeVideoCostTenths)} Cr`}`}
                   </span>
                 </>
               )}
             </button>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  Real Video API (Optional)
+                </span>
+                <select
+                  aria-label="Native video API model"
+                  value={nativeVideoModel}
+                  onChange={(e) =>
+                    setNativeVideoModel(
+                      e.target.value === 'veo-3.1-generate-001'
+                        ? 'veo-3.1-generate-001'
+                        : 'gemini-omni-1.2-flash'
+                    )
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[10px] text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                >
+                  <option value="gemini-omni-1.2-flash">Gemini Omni 1.2 Flash</option>
+                  <option value="veo-3.1-generate-001">Veo 3.1 Generate</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                disabled={!topic.trim() || isGenerating || isNativeGenerating}
+                onClick={handleGenerateNativeVideo}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-500/20 disabled:opacity-45 dark:text-cyan-300"
+              >
+                {isNativeGenerating ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>{genStage || 'Rendering MP4...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Wand2 className="h-3.5 w-3.5" />
+                    <span>Real Video API (Veo / Omni)</span>
+                  </>
+                )}
+              </button>
+            </div>
           </form>
 
           {/* Player & Timeline */}
@@ -1982,7 +2285,18 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     }`}
                   />
 
-                  {engineMode !== 'nexora_cinema' && veoVideoUrl && (
+                  {nativeVideoUrl && (
+                    <video
+                      src={nativeVideoUrl}
+                      controls
+                      autoPlay
+                      loop
+                      playsInline
+                      className="h-full w-full bg-black object-contain"
+                    />
+                  )}
+
+                  {!nativeVideoUrl && engineMode !== 'nexora_cinema' && veoVideoUrl && (
                     <video
                       src={veoVideoUrl}
                       controls
@@ -1993,14 +2307,14 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     />
                   )}
 
-                  {engineMode !== 'nexora_cinema' && !veoVideoUrl && !isCanvasPlaybackActive && !isGenerating && (
+                  {!nativeVideoUrl && engineMode !== 'nexora_cinema' && !veoVideoUrl && !isCanvasPlaybackActive && !isGenerating && (
                     <div className="flex h-full w-full flex-col items-center justify-center bg-[radial-gradient(circle_at_top,#162038_0%,#050812_70%)] p-6 text-center">
                       <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-[11px] font-medium text-cyan-200">
                         <Wand2 className="h-3.5 w-3.5" />
                         <span>
                           {engineMode === 'luma_ai'
                             ? 'Luma Dream Machine Ray-2'
-                            : 'Meta AI · YT AI · Google Vids · ZSky AI'}
+                            : 'Gemini Omni · Veo 3.1 Video API'}
                         </span>
                       </div>
                       <h2 className="font-display text-lg font-semibold text-white">
@@ -2040,15 +2354,16 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   )}
 
                   {isCanvasPlaybackActive &&
+                    showSubtitles &&
                     activeFrame &&
                     activeEngineType !== 'shorts' &&
                     activeEngineType !== 'presentation_slideshow' &&
                     !isGenerating && (
                       <>
-                        {(activeFrame.scene.subtitle || activeFrame.scene.narration) && (
+                        {activeFrame.scene.subtitle && (
                           <div className="pointer-events-none absolute left-3 right-3 bottom-2.5 flex justify-center">
-                            <p className="max-w-2xl rounded-lg bg-black/55 px-3 py-1 text-center text-[11px] sm:text-sm font-medium text-white backdrop-blur-sm line-clamp-2">
-                              {activeFrame.scene.subtitle || activeFrame.scene.narration}
+                            <p className="max-w-2xl rounded-lg bg-black/55 px-3 py-1 text-center text-[11px] sm:text-sm font-medium text-white line-clamp-2">
+                              {activeFrame.scene.subtitle}
                             </p>
                           </div>
                         )}
@@ -2158,6 +2473,20 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                       >
                         <Music className="h-3.5 w-3.5" />
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowSubtitles((v) => !v)}
+                        aria-label="Toggle movie subtitles"
+                        aria-pressed={showSubtitles}
+                        title="Subtitles (CC)"
+                        className={`rounded-xl border p-2 ${
+                          showSubtitles
+                            ? 'border-slate-700 text-cyan-300 hover:bg-slate-800'
+                            : 'border-slate-800 text-slate-500 hover:bg-slate-800'
+                        }`}
+                      >
+                        <Subtitles className="h-3.5 w-3.5" />
+                      </button>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -2245,14 +2574,16 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                       <span>
                         {engineMode === 'luma_ai'
                           ? `Extend Clip (+5s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`
-                          : `Add AI Scene (+15s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`}
+                          : engineMode === 'nexora_cinema'
+                            ? '+ Extend Scene (0 Cr)'
+                            : `Add AI Scene (+15s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`}
                       </span>
                     </button>
                   </div>
-                  {(engineMode === 'veo_ai' || engineMode === 'luma_ai') && veoVideoUrl && (
+                  {(nativeVideoUrl || ((engineMode === 'veo_ai' || engineMode === 'luma_ai') && veoVideoUrl)) && (
                     <a
-                      href={veoVideoUrl}
-                      download={`nexora-${engineMode === 'luma_ai' ? 'luma-ray2' : 'meta-yt'}-${Date.now()}.mp4`}
+                      href={nativeVideoUrl || veoVideoUrl || '#'}
+                      download={`nexora-${nativeVideoUrl ? nativeVideoModel : engineMode === 'luma_ai' ? 'luma-ray2' : 'video'}-${Date.now()}.mp4`}
                       className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
                     >
                       <Download className="h-3 w-3" />
@@ -2279,40 +2610,98 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                       .slice(0, idx)
                       .reduce((sum, s) => sum + s.durationSeconds, 0);
                     const isCurrent = activeFrame?.sceneIndex === idx;
+                    const isRegen = regeneratingSceneId === scene.id;
                     return (
-                      <button
+                      <div
                         key={scene.id}
-                        type="button"
-                        onClick={() => {
-                          setCurrentTime(startOffset + 0.1);
-                        }}
-                        className={`flex gap-3 rounded-xl border p-3 text-left transition-colors ${
+                        className={`flex flex-col gap-2 rounded-xl border p-3 transition-colors ${
                           isCurrent
                             ? 'border-indigo-500 bg-indigo-500/10'
                             : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60'
                         }`}
                       >
-                        {scene.imageUrl && (
-                          <img
-                            src={scene.imageUrl}
-                            alt={scene.title}
-                            className="h-14 w-20 shrink-0 rounded-lg object-cover border border-slate-700/40"
-                          />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              {scene.title}
-                            </span>
-                            <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                              {scene.durationSeconds}s
-                            </span>
+                        <button
+                          type="button"
+                          onClick={() => setCurrentTime(startOffset + 0.1)}
+                          className="flex gap-3 text-left"
+                        >
+                          {scene.imageUrl && (
+                            <img
+                              src={scene.imageUrl}
+                              alt={scene.title}
+                              className="h-14 w-20 shrink-0 rounded-lg object-cover border border-slate-700/40"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {idx + 1}. {scene.title}
+                              </span>
+                              <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                                {scene.durationSeconds}s
+                              </span>
+                            </div>
+                            <p className="mt-1 line-clamp-2 text-xs text-slate-600 dark:text-slate-400">
+                              {scene.narration}
+                            </p>
                           </div>
-                          <p className="mt-1 line-clamp-2 text-xs text-slate-600 dark:text-slate-400">
-                            {scene.narration}
-                          </p>
+                        </button>
+                        <div className="flex items-center justify-end gap-1 border-t border-slate-200/70 pt-2 dark:border-slate-800/80">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() =>
+                              setStoryboard((prev) => ({
+                                ...prev,
+                                scenes: reorderVideoScene(prev.scenes, idx, idx - 1),
+                              }))
+                            }
+                            title="Move left"
+                            aria-label={`Move scene ${idx + 1} left`}
+                            className="rounded-md border border-slate-200 p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            <ArrowLeft className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === storyboard.scenes.length - 1}
+                            onClick={() =>
+                              setStoryboard((prev) => ({
+                                ...prev,
+                                scenes: reorderVideoScene(prev.scenes, idx, idx + 1),
+                              }))
+                            }
+                            title="Move right"
+                            aria-label={`Move scene ${idx + 1} right`}
+                            className="rounded-md border border-slate-200 p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isRegen || isGenerating}
+                            onClick={() => void handleRegenerateScene(scene)}
+                            title="Regenerate scene image"
+                            aria-label={`Regenerate scene ${idx + 1}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-700 hover:bg-cyan-500/20 disabled:opacity-40 dark:text-cyan-300"
+                          >
+                            <RefreshCw className={`h-3 w-3 ${isRegen ? 'animate-spin' : ''}`} />
+                            <span>Regen</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={storyboard.scenes.length <= 1}
+                            onClick={() =>
+                              setStoryboard((prev) => deleteVideoScene(prev, scene.id))
+                            }
+                            title="Delete scene"
+                            aria-label={`Delete scene ${idx + 1}`}
+                            className="rounded-md border border-red-500/30 p-1 text-red-600 hover:bg-red-500/10 disabled:opacity-35 dark:text-red-400"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>

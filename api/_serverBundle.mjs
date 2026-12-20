@@ -1679,33 +1679,56 @@ export function createWorldEnvironment({
     return t * t * (3 - 2 * t);
   }
 
-  // Smooth contoured terrain heightmap (keeps plazas/roads/track/stadium flat while surrounding worlds flow into realistic hills)
+  // Seeded multi-octave value noise (fBm) for unique hills, ridges, and valleys per prompt
+  function terrainHash2(ix, iz) {
+    const n = Math.sin(ix * 127.1 + iz * 311.7 + racePhase * 19.37) * 43758.5453123;
+    return n - Math.floor(n);
+  }
+  function valueNoise2D(x, z) {
+    const ix = Math.floor(x);
+    const iz = Math.floor(z);
+    const fx = x - ix;
+    const fz = z - iz;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uz = fz * fz * (3 - 2 * fz);
+    const a = terrainHash2(ix, iz);
+    const b = terrainHash2(ix + 1, iz);
+    const c = terrainHash2(ix, iz + 1);
+    const d = terrainHash2(ix + 1, iz + 1);
+    return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+  }
+  function fbmTerrain(x, z) {
+    return (
+      (valueNoise2D(x * 0.025, z * 0.025) - 0.5) * 8.5 +
+      (valueNoise2D(x * 0.06, z * 0.06) - 0.5) * 3.4 +
+      (valueNoise2D(x * 0.13, z * 0.13) - 0.5) * 1.25
+    );
+  }
+
+  // Smooth contoured terrain heightmap (keeps plazas/roads/track/stadium flat while surrounding worlds flow into unique hills)
   function groundHeightAt(x, z) {
     if (isParkour) return -7.2;
     if (isVoxel || isBoatTheme || CFG.worldBiome === 'stadium') return 0;
     const dist = Math.hypot(x, z);
-    const wave =
-      Math.sin(x * 0.038 + racePhase * 0.4) * Math.cos(z * 0.036) * 2.4 +
-      Math.sin(x * 0.082 + z * 0.065) * 1.15 +
-      Math.cos(z * 0.022 - x * 0.019) * 3.1;
+    const wave = fbmTerrain(x, z);
 
     if (isGtaCity) {
       const innerFlat = smoothstep(76, 102, Math.max(Math.abs(x), Math.abs(z)));
-      return innerFlat * (4.0 + Math.abs(wave) * 1.9);
+      return innerFlat * (4.2 + Math.abs(wave) * 1.7);
     }
     if (CFG.category === 'racing') {
       const rx = roadCenterX(z);
       const roadMargin = smoothstep(14.5, 30, Math.abs(x - rx));
-      return roadMargin * (2.2 + Math.abs(wave) * 1.6);
+      return roadMargin * (2.2 + Math.abs(wave) * 1.5);
     }
     if (isMaze || isHorror) {
       const manorMargin = smoothstep(26, 46, Math.max(Math.abs(x), Math.abs(z)));
-      return manorMargin * (1.8 + Math.abs(wave) * 1.3);
+      return manorMargin * (1.8 + Math.abs(wave) * 1.25);
     }
     // Natural open survival / fantasy / desert / coastal / space worlds
     const centerClear = smoothstep(12, 34, dist);
-    const outerRidge = smoothstep(66, 118, dist) * 11.5;
-    return Math.max(0, centerClear * (1.6 + wave * 0.72) + outerRidge);
+    const outerRidge = smoothstep(64, 118, dist) * 12.5;
+    return Math.max(0, centerClear * (1.8 + wave * 0.95) + outerRidge);
   }
 
   // Equirectangular Sky Dome with Rayleigh Horizon Gradient, Sun Halo, & Volumetric Layered Clouds
@@ -12126,16 +12149,101 @@ function buildEngineWebPreviewHtml(params) {
     groundTex.repeat.set(22, 22);
     groundTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
+    const bumpCanvas = document.createElement('canvas');
+    bumpCanvas.width = 256;
+    bumpCanvas.height = 256;
+    const bCtx = bumpCanvas.getContext('2d');
+    if (bCtx) {
+      bCtx.fillStyle = '#808080';
+      bCtx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 2400; i++) {
+        const bx = (i * 53) % 256;
+        const by = (i * 97) % 256;
+        const v = 90 + ((i * 29) % 85);
+        bCtx.fillStyle = \`rgb(\${v},\${v},\${v})\`;
+        bCtx.fillRect(bx, by, 2 + (i % 3), 2 + ((i + 1) % 3));
+      }
+    }
+    const groundBump = new THREE.CanvasTexture(bumpCanvas);
+    groundBump.wrapS = THREE.RepeatWrapping;
+    groundBump.wrapT = THREE.RepeatWrapping;
+    groundBump.repeat.set(22, 22);
+
     const groundMat = new THREE.MeshStandardMaterial({
       map: groundTex,
-      roughness: CFG.biome === 'ocean' ? 0.32 : 0.9,
-      metalness: CFG.biome === 'city' ? 0.12 : 0.03,
-      envMapIntensity: 0.22,
+      bumpMap: groundBump,
+      bumpScale: CFG.biome === 'city' || CFG.biome === 'parkour' ? 0.04 : 0.14,
+      roughness: CFG.biome === 'ocean' ? 0.28 : 0.86,
+      metalness: CFG.biome === 'city' ? 0.18 : 0.04,
+      envMapIntensity: 0.35,
     });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(240, 240, 24, 24), groundMat);
+    const groundGeo = new THREE.PlaneGeometry(240, 240, 36, 36);
+    if (CFG.biome === 'mountain' || CFG.biome === 'desert' || CFG.biome === 'forest') {
+      const gPos = groundGeo.attributes.position;
+      for (let i = 0; i < gPos.count; i++) {
+        const gx = gPos.getX(i);
+        const gy = gPos.getY(i);
+        const dist = Math.hypot(gx, gy);
+        if (dist > 34) {
+          const factor = Math.min(1, (dist - 34) / 38);
+          const ridge = Math.sin(gx * 0.07) * Math.cos(gy * 0.07) * 4.5 + Math.sin(gx * 0.03 + gy * 0.04) * 3.0;
+          gPos.setZ(i, Math.max(0, ridge * factor));
+        }
+      }
+      groundGeo.computeVertexNormals();
+    }
+    const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
+
+    // Reusable soft radial contact shadow disc texture (grounds hero & props cleanly)
+    const shadowDiscTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const cx = c.getContext('2d');
+      if (cx) {
+        const rg = cx.createRadialGradient(64, 64, 8, 64, 64, 60);
+        rg.addColorStop(0, 'rgba(0,0,0,0.62)');
+        rg.addColorStop(0.55, 'rgba(0,0,0,0.24)');
+        rg.addColorStop(1, 'rgba(0,0,0,0)');
+        cx.fillStyle = rg;
+        cx.fillRect(0, 0, 128, 128);
+      }
+      return new THREE.CanvasTexture(c);
+    })();
+    function addContactShadow(parent, radius = 1.6) {
+      const disc = new THREE.Mesh(
+        new THREE.PlaneGeometry(radius * 2, radius * 2),
+        new THREE.MeshBasicMaterial({ map: shadowDiscTex, transparent: true, depthWrite: false })
+      );
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.y = 0.025;
+      parent.add(disc);
+      return disc;
+    }
+
+    // Soft-glow atmospheric particle field (motes / embers / stars / snow)
+    const ptCount = isSoftwareGl ? 140 : 420;
+    const ptArr = new Float32Array(ptCount * 3);
+    for (let i = 0; i < ptCount; i++) {
+      ptArr[i * 3] = (Math.random() - 0.5) * 90;
+      ptArr[i * 3 + 1] = 0.8 + Math.random() * 24;
+      ptArr[i * 3 + 2] = (Math.random() - 0.5) * 90;
+    }
+    const ptGeo = new THREE.BufferGeometry();
+    ptGeo.setAttribute('position', new THREE.BufferAttribute(ptArr, 3));
+    const ptMat = new THREE.PointsMaterial({
+      color: CFG.biome === 'mountain' ? '#f8fafc' : CFG.accentColor,
+      size: CFG.biome === 'space' ? 0.28 : 0.22,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const ambientParticles = new THREE.Points(ptGeo, ptMat);
+    scene.add(ambientParticles);
 
     if (CFG.biome === 'ocean') {
       const waterMat = new THREE.MeshPhysicalMaterial({
@@ -12170,86 +12278,146 @@ function buildEngineWebPreviewHtml(params) {
       });
 
       if (CFG.heroType === 'car') {
-        const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.52, 3.6), bodyMat);
-        chassis.position.y = 0.52;
-        chassis.castShadow = true;
-        group.add(chassis);
+        const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.36, 3.88), bodyMat);
+        lowerBody.position.y = 0.44;
+        lowerBody.castShadow = true;
+        group.add(lowerBody);
+
+        const noseWedge = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.24, 1.35), bodyMat);
+        noseWedge.position.set(0, 0.52, -1.35);
+        noseWedge.rotation.x = 0.14;
+        noseWedge.castShadow = true;
+        group.add(noseWedge);
+
+        const rearDeck = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.34, 1.2), bodyMat);
+        rearDeck.position.set(0, 0.64, 1.32);
+        rearDeck.castShadow = true;
+        group.add(rearDeck);
 
         const cabin = new THREE.Mesh(
-          new THREE.BoxGeometry(1.38, 0.48, 1.75),
-          new THREE.MeshPhysicalMaterial({ color: '#0f172a', roughness: 0.08, metalness: 0.2, clearcoat: 1.0 })
+          new THREE.BoxGeometry(1.42, 0.46, 1.8),
+          new THREE.MeshPhysicalMaterial({ color: '#07111f', roughness: 0.05, metalness: 0.35, clearcoat: 1.0 })
         );
-        cabin.position.set(0, 0.96, -0.15);
+        cabin.position.set(0, 0.94, -0.1);
         cabin.castShadow = true;
         group.add(cabin);
 
-        const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.08, 0.38), trimMat);
-        spoiler.position.set(0, 1.02, 1.62);
-        group.add(spoiler);
+        const wingBlade = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.07, 0.42), trimMat);
+        wingBlade.position.set(0, 1.12, 1.72);
+        const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.26), trimMat);
+        wingL.position.set(-0.62, 0.94, 1.66);
+        const wingR = wingL.clone();
+        wingR.position.x = 0.62;
+        group.add(wingBlade, wingL, wingR);
 
-        const headL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.08), glowMat);
-        headL.position.set(-0.54, 0.56, -1.8);
+        const headL = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.08), glowMat);
+        headL.position.set(-0.56, 0.5, -1.96);
         const headR = headL.clone();
-        headR.position.x = 0.54;
-        group.add(headL, headR);
+        headR.position.x = 0.56;
+        const tailBar = new THREE.Mesh(
+          new THREE.BoxGeometry(1.56, 0.1, 0.08),
+          new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 2.2 })
+        );
+        tailBar.position.set(0, 0.68, 1.94);
+        group.add(headL, headR, tailBar);
 
-        const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 20);
+        const exhaustMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.8 });
+        [-0.36, 0.36].forEach((ex) => {
+          const exTip = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.24, 12), trimMat);
+          exTip.rotation.x = Math.PI / 2;
+          exTip.position.set(ex, 0.34, 1.98);
+          const exGlow = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.42, 10), exhaustMat);
+          exGlow.rotation.x = Math.PI / 2;
+          exGlow.position.set(ex, 0.34, 2.22);
+          exGlow.name = 'exhaustGlow';
+          group.add(exTip, exGlow);
+        });
+
+        const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.28, 22);
         wheelGeo.rotateZ(Math.PI / 2);
-        const wheelMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.85, metalness: 0.15 });
+        const rimGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.3, 12);
+        rimGeo.rotateZ(Math.PI / 2);
+        const wheelMat = new THREE.MeshStandardMaterial({ color: '#090d16', roughness: 0.85, metalness: 0.2 });
+        const rimMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.22, metalness: 0.9 });
         [
-          [-0.92, 0.36, -1.1],
-          [0.92, 0.36, -1.1],
-          [-0.92, 0.36, 1.1],
-          [0.92, 0.36, 1.1],
+          [-0.98, 0.38, -1.2],
+          [0.98, 0.38, -1.2],
+          [-0.98, 0.38, 1.2],
+          [0.98, 0.38, 1.2],
         ].forEach(([wx, wy, wz]) => {
           const w = new THREE.Mesh(wheelGeo, wheelMat);
+          const rim = new THREE.Mesh(rimGeo, rimMat);
           w.position.set(wx, wy, wz);
+          rim.position.set(wx, wy, wz);
           w.castShadow = true;
-          group.add(w);
+          group.add(w, rim);
         });
+        addContactShadow(group, 2.25);
       } else {
-        const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.72, 8, 16), bodyMat);
-        torso.position.y = 1.25;
+        const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.26, 0.4), trimMat);
+        pelvis.position.y = 0.92;
+        const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.33, 0.72, 16), bodyMat);
+        torso.position.y = 1.38;
         torso.castShadow = true;
-        group.add(torso);
+        group.add(pelvis, torso);
 
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), trimMat);
-        head.position.y = 2.02;
+        const pauldronGeo = new THREE.SphereGeometry(0.24, 16, 12);
+        const pL = new THREE.Mesh(pauldronGeo, trimMat);
+        pL.scale.set(1.1, 0.75, 1.0);
+        pL.position.set(-0.52, 1.66, 0);
+        const pR = pL.clone();
+        pR.position.x = 0.52;
+        group.add(pL, pR);
+
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.31, 22, 18), trimMat);
+        head.position.y = 2.04;
         head.castShadow = true;
         group.add(head);
 
-        const visor = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.24), glowMat);
-        visor.position.set(0, 2.04, -0.24);
+        const visor = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.26), glowMat);
+        visor.position.set(0, 2.06, -0.21);
         group.add(visor);
 
-        const pack = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.62, 0.32), trimMat);
-        pack.position.set(0, 1.32, 0.42);
+        const pack = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.68, 0.28), trimMat);
+        pack.position.set(0, 1.4, 0.36);
         group.add(pack);
 
-        const legGeo = new THREE.CapsuleGeometry(0.15, 0.55, 6, 12);
+        const legGeo = new THREE.CapsuleGeometry(0.145, 0.56, 6, 12);
         const leftLeg = new THREE.Mesh(legGeo, trimMat);
-        leftLeg.position.set(-0.22, 0.48, 0);
+        leftLeg.position.set(-0.21, 0.48, 0);
         leftLeg.name = 'leftLeg';
         const rightLeg = new THREE.Mesh(legGeo, trimMat);
-        rightLeg.position.set(0.22, 0.48, 0);
+        rightLeg.position.set(0.21, 0.48, 0);
         rightLeg.name = 'rightLeg';
         group.add(leftLeg, rightLeg);
 
-        const armGeo = new THREE.CapsuleGeometry(0.12, 0.5, 6, 12);
+        const armGeo = new THREE.CapsuleGeometry(0.115, 0.52, 6, 12);
         const leftArm = new THREE.Mesh(armGeo, bodyMat);
-        leftArm.position.set(-0.58, 1.35, 0);
+        leftArm.position.set(-0.58, 1.32, 0);
         leftArm.name = 'leftArm';
         const rightArm = new THREE.Mesh(armGeo, bodyMat);
-        rightArm.position.set(0.58, 1.35, 0);
+        rightArm.position.set(0.58, 1.32, 0);
         rightArm.name = 'rightArm';
         group.add(leftArm, rightArm);
 
         if (CFG.heroType === 'knight') {
-          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, 0.14), glowMat);
-          blade.position.set(0.68, 1.45, -0.45);
+          const crest = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.52), glowMat);
+          crest.position.set(0, 2.34, 0.02);
+          const cape = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.76, 1.35),
+            new THREE.MeshStandardMaterial({ color: CFG.primaryColor, roughness: 0.78, side: THREE.DoubleSide })
+          );
+          cape.position.set(0, 1.12, 0.46);
+          cape.rotation.x = 0.22;
+          const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.28, 0.1, 6), trimMat);
+          shield.rotation.x = Math.PI / 2;
+          shield.position.set(-0.68, 1.25, -0.25);
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.35, 0.13), glowMat);
+          blade.position.set(0.7, 1.48, -0.5);
           blade.rotation.x = Math.PI / 4;
-          group.add(blade);
+          group.add(crest, cape, shield, blade);
         }
+        addContactShadow(group, 1.1);
       }
       return group;
     }
@@ -12275,48 +12443,76 @@ function buildEngineWebPreviewHtml(params) {
       const kind = CFG.propKinds[idx % CFG.propKinds.length];
       if (kind === 'tree') {
         const trunk = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.24, 0.38, 2.4, 12),
-          new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.88 })
+          new THREE.CylinderGeometry(0.18, 0.4, 3.0, 12),
+          new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.92 })
         );
-        trunk.position.y = 1.2;
-        const crown = new THREE.Mesh(
-          new THREE.ConeGeometry(1.55, 3.1, 14),
-          new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.72 })
-        );
-        crown.position.y = 3.2;
-        crown.castShadow = true;
-        g.add(trunk, crown);
+        trunk.position.y = 1.5;
+        trunk.castShadow = true;
+        const cMat1 = new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.78 });
+        const cMat2 = new THREE.MeshStandardMaterial({ color: '#166534', roughness: 0.72 });
+        const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, 2.5, 10), cMat1);
+        c1.position.y = 2.9;
+        c1.castShadow = true;
+        const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.58, 2.2, 10), cMat2);
+        c2.position.y = 4.25;
+        c2.castShadow = true;
+        const c3 = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.7, 10), cMat2);
+        c3.position.y = 5.45;
+        g.add(trunk, c1, c2, c3);
+        addContactShadow(g, 2.2);
       } else if (kind === 'arch') {
-        const leftP = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 3.8, 12), obstacleMat);
-        leftP.position.set(-1.6, 1.9, 0);
+        const baseL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.55, 1.1), obstacleMat);
+        baseL.position.set(-1.9, 0.275, 0);
+        const baseR = baseL.clone();
+        baseR.position.x = 1.9;
+        const leftP = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.4, 4.1, 14), obstacleMat);
+        leftP.position.set(-1.9, 2.55, 0);
+        leftP.castShadow = true;
         const rightP = leftP.clone();
-        rightP.position.x = 1.6;
-        const topBeam = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.55, 0.75), crystalMat);
-        topBeam.position.set(0, 3.9, 0);
-        g.add(leftP, rightP, topBeam);
+        rightP.position.x = 1.9;
+        const topBeam = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.58, 0.92), obstacleMat);
+        topBeam.position.set(0, 4.65, 0);
+        const neonStrip = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.14, 0.98), crystalMat);
+        neonStrip.position.set(0, 4.65, 0);
+        g.add(baseL, baseR, leftP, rightP, topBeam, neonStrip);
       } else if (kind === 'tower') {
-        const h = 4 + (idx % 4) * 2.2;
-        const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, h, 2.6), obstacleMat);
+        const h = 6 + (idx % 4) * 3.2;
+        const podium = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.2, 3.4), obstacleMat);
+        podium.position.y = 0.6;
+        const base = new THREE.Mesh(new THREE.BoxGeometry(2.75, h, 2.75), obstacleMat);
         base.position.y = h / 2;
         base.castShadow = true;
-        const band = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.28, 2.72), crystalMat);
-        band.position.y = h - 0.6;
-        g.add(base, band);
+        const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.42, 2.4, 8), crystalMat);
+        spire.position.y = h + 1.2;
+        g.add(podium, base, spire);
+        for (let wy = 2.0; wy < h - 0.8; wy += 1.65) {
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(2.83, 0.22, 2.83), crystalMat);
+          strip.position.y = wy;
+          g.add(strip);
+        }
+        addContactShadow(g, 2.8);
       } else if (kind === 'ramp') {
-        const deck = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.45, 5.2), obstacleMat);
-        deck.position.y = 0.8;
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.46, 5.6), obstacleMat);
+        deck.position.y = 0.85;
         deck.rotation.x = -0.22;
-        const trim = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.14, 5.25), crystalMat);
-        trim.position.y = 1.02;
-        trim.rotation.x = -0.22;
-        g.add(deck, trim);
+        const trimL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.28, 5.65), crystalMat);
+        trimL.position.set(-1.75, 1.04, 0);
+        trimL.rotation.x = -0.22;
+        const trimR = trimL.clone();
+        trimR.position.x = 1.75;
+        g.add(deck, trimL, trimR);
       } else {
-        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.75, 3.4, 14), obstacleMat);
-        p.position.y = 1.7;
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.55, 1.85), obstacleMat);
+        plinth.position.y = 0.275;
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.72, 3.6, 16), obstacleMat);
+        p.position.y = 2.1;
         p.castShadow = true;
+        const capital = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.42, 1.65), obstacleMat);
+        capital.position.y = 4.0;
         const cap = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), crystalMat);
-        cap.position.y = 4.0;
-        g.add(p, cap);
+        cap.position.y = 4.85;
+        g.add(plinth, p, capital, cap);
+        addContactShadow(g, 1.6);
       }
       g.position.set(x, 0, z);
       scene.add(g);
@@ -12688,8 +12884,25 @@ function buildEngineWebPreviewHtml(params) {
       camera.lookAt(_lookGoal);
     }
 
+    let emaFrameMs = 16.6;
+    let activeDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    let lastAdaptiveCheck = performance.now();
+
     function tick() {
       const dt = Math.min(clock.getDelta(), 0.05);
+      const rawMs = dt * 1000;
+      emaFrameMs = emaFrameMs * 0.92 + rawMs * 0.08;
+      if (!isSoftwareGl && performance.now() - lastAdaptiveCheck > 1500) {
+        lastAdaptiveCheck = performance.now();
+        const maxDpr = Math.min(window.devicePixelRatio || 1, 2);
+        const nextDpr = emaFrameMs > 25 ? Math.max(0.9, activeDpr - 0.15) : emaFrameMs < 15.5 ? Math.min(maxDpr, activeDpr + 0.1) : activeDpr;
+        if (Math.abs(nextDpr - activeDpr) > 0.05) {
+          activeDpr = nextDpr;
+          renderer.setPixelRatio(activeDpr);
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+      }
+      ambientParticles.rotation.y += dt * 0.03;
       stepSimulation(dt);
       renderer.render(scene, camera);
       if (isSoftwareGl) afterDraw(tick);
@@ -12711,12 +12924,94 @@ function sanitizeIdentifier(raw, fallback = "NexoraGame") {
 }
 function hexToRgb01(hex, fallback = [0.22, 0.74, 0.97]) {
   const match = (hex || "").trim().match(/^#?([0-9a-fA-F]{6})$/);
-  if (!match) return [fallback[0].toFixed(2), fallback[1].toFixed(2), fallback[2].toFixed(2)];
+  if (!match) {
+    return [fallback[0].toFixed(2), fallback[1].toFixed(2), fallback[2].toFixed(2)];
+  }
   const n = parseInt(match[1], 16);
   const r = (n >> 16 & 255) / 255;
   const g = (n >> 8 & 255) / 255;
   const b = (n & 255) / 255;
   return [r.toFixed(2), g.toFixed(2), b.toFixed(2)];
+}
+function resolveSketchfabQueries(state) {
+  const biome = state.worldBiome || "city";
+  const prompt = (state.rawPrompt || state.title || "").toLowerCase();
+  const isTractor = /\btractor|farm|kisan|harvest\b/.test(prompt);
+  const isPirate = /\bpirate|ship|boat|corsair|sea\b/.test(prompt);
+  const isRacing = state.category === "racing";
+  const isMedieval = biome === "colosseum" || /\bknight|castle|sword|medieval|dragon\b/.test(prompt);
+  const heroQuery = isTractor ? "farm tractor 3d game ready" : isPirate ? "pirate wooden sailing ship" : isRacing ? "sports supercar low poly pbr" : isMedieval ? "medieval knight armor rigged" : "sci fi character rigged game ready";
+  const enemyQuery = isPirate ? "cannon warship boat" : isMedieval ? "skeleton warrior monster rigged" : /\bzombie|horror\b/.test(prompt) ? "zombie creature rigged" : "combat robot drone sci fi";
+  const propQuery = biome === "forest" || isTractor ? "pine tree rock nature pack" : biome === "desert" ? "desert sandstone rock ruin" : biome === "coastal" || isPirate ? "tropical palm tree barrel dock" : "futuristic street lamp crate prop";
+  const landmarkQuery = biome === "colosseum" || isMedieval ? "stone castle tower arch" : biome === "desert" ? "ancient temple pyramid pillar" : biome === "forest" ? "wooden cabin watchtower" : "modern skyscraper building modular";
+  return {
+    heroQuery,
+    enemyQuery,
+    propQuery,
+    landmarkQuery
+  };
+}
+function buildSketchfabAssetsManifestJson(state, customTitle) {
+  const title = (customTitle || state.title || "NEXORA 3D Project").trim();
+  const queries = resolveSketchfabQueries(state);
+  const buildSearchEndpoint = (q) => `https://api.sketchfab.com/v3/search?type=models&downloadable=true&archives_flavours=false&q=${encodeURIComponent(q)}&sort_by=-likeCount&count=4`;
+  return JSON.stringify(
+    {
+      schemaVersion: "1.0",
+      projectTitle: title,
+      biome: state.worldBiome || "city",
+      category: state.category,
+      auth: {
+        envVar: "SKETCHFAB_API_TOKEN",
+        headerFormat: "Authorization: Token <SKETCHFAB_API_TOKEN>",
+        downloadEndpointTemplate: "https://api.sketchfab.com/v3/models/{uid}/download"
+      },
+      assets: [
+        {
+          slot: "hero",
+          role: "player",
+          query: queries.heroQuery,
+          searchEndpoint: buildSearchEndpoint(queries.heroQuery),
+          preferredFormat: "glb",
+          scaleFactor: 1,
+          collider: { type: "capsule", radius: 0.45, height: 2 },
+          notes: "Fetch top downloadable UID from searchEndpoint and invoke downloadEndpointTemplate."
+        },
+        {
+          slot: "enemy",
+          role: "ai_agent",
+          query: queries.enemyQuery,
+          searchEndpoint: buildSearchEndpoint(queries.enemyQuery),
+          preferredFormat: "glb",
+          scaleFactor: 1,
+          collider: { type: "capsule", radius: 0.5, height: 2 },
+          notes: "Attach EnemyAIController state machine after importing mesh."
+        },
+        {
+          slot: "landmark",
+          role: "environment_poi",
+          query: queries.landmarkQuery,
+          searchEndpoint: buildSearchEndpoint(queries.landmarkQuery),
+          preferredFormat: "glb",
+          scaleFactor: 2.4,
+          collider: { type: "mesh_convex", isTrigger: false },
+          notes: "Place at perimeter landmarks generated by procedural heightmap."
+        },
+        {
+          slot: "prop",
+          role: "environment_scatter",
+          query: queries.propQuery,
+          searchEndpoint: buildSearchEndpoint(queries.propQuery),
+          preferredFormat: "glb",
+          scaleFactor: 1.15,
+          collider: { type: "box", isTrigger: false },
+          notes: "Scatter on heightmap normals where slope < 32 degrees."
+        }
+      ]
+    },
+    null,
+    2
+  );
 }
 function buildUnityProjectFiles(state, customTitle) {
   const title = (customTitle || state.title || "NEXORA 3D Project").trim();
@@ -12724,9 +13019,11 @@ function buildUnityProjectFiles(state, customTitle) {
   const [pr, pg, pb] = hexToRgb01(state.primaryColor, [0.15, 0.48, 0.95]);
   const [ar, ag, ab] = hexToRgb01(state.accentColor, [0.14, 0.83, 0.93]);
   const speed = Math.max(4, Math.min(28, Number(state.playerSpeed) || 12));
-  const enemyCount = Math.max(0, Math.min(24, Number(state.enemyCount) || 6));
+  const enemyCount = Math.max(2, Math.min(24, Number(state.enemyCount) || 6));
   const camDistance = state.cameraView === "First-Person" ? 0 : state.cameraView === "Isometric 3D" ? 14 : state.cameraView === "Chase Cam" ? 8.2 : 6.6;
   const camHeight = state.cameraView === "First-Person" ? 1.72 : state.cameraView === "Isometric 3D" ? 12.5 : 3.2;
+  const seedHash = Array.from(title).reduce((acc, ch) => acc * 31 + ch.charCodeAt(0) & 65535, 1337);
+  const assetsManifestJson = buildSketchfabAssetsManifestJson(state, title);
   const playerCs = `using UnityEngine;
 
 namespace ${safeProj}.Gameplay
@@ -12836,6 +13133,500 @@ namespace ${safeProj}.Gameplay
         }
     }
 }
+`;
+  const inputReaderCs = `using UnityEngine;
+
+namespace ${safeProj}.Core
+{
+    public class InputReader : MonoBehaviour
+    {
+        public Vector2 MoveAxis { get; private set; }
+        public Vector2 LookDelta { get; private set; }
+        public bool SprintHeld { get; private set; }
+        public bool JumpTriggered { get; private set; }
+        public bool PrimaryActionTriggered { get; private set; }
+
+        private Vector2 _touchStart;
+        private bool _hasMoveTouch;
+
+        private void Update()
+        {
+            float hx = Input.GetAxisRaw("Horizontal");
+            float vy = Input.GetAxisRaw("Vertical");
+            Vector2 move = new Vector2(hx, vy);
+
+            if (Input.touchCount > 0)
+            {
+                Touch touch = Input.GetTouch(0);
+                if (touch.position.x < Screen.width * 0.45f)
+                {
+                    if (touch.phase == TouchPhase.Began)
+                    {
+                        _touchStart = touch.position;
+                        _hasMoveTouch = true;
+                    }
+                    else if (touch.phase == TouchPhase.Moved || touch.phase == TouchPhase.Stationary)
+                    {
+                        Vector2 delta = (touch.position - _touchStart) / 90f;
+                        move = Vector2.ClampMagnitude(delta, 1f);
+                    }
+                    else
+                    {
+                        _hasMoveTouch = false;
+                    }
+                }
+                else
+                {
+                    LookDelta = touch.deltaPosition * 0.12f;
+                }
+            }
+            else
+            {
+                _hasMoveTouch = false;
+                LookDelta = new Vector2(Input.GetAxis("Mouse X"), Input.GetAxis("Mouse Y"));
+            }
+
+            MoveAxis = Vector2.ClampMagnitude(move, 1f);
+            SprintHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            JumpTriggered = Input.GetButtonDown("Jump");
+            PrimaryActionTriggered = Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.F);
+        }
+
+        public bool IsUsingTouchStick() => _hasMoveTouch;
+    }
+}
+`;
+  const combatCs = `using UnityEngine;
+using ${safeProj}.Gameplay;
+
+namespace ${safeProj}.Player
+{
+    public class PlayerCombat : MonoBehaviour
+    {
+        [Header("Combat & Stamina")]
+        public float attackRange = 3.6f;
+        public float attackCooldown = 0.42f;
+        public int attackDamage = 25;
+        public float maxStamina = 100f;
+        public float staminaRegenRate = 18f;
+        public float attackStaminaCost = 20f;
+        public LayerMask hitMask = ~0;
+
+        public float CurrentStamina { get; private set; }
+        private float _cooldownTimer;
+
+        private void Awake()
+        {
+            CurrentStamina = maxStamina;
+        }
+
+        private void Update()
+        {
+            float dt = Time.deltaTime;
+            _cooldownTimer = Mathf.Max(0f, _cooldownTimer - dt);
+            CurrentStamina = Mathf.Min(maxStamina, CurrentStamina + staminaRegenRate * dt);
+
+            if ((Input.GetMouseButtonDown(0) || Input.GetKeyDown(KeyCode.F)) && CanAttack())
+            {
+                PerformAttack();
+            }
+        }
+
+        public bool CanAttack()
+        {
+            return _cooldownTimer <= 0f && CurrentStamina >= attackStaminaCost;
+        }
+
+        public void PerformAttack()
+        {
+            _cooldownTimer = attackCooldown;
+            CurrentStamina = Mathf.Max(0f, CurrentStamina - attackStaminaCost);
+            GameManager.Instance?.PlayTone(290f, 0.09f);
+
+            Vector3 origin = transform.position + Vector3.up * 1.15f;
+            if (Physics.SphereCast(origin, 0.65f, transform.forward, out RaycastHit hit, attackRange, hitMask, QueryTriggerInteraction.Ignore))
+            {
+                var enemy = hit.collider.GetComponentInParent<${safeProj}.AI.EnemyAIController>();
+                if (enemy != null)
+                {
+                    enemy.TakeDamage(attackDamage);
+                    GameManager.Instance?.AddScore(50);
+                }
+            }
+        }
+    }
+}
+`;
+  const enemyAiCs = `using UnityEngine;
+using ${safeProj}.Gameplay;
+
+namespace ${safeProj}.AI
+{
+    public enum EnemyState
+    {
+        Idle,
+        Patrol,
+        Chase,
+        Attack
+    }
+
+    public class EnemyAIController : MonoBehaviour
+    {
+        [Header("AI Tuning")]
+        public int maxHealth = 75;
+        public float patrolRadius = 14f;
+        public float detectionRange = 20f;
+        public float attackRange = 2.6f;
+        public float patrolSpeed = 3.2f;
+        public float chaseSpeed = 5.8f;
+        public float attackCooldown = 1.15f;
+        public int attackDamage = 12;
+
+        public EnemyState CurrentState { get; private set; } = EnemyState.Patrol;
+
+        private int _health;
+        private Transform _player;
+        private Vector3 _origin;
+        private Vector3 _patrolTarget;
+        private float _stateTimer;
+        private float _attackTimer;
+
+        private void Awake()
+        {
+            _health = maxHealth;
+            _origin = transform.position;
+            PickNextPatrolPoint();
+        }
+
+        private void Start()
+        {
+            var playerObj = GameObject.Find("NexoraPlayer");
+            if (playerObj != null) _player = playerObj.transform;
+        }
+
+        private void Update()
+        {
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            _attackTimer = Mathf.Max(0f, _attackTimer - dt);
+            _stateTimer += dt;
+
+            if (_player == null)
+            {
+                RunPatrol(dt);
+                return;
+            }
+
+            float dist = Vector3.Distance(transform.position, _player.position);
+            if (dist <= attackRange)
+            {
+                CurrentState = EnemyState.Attack;
+            }
+            else if (dist <= detectionRange)
+            {
+                CurrentState = EnemyState.Chase;
+            }
+            else if (_stateTimer > 5.0f && CurrentState == EnemyState.Idle)
+            {
+                CurrentState = EnemyState.Patrol;
+                PickNextPatrolPoint();
+                _stateTimer = 0f;
+            }
+            else if (CurrentState == EnemyState.Chase && dist > detectionRange * 1.25f)
+            {
+                CurrentState = EnemyState.Patrol;
+                PickNextPatrolPoint();
+            }
+
+            switch (CurrentState)
+            {
+                case EnemyState.Idle:
+                    break;
+                case EnemyState.Patrol:
+                    RunPatrol(dt);
+                    break;
+                case EnemyState.Chase:
+                    MoveToward(_player.position, chaseSpeed, dt);
+                    break;
+                case EnemyState.Attack:
+                    Vector3 flatLook = _player.position - transform.position;
+                    flatLook.y = 0f;
+                    if (flatLook.sqrMagnitude > 0.01f)
+                    {
+                        transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(flatLook), dt * 8f);
+                    }
+                    if (_attackTimer <= 0f)
+                    {
+                        _attackTimer = attackCooldown;
+                        GameManager.Instance?.ApplyDamage(attackDamage);
+                    }
+                    break;
+            }
+        }
+
+        private void RunPatrol(float dt)
+        {
+            if (Vector3.Distance(transform.position, _patrolTarget) < 1.25f)
+            {
+                CurrentState = EnemyState.Idle;
+                _stateTimer = 0f;
+                PickNextPatrolPoint();
+                return;
+            }
+            MoveToward(_patrolTarget, patrolSpeed, dt);
+        }
+
+        private void MoveToward(Vector3 target, float speed, float dt)
+        {
+            Vector3 delta = target - transform.position;
+            delta.y = 0f;
+            if (delta.sqrMagnitude < 0.01f) return;
+            Vector3 dir = delta.normalized;
+            transform.position += dir * (speed * dt);
+            transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir), dt * 6f);
+        }
+
+        private void PickNextPatrolPoint()
+        {
+            Vector2 offset = Random.insideUnitCircle * patrolRadius;
+            _patrolTarget = _origin + new Vector3(offset.x, 0f, offset.y);
+        }
+
+        public void TakeDamage(int amount)
+        {
+            _health -= amount;
+            if (_health <= 0)
+            {
+                GameManager.Instance?.AddScore(200);
+                Destroy(gameObject);
+            }
+        }
+    }
+}
+`;
+  const mapGenCs = `using UnityEngine;
+
+namespace ${safeProj}.World
+{
+    public class ProceduralMapGenerator : MonoBehaviour
+    {
+        [Header("Seeded Heightmap Settings")]
+        public int seed = ${seedHash};
+        public int resolution = 129;
+        public float worldSize = 160f;
+        public float maxHeight = 14f;
+        public float noiseScale = 0.032f;
+        public int landmarkCount = 12;
+
+        private void Start()
+        {
+            GenerateWorld();
+        }
+
+        public Terrain GenerateWorld()
+        {
+            TerrainData data = new TerrainData();
+            data.heightmapResolution = resolution;
+            data.size = new Vector3(worldSize, maxHeight, worldSize);
+
+            float[,] heights = new float[resolution, resolution];
+            float offsetX = (seed % 997) * 1.37f;
+            float offsetZ = ((seed / 7) % 997) * 1.91f;
+
+            for (int z = 0; z < resolution; z++)
+            {
+                for (int x = 0; x < resolution; x++)
+                {
+                    float nx = (x / (float)(resolution - 1)) - 0.5f;
+                    float nz = (z / (float)(resolution - 1)) - 0.5f;
+                    float dist = Mathf.Sqrt(nx * nx + nz * nz);
+                    float flatCenter = Mathf.SmoothStep(0.09f, 0.24f, dist);
+
+                    float h1 = Mathf.PerlinNoise(x * noiseScale + offsetX, z * noiseScale + offsetZ);
+                    float h2 = Mathf.PerlinNoise(x * noiseScale * 2.1f + offsetX, z * noiseScale * 2.1f + offsetZ) * 0.45f;
+                    float h3 = Mathf.PerlinNoise(x * noiseScale * 4.2f + offsetX, z * noiseScale * 4.2f + offsetZ) * 0.2f;
+                    float combined = Mathf.Clamp01((h1 + h2 + h3) / 1.65f);
+                    heights[z, x] = combined * flatCenter;
+                }
+            }
+
+            data.SetHeights(0, 0, heights);
+            GameObject terrainObj = Terrain.CreateTerrainGameObject(data);
+            terrainObj.name = "NexoraProceduralTerrain";
+            terrainObj.transform.position = new Vector3(-worldSize * 0.5f, 0f, -worldSize * 0.5f);
+
+            Terrain terrain = terrainObj.GetComponent<Terrain>();
+            Material groundMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+            groundMat.color = new Color(${pr}f * 0.4f + 0.16f, ${pg}f * 0.35f + 0.24f, ${pb}f * 0.25f + 0.18f);
+            terrain.materialTemplate = groundMat;
+
+            ScatterLandmarks(terrain);
+            return terrain;
+        }
+
+        private void ScatterLandmarks(Terrain terrain)
+        {
+            Random.InitState(seed);
+            Material poiMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+            poiMat.color = new Color(${pr}f, ${pg}f, ${pb}f);
+
+            for (int i = 0; i < landmarkCount; i++)
+            {
+                float angle = (i / (float)landmarkCount) * Mathf.PI * 2f;
+                float radius = Random.Range(22f, worldSize * 0.36f);
+                float wx = Mathf.Cos(angle) * radius;
+                float wz = Mathf.Sin(angle) * radius;
+                float wy = terrain.SampleHeight(new Vector3(wx, 0f, wz));
+
+                GameObject poi = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                poi.name = $"WorldPOI_{i + 1}";
+                float h = Random.Range(4.5f, 11f);
+                poi.transform.position = new Vector3(wx, wy + h * 0.5f, wz);
+                poi.transform.localScale = new Vector3(2.2f, h * 0.5f, 2.2f);
+                poi.GetComponent<Renderer>().sharedMaterial = poiMat;
+            }
+        }
+    }
+}
+`;
+  const hudCs = `using UnityEngine;
+using UnityEngine.UI;
+using ${safeProj}.Gameplay;
+
+namespace ${safeProj}.UI
+{
+    public class GameHUDController : MonoBehaviour
+    {
+        public Text scoreText;
+        public Text healthText;
+        public Text speedText;
+        public Image healthFill;
+
+        private void Start()
+        {
+            if (scoreText == null)
+            {
+                BuildFallbackCanvas();
+            }
+        }
+
+        private void Update()
+        {
+            var gm = GameManager.Instance;
+            if (gm == null) return;
+            if (scoreText != null) scoreText.text = $"SCORE: {gm.score}  (x{gm.combo})";
+            if (healthText != null) healthText.text = $"HP: {gm.health}%";
+            if (speedText != null) speedText.text = $"{gm.currentSpeed:0.0} m/s";
+            if (healthFill != null) healthFill.fillAmount = Mathf.Clamp01(gm.health / 100f);
+        }
+
+        private void BuildFallbackCanvas()
+        {
+            var canvasObj = new GameObject("NexoraHUDCanvas");
+            var canvas = canvasObj.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvasObj.AddComponent<CanvasScaler>().uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            canvasObj.AddComponent<GraphicRaycaster>();
+
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            scoreText = CreateLabel(canvasObj.transform, font, new Vector2(24, -24), "SCORE: 0", 20);
+            healthText = CreateLabel(canvasObj.transform, font, new Vector2(24, -52), "HP: 100%", 18);
+            speedText = CreateLabel(canvasObj.transform, font, new Vector2(24, -78), "0.0 m/s", 16);
+        }
+
+        private static Text CreateLabel(Transform parent, Font font, Vector2 anchoredPos, string content, int size)
+        {
+            var go = new GameObject("HUDLabel");
+            go.transform.SetParent(parent, false);
+            var rect = go.AddComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0f, 1f);
+            rect.anchorMax = new Vector2(0f, 1f);
+            rect.pivot = new Vector2(0f, 1f);
+            rect.anchoredPosition = anchoredPos;
+            rect.sizeDelta = new Vector2(320f, 32f);
+
+            var txt = go.AddComponent<Text>();
+            txt.font = font;
+            txt.fontSize = size;
+            txt.color = Color.white;
+            txt.text = content;
+            return txt;
+        }
+    }
+}
+`;
+  const sketchfabEditorCs = `#if UNITY_EDITOR
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Networking;
+
+namespace ${safeProj}.EditorTools
+{
+    [Serializable]
+    public class ManifestAssetEntry
+    {
+        public string slot;
+        public string role;
+        public string query;
+        public string searchEndpoint;
+        public float scaleFactor;
+    }
+
+    [Serializable]
+    public class ManifestRoot
+    {
+        public string projectTitle;
+        public ManifestAssetEntry[] assets;
+    }
+
+    public static class SketchfabSceneBuilder
+    {
+        [MenuItem("NEXORA/Sync Sketchfab Manifest (Assets_Manifest.json)")]
+        public static void SyncManifest()
+        {
+            string manifestPath = Path.Combine(Application.dataPath, "..", "Assets_Manifest.json");
+            if (!File.Exists(manifestPath))
+            {
+                Debug.LogWarning("[NEXORA] Assets_Manifest.json not found at project root.");
+                return;
+            }
+            string json = File.ReadAllText(manifestPath);
+            ManifestRoot root = JsonUtility.FromJson<ManifestRoot>(json);
+            if (root == null || root.assets == null)
+            {
+                Debug.LogError("[NEXORA] Failed to parse Assets_Manifest.json.");
+                return;
+            }
+
+            string token = Environment.GetEnvironmentVariable("SKETCHFAB_API_TOKEN") ?? EditorPrefs.GetString("SKETCHFAB_API_TOKEN", "");
+            foreach (var entry in root.assets)
+            {
+                Debug.Log($"[NEXORA Sketchfab] Slot={entry.slot} Role={entry.role} Scale={entry.scaleFactor} Query='{entry.query}'");
+                if (!string.IsNullOrEmpty(token) && !string.IsNullOrEmpty(entry.searchEndpoint))
+                {
+                    using var req = UnityWebRequest.Get(entry.searchEndpoint);
+                    req.SetRequestHeader("Authorization", "Token " + token);
+                    var op = req.SendWebRequest();
+                    while (!op.isDone) { }
+                    if (req.result == UnityWebRequest.Result.Success)
+                    {
+                        string outDir = Path.Combine(Application.dataPath, "NexoraSketchfab");
+                        Directory.CreateDirectory(outDir);
+                        File.WriteAllText(Path.Combine(outDir, $"{entry.slot}_results.json"), req.downloadHandler.text);
+                    }
+                    else
+                    {
+                        Debug.LogWarning($"[NEXORA Sketchfab] Request failed for {entry.slot}: {req.error}");
+                    }
+                }
+            }
+            AssetDatabase.Refresh();
+            Debug.Log("[NEXORA Sketchfab] Manifest sync complete. Use glTFast/GLTFUtility to instantiate downloaded .glb files.");
+        }
+    }
+}
+#endif
 `;
   const cameraCs = `using UnityEngine;
 
@@ -12953,10 +13744,7 @@ namespace ${safeProj}.Gameplay
             PlayTone(520f + combo * 45f, 0.14f);
         }
 
-        public void UpdateSpeed(float speed)
-        {
-            currentSpeed = speed;
-        }
+        public void UpdateSpeed(float speed) => currentSpeed = speed;
 
         public void ApplyDamage(int amount)
         {
@@ -12964,10 +13752,7 @@ namespace ${safeProj}.Gameplay
             health = Mathf.Max(0, health - amount);
             combo = 1;
             PlayTone(160f, 0.22f);
-            if (health <= 0)
-            {
-                isGameOver = true;
-            }
+            if (health <= 0) isGameOver = true;
         }
 
         public void RestartScene()
@@ -12983,25 +13768,11 @@ namespace ${safeProj}.Gameplay
             for (int i = 0; i < samples; i++)
             {
                 float t = (float)i / sampleRate;
-                float env = Mathf.Exp(-t * 14f);
-                data[i] = Mathf.Sin(2f * Mathf.PI * frequency * t) * env * 0.22f;
+                data[i] = Mathf.Sin(2f * Mathf.PI * frequency * t) * Mathf.Exp(-t * 14f) * 0.22f;
             }
             AudioClip clip = AudioClip.Create("NexoraTone", samples, 1, sampleRate, false);
             clip.SetData(data, 0);
             _audio.PlayOneShot(clip);
-        }
-
-        private void OnGUI()
-        {
-            GUIStyle style = new GUIStyle(GUI.skin.box) { fontSize = 18, alignment = TextAnchor.MiddleLeft };
-            GUI.Box(new Rect(18, 18, 250, 86), $"  ${title.replace(/"/g, "")}\\n  Score: {score}  (x{combo})\\n  HP: {health}%  \xB7  {currentSpeed:0.0} m/s", style);
-            if (isGameOver)
-            {
-                if (GUI.Button(new Rect(Screen.width * 0.5f - 100, Screen.height * 0.5f - 28, 200, 56), "Play Again (R)"))
-                {
-                    RestartScene();
-                }
-            }
         }
     }
 }
@@ -13010,7 +13781,12 @@ namespace ${safeProj}.Gameplay
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using ${safeProj}.AI;
+using ${safeProj}.Core;
 using ${safeProj}.Gameplay;
+using ${safeProj}.Player;
+using ${safeProj}.UI;
+using ${safeProj}.World;
 
 namespace ${safeProj}.EditorTools
 {
@@ -13020,64 +13796,42 @@ namespace ${safeProj}.EditorTools
         public static void BuildScene()
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
-
-            // Render settings & atmosphere
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogDensity = 0.0085f;
             RenderSettings.fogColor = new Color(0.08f, 0.12f, 0.22f);
 
+            var mapObj = new GameObject("ProceduralWorld");
+            mapObj.AddComponent<ProceduralMapGenerator>();
+
             var primaryMat = CreatePbrMaterial(new Color(${pr}f, ${pg}f, ${pb}f), 0.72f, 0.45f);
             var accentMat = CreatePbrMaterial(new Color(${ar}f, ${ag}f, ${ab}f), 0.85f, 0.25f, true);
-            var groundMat = CreatePbrMaterial(new Color(0.14f, 0.18f, 0.24f), 0.12f, 0.08f);
 
-            // Grounded world arena
-            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            ground.name = "WorldGround";
-            ground.transform.localScale = new Vector3(14f, 1f, 14f);
-            ground.GetComponent<Renderer>().sharedMaterial = groundMat;
-
-            // Sculpted landmarks
-            for (int i = 0; i < 16; i++)
-            {
-                float angle = (i / 16f) * Mathf.PI * 2f;
-                float radius = 16f + (i % 3) * 10f;
-                var pillar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                pillar.name = $"Landmark_{i + 1}";
-                float h = 4f + (i % 4) * 2.5f;
-                pillar.transform.position = new Vector3(Mathf.Cos(angle) * radius, h * 0.5f, Mathf.Sin(angle) * radius);
-                pillar.transform.localScale = new Vector3(1.8f, h * 0.5f, 1.8f);
-                pillar.GetComponent<Renderer>().sharedMaterial = primaryMat;
-            }
-
-            // Collectibles
-            for (int i = 0; i < 12; i++)
-            {
-                float angle = (i / 12f) * Mathf.PI * 2f + 0.2f;
-                float radius = 10f + (i % 2) * 8f;
-                var orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                orb.name = $"Collectible_{i + 1}";
-                orb.tag = "Collectible";
-                orb.transform.position = new Vector3(Mathf.Cos(angle) * radius, 1.4f, Mathf.Sin(angle) * radius);
-                orb.transform.localScale = Vector3.one * 0.85f;
-                orb.GetComponent<Collider>().isTrigger = true;
-                orb.GetComponent<Renderer>().sharedMaterial = accentMat;
-            }
-
-            // Player hero rig
             var player = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             player.name = "NexoraPlayer";
-            player.transform.position = new Vector3(0f, 1.1f, 0f);
+            player.transform.position = new Vector3(0f, 1.5f, 0f);
             Object.DestroyImmediate(player.GetComponent<CapsuleCollider>());
             var cc = player.AddComponent<CharacterController>();
             cc.height = 2.0f;
             cc.radius = 0.45f;
+            player.AddComponent<InputReader>();
             player.AddComponent<PlayerController>();
+            player.AddComponent<PlayerCombat>();
             player.GetComponent<Renderer>().sharedMaterial = primaryMat;
 
-            // Manager & camera rig
+            for (int i = 0; i < ${enemyCount}; i++)
+            {
+                float angle = (i / (float)${enemyCount}) * Mathf.PI * 2f;
+                var enemy = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                enemy.name = $"Enemy_{i + 1}";
+                enemy.transform.position = new Vector3(Mathf.Cos(angle) * 20f, 1.5f, Mathf.Sin(angle) * 20f);
+                enemy.AddComponent<EnemyAIController>();
+                enemy.GetComponent<Renderer>().sharedMaterial = accentMat;
+            }
+
             var manager = new GameObject("GameManager");
             manager.AddComponent<GameManager>();
+            manager.AddComponent<GameHUDController>();
 
             var mainCam = Camera.main;
             if (mainCam != null)
@@ -13089,7 +13843,7 @@ namespace ${safeProj}.EditorTools
             }
 
             EditorSceneManager.MarkSceneDirty(scene);
-            Debug.Log("[NEXORA AI] Scene built successfully for ${title.replace(/"/g, "")}. Press Play to test!");
+            Debug.Log("[NEXORA AI] Full modular scene built for ${title.replace(/"/g, "")}!");
         }
 
         private static Material CreatePbrMaterial(Color baseColor, float smoothness, float metallic, bool emissive = false)
@@ -13116,12 +13870,17 @@ namespace ${safeProj}.EditorTools
         "com.unity.inputsystem": "1.11.2",
         "com.unity.ugui": "2.0.0",
         "com.unity.modules.physics": "1.0.0",
-        "com.unity.modules.audio": "1.0.0"
+        "com.unity.modules.audio": "1.0.0",
+        "com.unity.modules.terrain": "1.0.0",
+        "com.unity.modules.unitywebrequest": "1.0.0"
       }
     },
     null,
     2
   );
+  const projectVersionTxt = `m_EditorVersion: 6000.0.23f1
+m_EditorVersionWithRevision: 6000.0.23f1 (nexora-urp)
+`;
   const blueprintJson = JSON.stringify(
     {
       engine: "unity",
@@ -13135,44 +13894,51 @@ namespace ${safeProj}.EditorTools
       difficulty: state.difficulty,
       playerSpeed: speed,
       enemyCount,
-      primaryColor: state.primaryColor,
-      accentColor: state.accentColor,
+      seed: seedHash,
       generatedBy: "NEXORA AI Studio"
     },
     null,
     2
   );
-  const readmeMd = `# ${title} \u2014 Unity 6 / URP Project Setup
+  const readmeMd = `# ${title} \u2014 Unity 6 / URP Complete Project Package
 
-## Quick Start (Under 2 Minutes)
-1. Open **Unity Hub** and create a new **3D (URP)** project (Unity 2022.3 LTS or Unity 6 recommended).
-2. Extract this ZIP into your Unity project root (merging \`Assets/\` and \`ProjectSettings/\`).
-3. Wait for Unity to compile scripts.
-4. In the top menu bar, click **NEXORA \u2192 Build ${safeProj} Scene**.
-5. Create a Tag named \`Collectible\` and \`Hazard\` in **Edit \u2192 Project Settings \u2192 Tags and Layers**.
-6. Press **Play** to test immediately at 60 FPS!
+## Quick Start
+1. Create a **3D (URP)** project in Unity 2022.3 LTS or Unity 6.
+2. Extract this ZIP into the project root (merging \`Assets/\`, \`Packages/\`, and \`ProjectSettings/\`).
+3. Click **NEXORA \u2192 Build ${safeProj} Scene** in the top menu.
+4. Set \`SKETCHFAB_API_TOKEN\` and click **NEXORA \u2192 Sync Sketchfab Manifest** to query the downloadable 3D models listed in \`Assets_Manifest.json\`.
+5. Press **Play** to test procedural terrain, combat, AI patrol/chase/attack, and HUD immediately.
 
-## Android / Google Play Store Export
-1. Open **File \u2192 Build Profiles \u2192 Android**.
-2. Set Scripting Backend to **IL2CPP** and check **ARM64**.
-3. Enable **Build App Bundle (Google Play)** and generate your signed \`.aab\`.
-4. Recommended graphics API: **Vulkan** with OpenGLES3 fallback.
-
-## Included Files
-- \`Assets/Scripts/PlayerController.cs\` \u2014 Smooth delta-time CharacterController + mobile touch hooks
+## Included Modules (15 Files)
+- \`Assets/Scripts/Core/InputReader.cs\` \u2014 Unified keyboard & mobile touch input reader
+- \`Assets/Scripts/PlayerController.cs\` \u2014 Delta-time CharacterController with coyote jump & mobile hooks
+- \`Assets/Scripts/Player/PlayerCombat.cs\` \u2014 Stamina-gated attack & hit detection
 - \`Assets/Scripts/SmoothFollowCamera.cs\` \u2014 Damped ${state.cameraView} camera with wall collision
-- \`Assets/Scripts/GameManager.cs\` \u2014 Scoring, combos, procedural Web Audio-style AudioClip SFX & HUD
-- \`Assets/Editor/NexoraSceneBuilderEditor.cs\` \u2014 One-click scene generator for Unity Editor
-- \`Packages/manifest.json\` \u2014 URP & Input System package dependencies
-- \`ProjectSettings/NexoraBlueprint.json\` \u2014 Scene tuning blueprint
+- \`Assets/Scripts/World/ProceduralMapGenerator.cs\` \u2014 Seeded multi-octave Perlin heightmap Terrain & POIs
+- \`Assets/Scripts/AI/EnemyAIController.cs\` \u2014 State machine (\`Idle\` / \`Patrol\` / \`Chase\` / \`Attack\`)
+- \`Assets/Scripts/UI/GameHUDController.cs\` \u2014 Runtime Canvas HUD binding score, health, combo & speed
+- \`Assets/Scripts/GameManager.cs\` \u2014 Core state, scoring, combo timer & synthesized AudioClip SFX
+- \`Assets/Editor/NexoraSceneBuilderEditor.cs\` \u2014 One-click scene assembler
+- \`Assets/Editor/SketchfabSceneBuilder.cs\` \u2014 Manifest-driven Sketchfab API importer
+- \`Assets_Manifest.json\` \u2014 Downloadable Sketchfab search queries, scales & colliders
+- \`ProjectSettings/ProjectVersion.txt\`, \`Packages/manifest.json\`, \`ProjectSettings/NexoraBlueprint.json\`
 `;
   return [
+    { path: "Assets/Scripts/Core/InputReader.cs", language: "csharp", content: inputReaderCs },
     { path: "Assets/Scripts/PlayerController.cs", language: "csharp", content: playerCs },
+    { path: "Assets/Scripts/Player/PlayerCombat.cs", language: "csharp", content: combatCs },
     { path: "Assets/Scripts/SmoothFollowCamera.cs", language: "csharp", content: cameraCs },
+    { path: "Assets/Scripts/World/ProceduralMapGenerator.cs", language: "csharp", content: mapGenCs },
+    { path: "Assets/Scripts/AI/EnemyAIController.cs", language: "csharp", content: enemyAiCs },
+    { path: "Assets/Scripts/UI/GameHUDController.cs", language: "csharp", content: hudCs },
     { path: "Assets/Scripts/GameManager.cs", language: "csharp", content: managerCs },
     { path: "Assets/Editor/NexoraSceneBuilderEditor.cs", language: "csharp", content: editorCs },
+    { path: "Assets/Editor/SketchfabSceneBuilder.cs", language: "csharp", content: sketchfabEditorCs },
+    { path: "Assets_Manifest.json", language: "json", content: assetsManifestJson },
+    { path: "ProjectSettings/ProjectVersion.txt", language: "text", content: projectVersionTxt },
     { path: "Packages/manifest.json", language: "json", content: manifestJson },
     { path: "ProjectSettings/NexoraBlueprint.json", language: "json", content: blueprintJson },
+    { path: "README.md", language: "markdown", content: readmeMd },
     { path: "README_UNITY_SETUP.md", language: "markdown", content: readmeMd }
   ];
 }
@@ -13185,6 +13951,29 @@ function buildUnreal5ProjectFiles(state, customTitle) {
   const speedCm = Math.round(Math.max(4, Math.min(28, Number(state.playerSpeed) || 12)) * 55);
   const sprintCm = Math.round(speedCm * 1.55);
   const armLength = state.cameraView === "First-Person" ? 0 : state.cameraView === "Isometric 3D" ? 1200 : state.cameraView === "Chase Cam" ? 540 : 420;
+  const assetsManifestJson = buildSketchfabAssetsManifestJson(state, title);
+  const uprojectJson = JSON.stringify(
+    {
+      FileVersion: 3,
+      EngineAssociation: "5.4",
+      Category: "Games",
+      Description: `${title} \u2014 generated by NEXORA AI Studio`,
+      Modules: [
+        {
+          Name: safeProj,
+          Type: "Runtime",
+          LoadingPhase: "Default"
+        }
+      ],
+      Plugins: [
+        { Name: "EnhancedInput", Enabled: true },
+        { Name: "ProceduralMeshComponent", Enabled: true },
+        { Name: "PythonScriptPlugin", Enabled: true }
+      ]
+    },
+    null,
+    2
+  );
   const buildCs = `using UnrealBuildTool;
 
 public class ${safeProj} : ModuleRules
@@ -13199,7 +13988,11 @@ public class ${safeProj} : ModuleRules
             "Engine",
             "InputCore",
             "EnhancedInput",
-            "UMG"
+            "UMG",
+            "AIModule",
+            "ProceduralMeshComponent",
+            "HTTP",
+            "Json"
         });
 
         PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
@@ -13219,6 +14012,29 @@ public class ${safeProj}Target : TargetRules
         ExtraModuleNames.Add("${safeProj}");
     }
 }
+`;
+  const editorTargetCs = `using UnrealBuildTool;
+using System.Collections.Generic;
+
+public class ${safeProj}EditorTarget : TargetRules
+{
+    public ${safeProj}EditorTarget(TargetInfo Target) : base(Target)
+    {
+        Type = TargetType.Editor;
+        DefaultBuildSettings = BuildSettingsVersion.V5;
+        IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_4;
+        ExtraModuleNames.Add("${safeProj}");
+    }
+}
+`;
+  const moduleH = `#pragma once
+
+#include "CoreMinimal.h"
+`;
+  const moduleCpp = `#include "${safeProj}.h"
+#include "Modules/ModuleManager.h"
+
+IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, ${safeProj}, "${safeProj}");
 `;
   const charH = `#pragma once
 
@@ -13272,7 +14088,6 @@ protected:
 ANexoraCharacter::ANexoraCharacter()
 {
     PrimaryActorTick.bCanEverTick = true;
-
     GetCapsuleComponent()->InitCapsuleSize(42.f, 96.f);
 
     bUseControllerRotationPitch = false;
@@ -13284,7 +14099,6 @@ ANexoraCharacter::ANexoraCharacter()
     GetCharacterMovement()->JumpZVelocity = 620.f;
     GetCharacterMovement()->AirControl = 0.42f;
     GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
-    GetCharacterMovement()->MinAnalogWalkSpeed = 20.f;
     GetCharacterMovement()->BrakingDecelerationWalking = 2000.f;
 
     CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
@@ -13311,7 +14125,6 @@ void ANexoraCharacter::BeginPlay()
 void ANexoraCharacter::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
-
     FVector Pos = GetActorLocation();
     Pos.X = FMath::Clamp(Pos.X, -WorldHalfBound, WorldHalfBound);
     Pos.Y = FMath::Clamp(Pos.Y, -WorldHalfBound, WorldHalfBound);
@@ -13337,8 +14150,7 @@ void ANexoraCharacter::MoveForward(float Value)
     if (Controller && Value != 0.0f)
     {
         const FRotator YawRotation(0, Controller->GetControlRotation().Yaw, 0);
-        const FVector Direction = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X);
-        AddMovementInput(Direction, Value);
+        AddMovementInput(FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X), Value);
     }
 }
 
@@ -13347,20 +14159,12 @@ void ANexoraCharacter::MoveRight(float Value)
     if (Controller && Value != 0.0f)
     {
         const FRotator YawRotation(0, Controller->GetControlRotation().Yaw, 0);
-        const FVector Direction = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y);
-        AddMovementInput(Direction, Value);
+        AddMovementInput(FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y), Value);
     }
 }
 
-void ANexoraCharacter::StartSprint()
-{
-    GetCharacterMovement()->MaxWalkSpeed = SprintSpeed;
-}
-
-void ANexoraCharacter::StopSprint()
-{
-    GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
-}
+void ANexoraCharacter::StartSprint() { GetCharacterMovement()->MaxWalkSpeed = SprintSpeed; }
+void ANexoraCharacter::StopSprint() { GetCharacterMovement()->MaxWalkSpeed = WalkSpeed; }
 `;
   const modeH = `#pragma once
 
@@ -13402,7 +14206,6 @@ void ANexoraGameMode::AddScore(int32 Points)
 {
     Score += Points * Combo;
     Combo = FMath::Clamp(Combo + 1, 1, 8);
-    UE_LOG(LogTemp, Log, TEXT("[NEXORA AI] Score: %d (x%d)"), Score, Combo);
 }
 
 void ANexoraGameMode::ResetRun()
@@ -13412,6 +14215,184 @@ void ANexoraGameMode::ResetRun()
     UGameplayStatics::OpenLevel(this, FName(*GetWorld()->GetName()), false);
 }
 `;
+  const levelGenH = `#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "${safeProj}LevelGenerator.generated.h"
+
+class UProceduralMeshComponent;
+
+UCLASS()
+class ${upperMacro} A${safeProj}LevelGenerator : public AActor
+{
+    GENERATED_BODY()
+
+public:
+    A${safeProj}LevelGenerator();
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain")
+    int32 GridSize = 48;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain")
+    float CellSpacing = 320.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain")
+    float ElevationScale = 750.0f;
+
+    UFUNCTION(BlueprintCallable, Category = "Terrain")
+    void BuildHeightmapTerrain();
+
+protected:
+    virtual void BeginPlay() override;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Terrain")
+    UProceduralMeshComponent* TerrainMesh;
+
+private:
+    float SampleHeight(float X, float Y) const;
+};
+`;
+  const levelGenCpp = `#include "${safeProj}LevelGenerator.h"
+#include "ProceduralMeshComponent.h"
+
+A${safeProj}LevelGenerator::A${safeProj}LevelGenerator()
+{
+    PrimaryActorTick.bCanEverTick = false;
+    TerrainMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("TerrainMesh"));
+    SetRootComponent(TerrainMesh);
+}
+
+void A${safeProj}LevelGenerator::BeginPlay()
+{
+    Super::BeginPlay();
+    BuildHeightmapTerrain();
+}
+
+float A${safeProj}LevelGenerator::SampleHeight(float X, float Y) const
+{
+    const float Dist = FMath::Sqrt(X * X + Y * Y);
+    const float CenterFlat = FMath::SmoothStep(1400.0f, 3800.0f, Dist);
+    const float N1 = FMath::PerlinNoise2D(FVector2D(X * 0.00045f, Y * 0.00045f));
+    const float N2 = FMath::PerlinNoise2D(FVector2D(X * 0.0012f + 11.4f, Y * 0.0012f + 4.7f)) * 0.45f;
+    return CenterFlat * (N1 + N2) * ElevationScale;
+}
+
+void A${safeProj}LevelGenerator::BuildHeightmapTerrain()
+{
+    TArray<FVector> Vertices;
+    TArray<int32> Triangles;
+    TArray<FVector> Normals;
+    TArray<FVector2D> UVs;
+
+    const float HalfSpan = (GridSize - 1) * CellSpacing * 0.5f;
+    for (int32 Y = 0; Y < GridSize; ++Y)
+    {
+        for (int32 X = 0; X < GridSize; ++X)
+        {
+            const float WX = X * CellSpacing - HalfSpan;
+            const float WY = Y * CellSpacing - HalfSpan;
+            const float WZ = SampleHeight(WX, WY);
+            Vertices.Add(FVector(WX, WY, WZ));
+            Normals.Add(FVector::UpVector);
+            UVs.Add(FVector2D(static_cast<float>(X) / GridSize, static_cast<float>(Y) / GridSize));
+        }
+    }
+
+    for (int32 Y = 0; Y < GridSize - 1; ++Y)
+    {
+        for (int32 X = 0; X < GridSize - 1; ++X)
+        {
+            const int32 I0 = Y * GridSize + X;
+            const int32 I1 = I0 + 1;
+            const int32 I2 = I0 + GridSize;
+            const int32 I3 = I2 + 1;
+            Triangles.Add(I0);
+            Triangles.Add(I2);
+            Triangles.Add(I1);
+            Triangles.Add(I1);
+            Triangles.Add(I2);
+            Triangles.Add(I3);
+        }
+    }
+
+    TerrainMesh->CreateMeshSection(0, Vertices, Triangles, Normals, UVs, TArray<FColor>(), TArray<FProcMeshTangent>(), true);
+}
+`;
+  const hudH = `#pragma once
+
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "${safeProj}HUDWidget.generated.h"
+
+UCLASS()
+class ${upperMacro} U${safeProj}HUDWidget : public UUserWidget
+{
+    GENERATED_BODY()
+
+public:
+    UPROPERTY(BlueprintReadOnly, Category = "HUD")
+    int32 DisplayScore = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "HUD")
+    int32 DisplayCombo = 1;
+
+    UFUNCTION(BlueprintCallable, Category = "HUD")
+    void SyncFromGameMode(int32 NewScore, int32 NewCombo);
+};
+`;
+  const hudCpp = `#include "${safeProj}HUDWidget.h"
+
+void U${safeProj}HUDWidget::SyncFromGameMode(int32 NewScore, int32 NewCombo)
+{
+    DisplayScore = NewScore;
+    DisplayCombo = FMath::Max(1, NewCombo);
+}
+`;
+  const importSketchfabPy = `"""
+NEXORA AI \u2014 Sketchfab Asset Importer for Unreal Engine 5.4+
+Reads Assets_Manifest.json and queries downloadable GLB/GLTF models using SKETCHFAB_API_TOKEN.
+Run in UE5: Tools -> Execute Python Script -> Content/Python/import_sketchfab_assets.py
+"""
+import json
+import os
+import urllib.request
+import unreal
+
+def main():
+    project_dir = unreal.Paths.project_dir()
+    manifest_path = os.path.join(project_dir, "Assets_Manifest.json")
+    if not os.path.exists(manifest_path):
+        unreal.log_warning("[NEXORA Sketchfab] Assets_Manifest.json not found.")
+        return
+
+    with open(manifest_path, "r", encoding="utf-8") as fh:
+        manifest = json.load(fh)
+
+    token = os.environ.get("SKETCHFAB_API_TOKEN", "").strip()
+    out_dir = os.path.join(project_dir, "Content", "NexoraAssets")
+    os.makedirs(out_dir, exist_ok=True)
+
+    for entry in manifest.get("assets", []):
+        slot = entry.get("slot", "prop")
+        endpoint = entry.get("searchEndpoint", "")
+        unreal.log(f"[NEXORA Sketchfab] Slot={slot} query='{entry.get('query')}' scale={entry.get('scaleFactor')}")
+        if not token or not endpoint:
+            continue
+        req = urllib.request.Request(endpoint, headers={"Authorization": f"Token {token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                out_file = os.path.join(out_dir, f"{slot}_candidates.json")
+                with open(out_file, "w", encoding="utf-8") as out_fh:
+                    json.dump(data, out_fh, indent=2)
+                unreal.log(f"[NEXORA Sketchfab] Saved {len(data.get('results', []))} candidates for {slot}.")
+        except Exception as exc:
+            unreal.log_warning(f"[NEXORA Sketchfab] Search error for {slot}: {exc}")
+
+if __name__ == "__main__":
+    main()
+`;
   const uePython = `"""
 NEXORA AI \u2014 Unreal Engine 5.4+ Automated Level Builder
 Run in UE5 Editor via: Tools -> Execute Python Script -> Scripts/build_ue5_level.py
@@ -13419,7 +14400,6 @@ Run in UE5 Editor via: Tools -> Execute Python Script -> Scripts/build_ue5_level
 import math
 import unreal
 
-LEVEL_NAME = "/Game/Maps/${safeProj}_Main"
 PRIMARY_COLOR = unreal.LinearColor(${pr}, ${pg}, ${pb}, 1.0)
 ACCENT_COLOR = unreal.LinearColor(${ar}, ${ag}, ${ab}, 1.0)
 
@@ -13435,23 +14415,18 @@ def spawn_mesh(mesh_path, location, scale, label):
 
 def build_level():
     actor_sys = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-
-    # Ground plane
     spawn_mesh("/Engine/BasicShapes/Cube.Cube", unreal.Vector(0, 0, -25), unreal.Vector(140, 140, 0.5), "Nexora_Ground")
 
-    # Lighting rig: Sunlight + SkyAtmosphere + Volumetric Fog
     sun = actor_sys.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 800), unreal.Rotator(-42, 35, 0))
     sun.set_actor_label("Nexora_SunLight")
     sun.light_component.set_editor_property("intensity", 8.0)
 
     sky = actor_sys.spawn_actor_from_class(unreal.SkyLight, unreal.Vector(0, 0, 400))
     sky.set_actor_label("Nexora_SkyLight")
-
     actor_sys.spawn_actor_from_class(unreal.SkyAtmosphere, unreal.Vector(0, 0, 0))
     fog = actor_sys.spawn_actor_from_class(unreal.ExponentialHeightFog, unreal.Vector(0, 0, 100))
     fog.component.set_editor_property("fog_density", 0.012)
 
-    # Landmarks around the arena
     for i in range(16):
         angle = (i / 16.0) * math.pi * 2.0
         radius = 1600.0 + (i % 3) * 900.0
@@ -13459,17 +14434,8 @@ def build_level():
         loc = unreal.Vector(math.cos(angle) * radius, math.sin(angle) * radius, height * 50.0)
         spawn_mesh("/Engine/BasicShapes/Cylinder.Cylinder", loc, unreal.Vector(1.8, 1.8, height), f"Landmark_{i + 1}")
 
-    # Collectible beacons
-    for i in range(12):
-        angle = (i / 12.0) * math.pi * 2.0 + 0.25
-        radius = 1000.0 + (i % 2) * 750.0
-        loc = unreal.Vector(math.cos(angle) * radius, math.sin(angle) * radius, 140.0)
-        spawn_mesh("/Engine/BasicShapes/Sphere.Sphere", loc, unreal.Vector(0.85, 0.85, 0.85), f"Collectible_{i + 1}")
-
-    # Player start
     ps = actor_sys.spawn_actor_from_class(unreal.PlayerStart, unreal.Vector(0, 0, 120))
     ps.set_actor_label("Nexora_PlayerStart")
-
     unreal.log("[NEXORA AI] Built Unreal Engine 5 level for ${title.replace(/"/g, "")}!")
 
 if __name__ == "__main__":
@@ -13494,35 +14460,48 @@ MinSDKVersion=26
 TargetSDKVersion=34
 bPackageDataInsideApk=False
 `;
-  const readmeMd = `# ${title} \u2014 Unreal Engine 5.4+ Project Package
+  const readmeMd = `# ${title} \u2014 Unreal Engine 5.4+ Complete Project Package
 
 ## Quick Setup
-1. Open **Epic Games Launcher \u2192 Unreal Engine 5.4+** and create a **C++ Blank or Third-Person** project named \`${safeProj}\`.
-2. Copy \`Source/\`, \`Config/\`, and \`Scripts/\` from this ZIP into your UE5 project folder.
-3. Right-click \`${safeProj}.uproject\` \u2192 **Generate Visual Studio / Xcode project files**, then build the project.
-4. In the Unreal Editor, open **Tools \u2192 Execute Python Script** and run \`Scripts/build_ue5_level.py\`.
-5. Save the generated map, ensure \`NexoraGameMode\` is selected in **World Settings**, and press **Play**!
+1. Extract this ZIP into a dedicated folder containing \`${safeProj}.uproject\`.
+2. Right-click \`${safeProj}.uproject\` \u2192 **Generate Visual Studio / Xcode project files** and compile.
+3. Open the project in **UE 5.4+** and run:
+   - \`Scripts/build_ue5_level.py\` (creates lighting, atmosphere & POIs)
+   - \`Content/Python/import_sketchfab_assets.py\` (queries downloadable 3D models from \`Assets_Manifest.json\`)
+4. Drag \`A${safeProj}LevelGenerator\` into your level for seeded Perlin heightmap terrain.
+5. Set \`NexoraGameMode\` in **World Settings** and press **Play**.
 
-## Lumen, Nanite & Play Store Android Config
-- \`Config/DefaultEngine.ini\` enables **Lumen GI**, **Virtual Shadow Maps**, **TSR anti-aliasing**, and **Android Vulkan ARM64** targeting SDK 34 for Google Play Console \`.aab\` uploads.
-
-## Included Files
-- \`Source/${safeProj}/${safeProj}.Build.cs\` \u2014 Module build rules with EnhancedInput & UMG
-- \`Source/${safeProj}.Target.cs\` \u2014 Unreal 5.4 build target
-- \`Source/${safeProj}/NexoraCharacter.h / .cpp\` \u2014 Smooth lagged ${state.cameraView} camera & CharacterMovement
-- \`Source/${safeProj}/NexoraGameMode.h / .cpp\` \u2014 Score, combo & instant run reset
-- \`Scripts/build_ue5_level.py\` \u2014 One-click Editor Python level generator
-- \`Config/DefaultEngine.ini\` \u2014 Lumen / VSM / Android Vulkan settings
+## Included Files (20 Files)
+- \`${safeProj}.uproject\` (Unreal 5.4 + EnhancedInput + ProceduralMeshComponent)
+- \`Source/${safeProj}.Target.cs\`, \`Source/${safeProj}Editor.Target.cs\`, \`Source/${safeProj}/${safeProj}.Build.cs\`
+- \`Source/${safeProj}/${safeProj}.h / .cpp\`
+- \`Source/${safeProj}/NexoraCharacter.h / .cpp\`
+- \`Source/${safeProj}/NexoraGameMode.h / .cpp\`
+- \`Source/${safeProj}/${safeProj}LevelGenerator.h / .cpp\` (procedural Perlin heightmap mesh)
+- \`Source/${safeProj}/${safeProj}HUDWidget.h / .cpp\`
+- \`Content/Python/import_sketchfab_assets.py\` & \`Scripts/build_ue5_level.py\`
+- \`Assets_Manifest.json\`, \`Config/DefaultEngine.ini\`
 `;
   return [
-    { path: `Source/${safeProj}/${safeProj}.Build.cs`, language: "csharp", content: buildCs },
+    { path: `${safeProj}.uproject`, language: "json", content: uprojectJson },
     { path: `Source/${safeProj}.Target.cs`, language: "csharp", content: targetCs },
+    { path: `Source/${safeProj}Editor.Target.cs`, language: "csharp", content: editorTargetCs },
+    { path: `Source/${safeProj}/${safeProj}.Build.cs`, language: "csharp", content: buildCs },
+    { path: `Source/${safeProj}/${safeProj}.h`, language: "cpp", content: moduleH },
+    { path: `Source/${safeProj}/${safeProj}.cpp`, language: "cpp", content: moduleCpp },
     { path: `Source/${safeProj}/NexoraCharacter.h`, language: "cpp", content: charH },
     { path: `Source/${safeProj}/NexoraCharacter.cpp`, language: "cpp", content: charCpp },
     { path: `Source/${safeProj}/NexoraGameMode.h`, language: "cpp", content: modeH },
     { path: `Source/${safeProj}/NexoraGameMode.cpp`, language: "cpp", content: modeCpp },
+    { path: `Source/${safeProj}/${safeProj}LevelGenerator.h`, language: "cpp", content: levelGenH },
+    { path: `Source/${safeProj}/${safeProj}LevelGenerator.cpp`, language: "cpp", content: levelGenCpp },
+    { path: `Source/${safeProj}/${safeProj}HUDWidget.h`, language: "cpp", content: hudH },
+    { path: `Source/${safeProj}/${safeProj}HUDWidget.cpp`, language: "cpp", content: hudCpp },
+    { path: "Assets_Manifest.json", language: "json", content: assetsManifestJson },
+    { path: "Content/Python/import_sketchfab_assets.py", language: "python", content: importSketchfabPy },
     { path: "Scripts/build_ue5_level.py", language: "python", content: uePython },
     { path: "Config/DefaultEngine.ini", language: "text", content: engineIni },
+    { path: "README.md", language: "markdown", content: readmeMd },
     { path: "README_UNREAL5_SETUP.md", language: "markdown", content: readmeMd }
   ];
 }
@@ -13778,7 +14757,8 @@ var WEB_APP_KEYWORDS = [
 var MULTILINGUAL_LEXICON = [
   // Hindi / Hinglish / Urdu
   [/(?:जीटीए|\bgta\b|चोर\s*पुलिस|गैंगस्टर|माफिया|गुंडा|\bcrime city\b|\bdesi crime\b|\bgunda\b|\bchor\s*police\b|\bshahar\b|\bshehar\b|\bsheher\b)/i, " open_world_gta gangster crime city sandbox game "],
-  [/(?:गाड़ी|कार|रेसिंग|बाइक|मोटरसाइकिल|ट्रक|\bgaadi\b|\bgadi\b|\bauto\s*rickshaw\b|\btez\s*daud\b|\bchala(?:na|o|ne)\b)/i, " supercar racing car highway game "],
+  [/(?:गाड़ी|कार|रेसिंग|बाइक|मोटरसाइकिल|ट्रक|\bgaadi\b|\bgadi\b|\bauto\s*rickshaw\b|\btez\s*daud\b)/i, " supercar racing car highway game "],
+  [/(?:ट्रैक्टर|खेती|किसान|गाँव|गांव|\btractor\b|\bkheti\b|\bkisan\b|\bgaon\b)/i, " farm tractor village sandbox game "],
   [/(?:टैंक|तोप|गोला|\btank\b|\bartillery\b)/i, " tank_war armored tank warfare game "],
   [/(?:माइनक्राफ्ट|ब्लॉक|ब्लाक|\bminecraft\b|\bvoxel\b)/i, " voxel_sandbox minecraft block builder game "],
   [/(?:बंदूक|गोली|शूटर|लड़ाई|तलवार|जंग|फौजी|\bbandook\b|\bgoli\b|\bgoliyan\b|\bladai\b|\btalwar\b|\byudh\b|\bkushti\b)/i, " shooter gun combat fighting game "],
@@ -13869,9 +14849,21 @@ var GAME_KEYWORDS = [
     title: "Voxel Craft 3D World"
   },
   {
+    category: "sandbox",
+    subArchetype: "sandbox_world",
+    rx: /\b(farm(?:ing)?|tractor|kheti|kisan|harvest|crop|barn|ranch|village\s*life|tycoon)\b/i,
+    title: "Countryside Farm & Tractor 3D"
+  },
+  {
+    category: "sandbox",
+    subArchetype: "sandbox_world",
+    rx: /\b(pirate|ship\s*battle|naval|boat|yacht|sail(?:ing)?|submarine|naav|samundar)\b/i,
+    title: "Ocean Voyage & Pirate Seas"
+  },
+  {
     category: "racing",
     subArchetype: "supercar",
-    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|motorbike|superbike|bike|ducati|harley|ktm|driving|open[- ]world driv|lamborghini|ferrari|bugatti|porsche|supra|mustang|bmw|thar)\b/i,
+    rx: /\b(rac(?:e|ing)|drift|car|supercar|formula|f1|kart|rally|highway|traffic|motorcycle|motorbike|superbike|bike|ducati|harley|ktm|driving|open[- ]world driv|lamborghini|ferrari|bugatti|porsche|supra|mustang|bmw|thar|truck|bus|train|locomotive|off[- ]?road|jeep)\b/i,
     title: "Apex Supercar Circuit"
   },
   {
@@ -13943,8 +14935,8 @@ var GAME_KEYWORDS = [
   {
     category: "simulator",
     subArchetype: "flight_sim",
-    rx: /\b(simulat(?:or|ion)|flight|pilot|plane|jet|airplane|helicopter|chopper|rocket|tycoon|farm|truck|train|locomotive|boat|ship|pirate)\b/i,
-    title: "Aero Flight & World Sim"
+    rx: /\b(flight|pilot|plane|jet|airplane|helicopter|chopper|rocket|fly(?:ing)?\s*sim|aero)\b/i,
+    title: "Aero Flight & Air Combat Sim"
   },
   {
     category: "platformer",
@@ -14132,7 +15124,7 @@ function detectWorldBiome(lower, category, subArchetype) {
   if (/\b(colosseum|arena|gladiator|dojo|knight|medieval|castle|samurai|ninja)\b/.test(lower) || category === "fighting") {
     return "colosseum";
   }
-  if (/\b(forest|jungle|woods|park|nature|trees|dino|dinosaur|dragon)\b/.test(lower)) {
+  if (/\b(forest|jungle|woods|park|nature|trees|dino|dinosaur|dragon|farm|farming|tractor|village|kheti|crop|barn|ranch)\b/.test(lower)) {
     return "forest";
   }
   if (/\b(cyber|neon grid|matrix|synthwave|tron|sci-?fi|futuristic|fps|sniper|valorant|halo)\b/.test(lower)) {
@@ -14151,9 +15143,9 @@ function isIncrementalTweakPrompt(prompt, prevState) {
   const raw = (prompt || "").trim();
   const lower = normalizeMultilingualPrompt(raw);
   if (!lower) return true;
-  if (/\b(new game|another game|different game|start over|reset game|from scratch|naya game|dusra game|new app|another app|different app|new website|instead of this|switch to (?:a )?new)\b/i.test(
+  if (/\b(new game|another game|different game|start over|reset game|from scratch|naya game|dusra game|new app|another app|different app|new website|naya app|dusra app|instead of this|switch to (?:a )?new|completely different)\b/i.test(
     lower
-  ) || /\b(make a new|build a new|create a new)\s+(?:3d\s+|2d\s+)?(?:game|app|webapp|website|site|project|world)\b/i.test(
+  ) || /\b(make a new|build a new|create a new|generate a new)\s+(?:ultra[- ]?realistic\s+)?(?:3d\s+|2d\s+)?(?:game|app|webapp|website|site|project|world)\b/i.test(
     lower
   )) {
     return false;
@@ -14161,9 +15153,16 @@ function isIncrementalTweakPrompt(prompt, prevState) {
   const matchedApp = WEB_APP_KEYWORDS.find((k) => k.rx.test(lower));
   const matchedGame = GAME_KEYWORDS.find((k) => k.rx.test(lower));
   const prevWasApp = isWebAppCategory(prevState.category);
-  const explicitUpgradeIntent = /\b(upgrade|update|improve|enhance|modify|tweak|patch|fix|polish|refine|rework|redesign|revamp|overhaul|extend|expand|optimize|buff|nerf|level\s*\d+|next level|new level|new map|new stage|new boss|new car|new weapon|new mode|new feature|new enemy|new enemies|boss fight|better graphics|more realistic|ultra realistic graphics|realistic graphics|hd graphics|graphics|add|include|enable|switch|change|make it|make the|give me|give it|put|spawn|attach|equip|unlock|increase|reduce|more|less|harder|easier|faster|slower|bigger|smaller|apply|set|turn on|turn off|toggle|keep the|same game|existing game|current game|this game|this app|current app|in this|to this|badhao|sudhar|udgrade|upgarde|isme|iss game|iss app|yeh game|ye game|yeh app|ye app|dal do|laga do|jodo)\b/i.test(
+  const strongUpgradeVerb = /\b(upgrade|update|improve|enhance|modify|tweak|patch|fix|polish|refine|rework|redesign|revamp|overhaul|extend|expand|optimize|buff|nerf|level\s*\d+|next level|new level|new map|new stage|new boss|new car|new weapon|new mode|new feature|new enemy|new enemies|boss fight|better graphics|more realistic|ultra realistic graphics|realistic graphics|hd graphics|4k graphics|rtx|graphics|add|also add|include|enable|switch|change|make it|make the|make this|give me|give it|put|spawn|attach|equip|unlock|increase|reduce|more|less|harder|easier|faster|slower|bigger|smaller|taller|wider|darker|brighter|smoother|cooler|cleaner|better|apply|set|turn on|turn off|toggle|keep the|same game|existing game|current game|this game|this app|current app|in this|to this|inside|detail|details|detailed|badhao|sudhar|udgrade|upgarde|isme|iss game|iss app|yeh game|ye game|yeh app|ye app|dal do|daal do|laga do|jodo|karo|kar do|aur|jyada|mast|theek|sahi|behtar)\b/i.test(
     lower
   );
+  const gameFeatureNoun = /\b(drift|smoke|flames?|fire|police chase|wanted|shield|boost|nitro|turbo|power-?ups?|coins?|missions?|checkpoints?|lag|bugs?|float(?:ing)?|clip(?:ping)?|stiff|recoil|sfx|vfx|fx|hud|minimap|radar|shadows?|reflections?|lighting|particles?|rainy?|foggy?|snowy?|stormy?)\b/i.test(
+    lower
+  );
+  const matchesDifferentGameGenre = Boolean(
+    matchedGame && !prevWasApp && (matchedGame.category !== prevState.category || matchedGame.subArchetype !== prevState.subArchetype)
+  );
+  const explicitUpgradeIntent = strongUpgradeVerb || !matchedApp && !matchesDifferentGameGenre && gameFeatureNoun;
   if (explicitUpgradeIntent) {
     const explicitSwitchToWebApp = /\b(new app|web ?app|website|switch to (?:an? )?(?:app|website)|turn.*into (?:an? )?(?:app|website)|instead of (?:the )?game)\b/i.test(
       lower
@@ -14179,21 +15178,26 @@ function isIncrementalTweakPrompt(prompt, prevState) {
     }
     return true;
   }
-  if (matchedApp && (matchedApp.category !== prevState.category || matchedApp.subArchetype !== prevState.subArchetype)) {
+  const hasFreshCreationVerb = /\b(make an?|build an?|create an?|generate an?|design an?|banao)\b/i.test(lower);
+  const mentionsSameProjectContext = /\b(it|its|this|same|current|existing|here|also|plus)\b/i.test(lower);
+  if (matchedApp && (matchedApp.category !== prevState.category || matchedApp.subArchetype !== prevState.subArchetype) && (hasFreshCreationVerb || !mentionsSameProjectContext)) {
     return false;
   }
-  if (matchedGame && (matchedGame.category !== prevState.category || matchedGame.subArchetype !== prevState.subArchetype)) {
+  if (matchedGame && (matchedGame.category !== prevState.category || matchedGame.subArchetype !== prevState.subArchetype) && (hasFreshCreationVerb || !prevWasApp && !mentionsSameProjectContext)) {
     return false;
   }
   const subjectTokenMatch = lower.match(
-    /\b(dragon|dinosaur|trex|t-rex|bike|motorcycle|ducati|pirate|ship|boat|train|spiderman|spider-man|batman|ironman|cricket|football|soccer|zombie|granny|minecraft|gta|tank|helicopter|lamborghini|ferrari|knight|samurai|ninja|calculator|weather|piano|beatmaker|music|fitness|workout|timer|pomodoro|clock|quiz|notes|converter|password|portfolio|restaurant|tic|memory|typing|palette|kanban|fullstack|full-stack|express|sqlite|database|backend)\b/
+    /\b(dragon|dinosaur|trex|t-rex|bike|motorcycle|ducati|pirate|ship|boat|train|tractor|farm|farming|village|kheti|cooking|kitchen|restaurant|chef|hospital|school|spiderman|spider-man|batman|ironman|cricket|football|soccer|zombie|granny|horror|ghost|bhoot|minecraft|gta|tank|helicopter|lamborghini|ferrari|knight|samurai|ninja|archery|bow|shark|submarine|calculator|weather|piano|beatmaker|music|fitness|workout|timer|pomodoro|clock|quiz|notes|converter|password|portfolio|tic|memory|typing|palette|kanban|fullstack|full-stack|express|sqlite|database|backend)\b/
   );
-  if (subjectTokenMatch && !(prevState.rawPrompt || "").toLowerCase().includes(subjectTokenMatch[1])) {
+  if (subjectTokenMatch && !mentionsSameProjectContext && !(prevState.rawPrompt || "").toLowerCase().includes(subjectTokenMatch[1])) {
     return false;
   }
   const words = raw.toLowerCase().split(/\s+/);
-  const modifierOnlyRx = /\b(rain|snow|mist|fog|night|sunset|daylight|dark mode|light mode|faster|turbo|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore|camera|first-person|third-person|isometric|harder|easier|level|boss|multiplayer)\b/;
-  if (words.length <= 8 && modifierOnlyRx.test(lower) && !matchedApp && !matchedGame) {
+  const modifierOnlyRx = /\b(rain|rainy|snow|snowy|mist|fog|foggy|night|sunset|daylight|dark mode|light mode|faster|turbo|nitro|speed|shake|combo|multiplier|boost|trail|particle|neon|crimson|emerald|purple|gold|more rival|hardcore|camera|first-person|third-person|isometric|harder|easier|level|boss|multiplayer|realistic|ultra|hd|sky|trees|buildings|roads?|water|lights?|shadows?|drift|smoke|flames?|police|helicopter|music|sound|hud|minimap|fps|controls?|mobile|touch|menu|shop|garage)\b/;
+  if (words.length <= 24 && modifierOnlyRx.test(lower) && !hasFreshCreationVerb) {
+    return true;
+  }
+  if (mentionsSameProjectContext && !hasFreshCreationVerb && !(matchedApp && !prevWasApp) && !(matchedGame && prevWasApp)) {
     return true;
   }
   return false;
@@ -14370,9 +15374,27 @@ function parseUniversalPrompt(prompt, engine, mode, difficulty, prevState) {
   if (hasCameraShake) featuresSet.add("camera shake");
   if (hasComboMultiplier) featuresSet.add("combo multiplier");
   if (resolvedKind === "video3d") featuresSet.add("cinematic orbit cut");
+  const detailFeatureMatchers = [
+    [/\b(drift|tire smoke|skid)\b/i, "drift smoke & skid FX"],
+    [/\b(police|cop|wanted|chase|siren)\b/i, "police pursuit AI"],
+    [/\b(boss|titan|dragon boss|mega)\b/i, "boss encounter wave"],
+    [/\b(shield|armor|invincib|power-?up)\b/i, "shield & power-ups"],
+    [/\b(nitro|turbo|afterburner|overdrive)\b/i, "turbo nitro burst"],
+    [/\b(minimap|radar|gps|compass)\b/i, "live minimap radar"],
+    [/\b(mission|quest|objective|checkpoint|stage)\b/i, "mission checkpoints"],
+    [/\b(reflection|puddle|wet|rtx|ultra realistic|hd|4k)\b/i, "enhanced PBR reflections"],
+    [/\b(helicopter|chopper|jet|drone|aircraft)\b/i, "aerial patrols"],
+    [/\b(headlight|neon|glow|spotlight|volumetric)\b/i, "volumetric light cones"],
+    [/\b(sound|music|audio|sfx|engine roar|synth)\b/i, "procedural Web Audio SFX"],
+    [/\b(coin|gem|ring|loot|treasure|pickup)\b/i, "collectible reward pickups"],
+    [/\b(explosion|blast|fire|flame|spark)\b/i, "dynamic explosion & flame VFX"]
+  ];
+  for (const [rx, label] of detailFeatureMatchers) {
+    if (rx.test(lower)) featuresSet.add(label);
+  }
   const promptKeywords = extractPromptKeywords(text);
-  const mergedKeywords = incremental && prevState ? Array.from(/* @__PURE__ */ new Set([...prevState.promptKeywords || [], ...promptKeywords])).slice(0, 12) : promptKeywords;
-  const combinedRawPrompt = incremental && prevState?.rawPrompt ? prevState.rawPrompt.toLowerCase().includes(text.toLowerCase()) || !text ? prevState.rawPrompt : `${prevState.rawPrompt} | ${text}`.slice(0, 600) : text || prevState?.rawPrompt || title;
+  const mergedKeywords = incremental && prevState ? Array.from(/* @__PURE__ */ new Set([...prevState.promptKeywords || [], ...promptKeywords])).slice(0, 20) : promptKeywords;
+  const combinedRawPrompt = incremental && prevState?.rawPrompt ? prevState.rawPrompt.toLowerCase().includes(text.toLowerCase()) || !text ? prevState.rawPrompt : `${prevState.rawPrompt} | ${text}`.slice(0, 1200) : text || prevState?.rawPrompt || title;
   return {
     category,
     subArchetype,
@@ -15216,6 +16238,9 @@ function getToolCreditCostTenths(tool, options) {
     return APP_GEN_COST_TENTHS;
   }
   if (tool === "video") {
+    if (options?.mode === "free_cinema") {
+      return 0;
+    }
     const rawDuration = options?.durationSeconds;
     const durationSeconds = typeof rawDuration === "number" && Number.isFinite(rawDuration) ? Math.max(4, Math.min(600, Math.round(rawDuration))) : VIDEO_BASE_DURATION_SECONDS;
     return Math.max(
@@ -17859,52 +18884,84 @@ function buildShortsBeats(topic, count, language) {
     };
   });
 }
-function buildCinematicBeats(topic, count, primaryBiome, language) {
+function extractPromptDetailBeats(topic) {
   const clean = topic.trim();
-  const sentences = clean.split(/[.!?;\n]+/).map((s) => s.trim()).filter((s) => s.length > 5);
-  const shortSubject = clean.replace(/^(create|make|generate|a|an|the|explain)\s+/i, "").split(/\s+/).slice(0, 7).join(" ") || "the journey";
+  const wordCount = clean.split(/\s+/).filter(Boolean).length;
+  const rawClauses = clean.split(/(?:[.!?;\n]+|,\s*(?:then|and\s+then|next|after\s+that|suddenly|finally|while|as\s+the)\s+)/i).map((s) => s.trim()).filter((s) => s.length > 6);
+  const clauses = rawClauses.length > 0 ? rawClauses : [clean];
+  const detailTier = wordCount >= 32 || clauses.length >= 4 ? "detailed" : wordCount >= 14 || clauses.length >= 2 ? "standard" : "concise";
+  const lensNotes = [
+    "24mm wide anamorphic establish, sweeping parallax",
+    "35mm dynamic gimbal tracking, natural depth compression",
+    "50mm low-angle push-in, sculpted rim lighting",
+    "85mm shallow-DOF hero close-up, crisp micro-textures",
+    "28mm aerial drone crane sweep, volumetric atmosphere",
+    "40mm side-pan motion blur, glowing specular highlights",
+    "70mm over-the-shoulder reveal, layered foreground bokeh",
+    "24mm sunset horizon pullback, long dramatic shadows",
+    "50mm orbit arc freeze-frame, floating atmospheric particles",
+    "35mm golden epilogue glide, reflective wet surfaces"
+  ];
+  return { clauses, wordCount, detailTier, lensNotes };
+}
+function buildCinematicBeats(topic, count, primaryBiome, language, clauses) {
+  const clean = topic.trim();
+  const sentences = clauses && clauses.length > 0 ? clauses : clean.split(/[.!?;\n]+/).map((s) => s.trim()).filter((s) => s.length > 5);
+  const shortSubject = clean.replace(/^(create|make|generate|a|an|the|explain)\s+/i, "").split(/\s+/).slice(0, 8).join(" ") || "the journey";
   const isHindi = language === "Hindi" || language === "Hinglish";
   const actBlueprints = [
     {
-      title: "Shot 1 \xB7 Wide Horizon Establish",
+      title: "Wide Horizon Establish",
       narration: isHindi ? `Kahani ki shuruat hoti hai \u2014 ${shortSubject} ek shandaar drishya mein jeevant ho uthta hai.` : `Sweeping wide across the horizon as ${shortSubject} steps into motion under dramatic light.`,
       keyPoint: "Wide orbit \xB7 Opening establish"
     },
     {
-      title: "Shot 2 \xB7 Tracking Momentum",
+      title: "Tracking Momentum",
       narration: isHindi ? `Raftar tez hoti hai jab ${shortSubject} aage badhta hai aur camera saath track karta hai.` : `Momentum surges forward through the world as the camera locks into a fluid tracking push on ${shortSubject}.`,
       keyPoint: "Tracking pan \xB7 Rising pace"
     },
     {
-      title: "Shot 3 \xB7 Low-Angle Tension",
+      title: "Low-Angle Tension",
       narration: isHindi ? `Mausam aur roshni badalti hai \u2014 ab ${shortSubject} ke har kadam par romanch dikhta hai.` : `Atmosphere deepens and shadows stretch as a low-angle push brings ${shortSubject} into sharp focus.`,
       keyPoint: "Low-angle dolly \xB7 Dramatic tension"
     },
     {
-      title: "Shot 4 \xB7 Climax Breakthrough",
+      title: "Detail Close-Up Beat",
+      narration: isHindi ? `Har chhota detail ubhar kar aata hai \u2014 textures, reflections, aur tez energy poora mahaul badal deti hai.` : `A razor-sharp close-up lingers on intricate surface detail, dynamic reflections, and focused energy.`,
+      keyPoint: "85mm close-up \xB7 Visual craft"
+    },
+    {
+      title: "Climax Breakthrough",
       narration: isHindi ? `Sabse bada mod \u2014 tez movement aur roshan energy ke beech poora scene chamak uthta hai.` : `At peak velocity, light trails and dynamic motion converge in a high-energy climax sequence.`,
       keyPoint: "Dolly-in \xB7 Peak climax beat"
     },
     {
-      title: "Shot 5 \xB7 Golden Crane Finale",
+      title: "Escalation Sequence",
+      narration: isHindi ? `Kahani aur gehri hoti hai \u2014 naye angles aur dramatic shadows action ko agle level par le jaate hain.` : `The sequence escalates with swept camera angles, layered atmospheric depth, and accelerating pace.`,
+      keyPoint: "Dynamic orbit \xB7 Escalation"
+    },
+    {
+      title: "Golden Crane Finale",
       narration: isHindi ? `Oonchai se aakhiri drishya \u2014 sunahri roshni mein ${shortSubject} ka poora safar dikhta hai.` : `Rising into a sweeping aerial crane shot, golden light bathes the landscape as the finale unfolds.`,
       keyPoint: "Aerial flyover \xB7 Resolution"
     },
     {
-      title: "Shot 6 \xB7 Epilogue Sweep",
+      title: "Epilogue Sweep",
       narration: isHindi ? `Safar poora hota hai, aur ek yaadgar nazara screen par chhod jaata hai.` : `A serene horizon sweep closes the sequence with lingering reflections and glowing atmosphere.`,
       keyPoint: "Zoom sweep \xB7 Closing epilogue"
     }
   ];
   return Array.from({ length: count }, (_, idx) => {
     const bp = actBlueprints[idx % actBlueprints.length];
-    const uniqueSentence = sentences[idx] && sentences[idx].toLowerCase() !== sentences[0]?.toLowerCase() ? sentences[idx] : idx === 0 && sentences.length > 1 ? sentences[0] : void 0;
+    const uniqueSentence = sentences.length > 1 && sentences[idx] ? sentences[idx] : idx === 0 && sentences.length === 1 && sentences[0].length > 35 ? sentences[0] : void 0;
+    const derivedShortLabel = uniqueSentence ? uniqueSentence.split(/\s+/).slice(0, 4).join(" ").replace(/[,:;]+$/, "") : "";
+    const title = `Shot ${idx + 1} \xB7 ${derivedShortLabel && derivedShortLabel.length >= 4 && sentences.length > 1 ? derivedShortLabel : bp.title}`;
     const narration = uniqueSentence || bp.narration;
     return {
-      title: bp.title,
+      title,
       narration,
-      subtitle: narration.length > 82 ? `${narration.slice(0, 79).trimEnd()}...` : narration,
-      keyPoint: uniqueSentence && uniqueSentence.length <= 48 ? uniqueSentence : `${bp.keyPoint} \xB7 ${primaryBiome.replace("_", " ")}`
+      subtitle: narration.length > 88 ? `${narration.slice(0, 85).trimEnd()}...` : narration,
+      keyPoint: uniqueSentence && uniqueSentence.length <= 52 ? uniqueSentence : `${bp.keyPoint} \xB7 ${primaryBiome.replace("_", " ")}`
     };
   });
 }
@@ -17920,16 +18977,13 @@ function synthesizeLocalVideoStoryboard(params) {
   const baseMood = isSlideshow ? "cozy" : inferMoodFromTopic(rawLower, params.style, primaryBiome);
   const baseWeather = isSlideshow ? "clear" : inferWeatherFromText(rawLower, primaryBiome, baseMood);
   const actorTemplates = inferActorsFromTopic(rawLower);
-  const sceneCount = Math.max(
-    3,
-    Math.min(
-      6,
-      isSlideshow ? params.durationSeconds >= 120 ? 6 : 5 : isShorts ? 4 : params.durationSeconds >= 180 ? 6 : params.durationSeconds >= 90 ? 5 : 4
-    )
-  );
+  const detailMeta = extractPromptDetailBeats(rawTopic);
+  const baseSceneCount = isSlideshow ? params.durationSeconds >= 120 ? 6 : 5 : isShorts ? detailMeta.detailTier === "detailed" ? 6 : 4 : params.durationSeconds >= 180 ? 6 : params.durationSeconds >= 90 ? 5 : 4;
+  const detailBonus = detailMeta.detailTier === "detailed" ? Math.max(2, detailMeta.clauses.length - baseSceneCount) : detailMeta.detailTier === "standard" ? 1 : 0;
+  const sceneCount = Math.max(3, Math.min(10, baseSceneCount + detailBonus));
   const slideBeats = isSlideshow ? buildPresentationSlides(rawTopic, sceneCount, params.language) : null;
   const shortsBeats = isShorts ? buildShortsBeats(rawTopic, sceneCount, params.language) : null;
-  const beats = slideBeats || shortsBeats || buildCinematicBeats(rawTopic, sceneCount, primaryBiome, params.language).map((b) => ({
+  const beats = slideBeats || shortsBeats || buildCinematicBeats(rawTopic, sceneCount, primaryBiome, params.language, detailMeta.clauses).map((b) => ({
     title: b.title,
     narration: b.narration,
     subtitle: b.subtitle,
@@ -18028,7 +19082,7 @@ function synthesizeLocalVideoStoryboard(params) {
       actors,
       props: buildPropsForAct(arc.biome, idx, lower),
       elements: [],
-      imagePrompt: `Ultra-realistic 35mm anamorphic cinema still, ${shot.replace(/-/g, " ")} framing, ${isSlideshow ? "editorial studio composition" : idx % 2 === 0 ? "sweeping orbit tracking shot" : "dramatic shallow-DOF dolly-in"}: ${expandedSubject}. Scene moment: ${beat.title} \u2014 ${beat.narration}. Environment: ${arc.biome.replace("_", " ")} setting, ${arc.mood.replace("_", " ")} volumetric rim lighting, ${arc.weather} atmosphere, rich surface micro-textures, natural skin/metal specular highlights, optical bokeh depth, zero embedded text or watermark.`
+      imagePrompt: `Ultra-realistic 35mm anamorphic cinema still, ${detailMeta.lensNotes[idx % detailMeta.lensNotes.length]}, ${shot.replace(/-/g, " ")} framing, ${isSlideshow ? "editorial studio composition" : idx % 2 === 0 ? "sweeping orbit tracking shot" : "dramatic shallow-DOF dolly-in"}: ${expandedSubject}. Specific moment (${idx + 1}/${sceneCount}): ${beat.title} \u2014 ${beat.narration}. Environment: ${arc.biome.replace("_", " ")} setting, ${arc.mood.replace("_", " ")} volumetric rim lighting, ${arc.weather} atmosphere, rich surface micro-textures, natural skin/metal specular highlights, optical bokeh depth, physically plausible shadows, zero embedded text or watermark.`
     };
   });
   const normalizedScenes = normalizeStoryboardDurations(
@@ -23653,7 +24707,7 @@ app.post("/api/video/veo", async (req, res) => {
       language: language || "English",
       cameraOverride: cameraOverride || "auto"
     });
-    let directorModelLabel = effectiveSource === "yt_ai" ? "YT AI Creator Pipeline" : effectiveSource === "google_vids" ? "Google Vids \xB7 AI Deck" : effectiveSource === "zsky_ai" ? "ZSky AI \xB7 Motion Director" : effectiveSource === "meta_ai" ? "Meta AI Visual Director" : "Meta AI \xB7 YT AI \xB7 Google Vids";
+    let directorModelLabel = effectiveSource === "yt_ai" ? "YT AI Creator Pipeline" : effectiveSource === "google_vids" ? "Google Vids \xB7 AI Deck" : effectiveSource === "zsky_ai" ? "ZSky AI \xB7 Motion Director" : effectiveSource === "meta_ai" ? "NEXORA Free Cinema Director" : "NEXORA Free Cinema Director";
     const openRouterKey = (process.env.OPENROUTER_API_KEY || "").trim();
     const togetherKey = (process.env.TOGETHER_API_KEY || "").trim();
     const hasGeminiKey = isEnvConfigured("GEMINI_API_KEY", "MY_GEMINI_API_KEY");
@@ -23662,10 +24716,13 @@ app.post("/api/video/veo", async (req, res) => {
     const llamaAuthKey = togetherKey || openRouterKey;
     const llamaModelId = togetherKey ? "meta-llama/Llama-3.3-70B-Instruct-Turbo" : effectiveSource === "zsky_ai" ? "qwen/qwen-2.5-72b-instruct" : "meta-llama/llama-3.3-70b-instruct";
     let scriptApplied = false;
+    const promptWordCount = cleanPrompt.split(/\s+/).filter(Boolean).length;
+    const isDetailedVideoPrompt = promptWordCount >= 22 || cleanPrompt.includes(".");
     const directorJsonPrompt = `Create a cohesive ${Math.max(3, baseBoard.scenes.length)}-shot ${sourceDisplayName} (${inferredFormat === "presentation_slideshow" ? "widescreen executive presentation deck with 3 crisp bullets per slide" : inferredFormat === "shorts" ? "vertical YouTube Shorts with scroll-stopping hook and fast non-repetitive narration" : "cinematic motion video storyboard with evolving camera shots, subject motion, and dramatic lighting"}) about: "${cleanPrompt}". Style: ${style}. Language for title/narration/subtitle/keyPoints: ${language}.
+${isDetailedVideoPrompt ? "DETAILED PROMPT SCALING: The user wrote a detailed prompt. Cover EVERY character, location, action beat, mood, color, lighting cue, and transition mentioned across distinct shots \u2014 never omit, summarize away, or flatten specific user details!" : "Expand creatively with rich environments, distinct camera lenses/movements, volumetric lighting, and specific visual textures for every shot."}
 Never repeat identical lines, loops, or canned filler across shots. Match tone and language cleanly.
 Return ONLY valid JSON:
-{"title":"...","scenes":[{"title":"Shot 1 \xB7 ...","narration":"...","subtitle":"...","keyPoints":["Camera & Lighting note","Audio/Pacing cue"],"imagePrompt":"rich English visual direction specifying environment, subject details, motion, camera framing (pan/dolly/tracking/close-up/wide), color palette, and lighting with zero text overlays"}]}`;
+{"title":"...","scenes":[{"title":"Shot 1 \xB7 ...","narration":"...","subtitle":"...","keyPoints":[],"imagePrompt":"rich English visual direction specifying environment, subject details, lens/framing (pan/dolly/tracking/close-up/wide), motion, color palette, and volumetric lighting with zero text overlays"}]}`;
     if (llamaAuthUrl && llamaAuthKey && !isExtend) {
       try {
         const llamaResp = await fetch(llamaAuthUrl, {
@@ -23721,14 +24778,32 @@ Return ONLY valid JSON:
     }
     if (!scriptApplied && ai && !isExtend) {
       try {
+        let groundedFacts = "";
+        try {
+          const searchResp = await ai.models.generateContent({
+            model: FREE_SCRIPT_MODEL,
+            contents: `Provide 3 concise, verified, unbiased factual highlights about: "${cleanPrompt}". No fluff.`,
+            config: {
+              tools: [{ googleSearch: {} }],
+              abortSignal: AbortSignal.timeout(7e3)
+            }
+          });
+          if (searchResp.text && searchResp.text.trim().length > 20) {
+            groundedFacts = `
+
+Grounded real-world context (use accurately without bias):
+${searchResp.text.trim().slice(0, 700)}`;
+          }
+        } catch {
+        }
         const gemResp = await generateContentWithFallback(
           (modelName) => ai.models.generateContent({
             model: modelName,
-            contents: directorJsonPrompt,
+            contents: `${directorJsonPrompt}${groundedFacts}`,
             config: {
               ...sanitizeCustomInstructions(customInstructions) ? {
                 systemInstruction: appendCustomInstructions(
-                  `You are ${sourceDisplayName} Video Director inside NEXORA AI.`,
+                  `You are NEXORA AI Cinema Director. Output clean JSON storyboards with zero debug overlays or canned templates.`,
                   customInstructions
                 )
               } : {},
@@ -23992,6 +25067,216 @@ Return ONLY valid JSON:
       resolution: veoRes,
       interactionId: sessionId,
       storyboard: finalStoryboard
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status >= 400 ? info.status : 500).json({ error: info.message });
+  }
+});
+var nativeVideoOperations = /* @__PURE__ */ new Map();
+app.post("/api/video/generate-native", async (req, res) => {
+  try {
+    const {
+      prompt,
+      aspectRatio = "16:9",
+      mode = "text_to_video",
+      imageBase64,
+      imageMimeType = "image/png",
+      model = "gemini-omni-1.2-flash"
+    } = req.body;
+    const cleanPrompt = (prompt || "").trim();
+    if (!cleanPrompt) {
+      res.status(400).json({ error: "Please enter a video prompt first." });
+      return;
+    }
+    const geminiKey = (process.env.GEMINI_API_KEY || process.env.MY_GEMINI_API_KEY || "").trim();
+    if (!geminiKey) {
+      res.status(403).json({
+        error: "A Gemini API key with video model access (billing enabled) is required for native MP4 video models. Switch to Free Cinema Mode for unlimited 0-credit generation.",
+        requiresPaidVideoAccess: true
+      });
+      return;
+    }
+    const targetModel = model === "veo-3.1-generate-001" ? "veo-3.1-generate-001" : "gemini-omni-1.2-flash";
+    const mediaBetaAi = new GoogleGenAI({
+      apiKey: geminiKey,
+      apiVersion: "v1beta",
+      httpOptions: { headers: { "User-Agent": "aistudio-build" }, timeout: 12e4 }
+    });
+    if (targetModel === "gemini-omni-1.2-flash") {
+      const inputBlocks = [];
+      if (mode === "frames_to_video" && imageBase64 && imageBase64.trim().length > 32) {
+        inputBlocks.push({
+          type: "image",
+          mime_type: imageMimeType,
+          data: imageBase64.replace(/^data:[^;]+;base64,/, "")
+        });
+      }
+      inputBlocks.push({ type: "text", text: cleanPrompt });
+      const opId2 = `omni_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      nativeVideoOperations.set(opId2, { done: false, status: "Rendering motion & physics..." });
+      try {
+        const interaction = await mediaBetaAi.interactions.create({
+          model: targetModel,
+          input: inputBlocks.length === 1 ? cleanPrompt : inputBlocks,
+          response_format: {
+            type: "video",
+            aspect_ratio: aspectRatio === "9:16" ? "9:16" : "16:9"
+          },
+          store: false
+        });
+        const vid = interaction?.output_video;
+        if (vid?.data || vid?.uri) {
+          nativeVideoOperations.set(opId2, {
+            done: true,
+            status: "Finalizing MP4...",
+            videoBase64: vid.data,
+            videoUri: vid.uri,
+            mimeType: vid.mime_type || "video/mp4"
+          });
+          res.json({
+            operationId: opId2,
+            done: true,
+            model: targetModel,
+            status: "MP4 ready",
+            videoBase64: vid.data || "",
+            videoUri: vid.uri || "",
+            mimeType: vid.mime_type || "video/mp4"
+          });
+          return;
+        }
+        nativeVideoOperations.set(opId2, {
+          done: true,
+          status: "No video output returned.",
+          error: "The video model did not return an MP4 stream for this API key."
+        });
+        res.status(403).json({
+          error: "A Gemini API key with paid video model access (billing enabled) is required for native MP4 video generation. Switch to Free Cinema Mode for 0-credit unlimited video creation.",
+          requiresPaidVideoAccess: true
+        });
+        return;
+      } catch (err) {
+        const info = extractErrorInfo(err);
+        const isAccessIssue = info.status === 400 || info.status === 401 || info.status === 403 || info.status === 404 || info.status === 429;
+        res.status(isAccessIssue ? 403 : info.status || 500).json({
+          error: isAccessIssue ? `Native video generation (${targetModel}) requires a Gemini API key with billing/video model access (${info.status}). No fake fallback was substituted \u2014 switch to Free Cinema Mode for 0-credit unlimited videos.` : info.message,
+          requiresPaidVideoAccess: isAccessIssue
+        });
+        return;
+      }
+    }
+    const op = await mediaBetaAi.models.generateVideos({
+      model: targetModel,
+      prompt: cleanPrompt,
+      config: {
+        aspectRatio: aspectRatio === "9:16" ? "9:16" : "16:9",
+        numberOfVideos: 1
+      },
+      ...mode === "frames_to_video" && imageBase64 ? {
+        image: {
+          imageBytes: imageBase64.replace(/^data:[^;]+;base64,/, ""),
+          mimeType: imageMimeType
+        }
+      } : {}
+    });
+    const opId = `veo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    nativeVideoOperations.set(opId, {
+      done: Boolean(op?.done),
+      status: "Rendering motion & physics...",
+      operation: op
+    });
+    res.json({
+      operationId: opId,
+      done: Boolean(op?.done),
+      model: targetModel,
+      status: "Sending prompt to video model..."
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    const isAccessIssue = info.status === 400 || info.status === 401 || info.status === 403 || info.status === 404 || info.status === 429;
+    res.status(isAccessIssue ? 403 : info.status || 500).json({
+      error: isAccessIssue ? `Native video generation requires a Gemini API key with video model access/billing (${info.status}). Switch to Free Cinema Mode for unlimited 0-credit generation.` : info.message,
+      requiresPaidVideoAccess: isAccessIssue
+    });
+  }
+});
+app.get("/api/video/generate-native/status", async (req, res) => {
+  const opId = String(req.query.operationId || "").trim();
+  const entry = nativeVideoOperations.get(opId);
+  if (!entry) {
+    res.status(404).json({ error: "Video operation not found." });
+    return;
+  }
+  if (entry.done) {
+    res.json({
+      done: true,
+      status: entry.error ? "Failed" : "Finalizing MP4...",
+      videoUri: entry.videoUri || "",
+      videoBase64: entry.videoBase64 || "",
+      mimeType: entry.mimeType || "video/mp4",
+      error: entry.error
+    });
+    return;
+  }
+  try {
+    const geminiKey = (process.env.GEMINI_API_KEY || process.env.MY_GEMINI_API_KEY || "").trim();
+    const mediaBetaAi = new GoogleGenAI({
+      apiKey: geminiKey,
+      apiVersion: "v1beta",
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+    });
+    const updated = await mediaBetaAi.operations.getVideosOperation({ operation: entry.operation });
+    if (updated?.done) {
+      const genVid = updated.response?.generatedVideos?.[0]?.video;
+      entry.done = true;
+      entry.status = "Finalizing MP4...";
+      entry.videoUri = genVid?.uri || "";
+      entry.videoBase64 = genVid?.videoBytes || "";
+      entry.mimeType = "video/mp4";
+      res.json({
+        done: true,
+        status: "Finalizing MP4...",
+        videoUri: entry.videoUri,
+        videoBase64: entry.videoBase64,
+        mimeType: entry.mimeType
+      });
+      return;
+    }
+    entry.operation = updated;
+    res.json({ done: false, status: "Rendering motion & physics..." });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status >= 400 ? info.status : 500).json({ error: info.message });
+  }
+});
+app.post("/api/research", async (req, res) => {
+  try {
+    const { query } = req.body;
+    const cleanQuery = (query || "").trim();
+    if (!cleanQuery) {
+      res.status(400).json({ error: "Research query is required." });
+      return;
+    }
+    const ai = isEnvConfigured("GEMINI_API_KEY", "MY_GEMINI_API_KEY") ? getGeminiClient() : null;
+    if (!ai) {
+      res.status(503).json({ error: "Gemini API key is not configured for grounded search." });
+      return;
+    }
+    const resp = await ai.models.generateContent({
+      model: FREE_SCRIPT_MODEL,
+      contents: `Provide concise, neutral, evidence-based research highlights for: "${cleanQuery}". Avoid bias or speculation.`,
+      config: {
+        tools: [{ googleSearch: {} }],
+        abortSignal: AbortSignal.timeout(15e3)
+      }
+    });
+    const chunks = resp.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const sources = chunks.map((c) => ({ title: c.web?.title || "", uri: c.web?.uri || "" })).filter((s) => s.uri.startsWith("https://")).slice(0, 8);
+    res.json({
+      query: cleanQuery,
+      summary: (resp.text || "").trim(),
+      sources,
+      grounded: sources.length > 0
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -24398,7 +25683,10 @@ User Request (${cameraView}, ${normalizedDiff}): ${cleanPrompt}` : `New 3D Reque
       primaryColor,
       accentColor,
       playerSpeed: isIncremental && !askedSlowOrEasy ? Math.max(baseParsed.playerSpeed, parsedSpeed) : parsedSpeed,
-      enemyCount: isIncremental && !askedSlowOrEasy ? Math.max(baseParsed.enemyCount, parsedEnemies) : parsedEnemies
+      enemyCount: isIncremental && !askedSlowOrEasy ? Math.max(baseParsed.enemyCount, parsedEnemies) : parsedEnemies,
+      features: baseParsed.features,
+      upgrades: baseParsed.upgrades,
+      promptKeywords: baseParsed.promptKeywords
     });
   } catch (err) {
     const info = extractErrorInfo(err);
@@ -24498,8 +25786,8 @@ app.post("/api/game", async (req, res) => {
     const hasCustomAtmosphere = Boolean(atmosphere && atmosphere !== "Auto");
     const fallbackTitle = parsedIntent.title || cleanPrompt.replace(/\s+/g, " ").trim().slice(0, 46) || (targetMode === "webapp" ? "Interactive Web Studio" : targetMode === "game2d" ? "2D Arcade Game" : targetMode === "video3d" ? "3D Cinematic Scene" : "3D Arena Game");
     const modelCandidates = isFastMode ? ["gemini-3.1-flash-lite", TEXT_MODEL] : profile.geminiCandidates;
-    const thinkingLevel = isFastMode ? ThinkingLevel.LOW : profile.thinkingLevel;
-    const timeoutMs = isFastMode ? 28e3 : 38e3;
+    const thinkingLevel = isFastMode ? ThinkingLevel.LOW : targetEngine === "threejs" ? ThinkingLevel.MEDIUM : profile.thinkingLevel;
+    const timeoutMs = isFastMode ? 35e3 : 75e3;
     const maxOutputTokens = 16384;
     if (targetEngine === "unity" || targetEngine === "unreal" || targetEngine === "roblox" || targetEngine === "blender") {
       const engineSpec = getEngineSpec(targetEngine);
@@ -24654,6 +25942,13 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
           return;
         }
         const parsedProject2 = extractMultiFileProject(rawSuccess2, targetEngine, targetMode, fallbackTitle);
+        const livePreviewHtml2 = (() => {
+          try {
+            return synthesizeCompleteThreeJsProject(parsedIntent).html;
+          } catch {
+            return "";
+          }
+        })();
         sendSse({
           done: true,
           engine: targetEngine,
@@ -24662,7 +25957,7 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
           summary: parsedProject2.summary,
           setupGuide: parsedProject2.setupGuide,
           projectState: parsedIntent,
-          html: "",
+          html: livePreviewHtml2,
           files: parsedProject2.files
         });
         res.end();
@@ -24703,6 +25998,13 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
         return;
       }
       const parsedProject = extractMultiFileProject(rawSuccess, targetEngine, targetMode, fallbackTitle);
+      const livePreviewHtml = (() => {
+        try {
+          return synthesizeCompleteThreeJsProject(parsedIntent).html;
+        } catch {
+          return "";
+        }
+      })();
       res.json({
         engine: targetEngine,
         creationKind: targetMode,
@@ -24710,7 +26012,7 @@ Remember: Start with <!-- TITLE: ... -->, <!-- SUMMARY: ... -->, <!-- SETUP: ...
         summary: parsedProject.summary,
         setupGuide: parsedProject.setupGuide,
         projectState: parsedIntent,
-        html: "",
+        html: livePreviewHtml,
         files: parsedProject.files
       });
       return;
@@ -24870,28 +26172,53 @@ NEVER put a placeholder <canvas> tag in HTML and NEVER call getElementById(...).
      * Bottom-right: Ergonomic arc of distinct buttons (single Jump, Dash, Attack/Fire, Aim/Car) + contextual prompt-toast positioned cleanly ABOVE the controls (bottom: calc(150px + env(safe-area-inset-bottom, 0px))) so it NEVER covers buttons!
    - Lazy AudioContext SFX inside first gesture + clamped delta-time loop (Math.min(clock.getDelta(), 0.05)) + resize & webglcontextlost handlers.`}`;
       const hasFlawFeedback = /\b(basic|broken|repetitive|stiff|clipping|floating|empty|flat|boring|glitch|lag)\b/i.test(cleanPrompt);
+      const isDetailedGamePrompt = cleanPrompt.split(/\s+/).filter(Boolean).length >= 18;
+      const detailScalingNote = isDetailedGamePrompt ? `
+DETAILED PROMPT SCALING (MANDATORY): The user provided a detailed specification. Implement EVERY specific mechanic, enemy, vehicle, landmark, weather cue, color palette, HUD element, camera angle, and visual effect mentioned in: "${cleanPrompt}". Active parsed modules: ${parsedIntent.features.join(", ") || "enhanced PBR lighting & VFX"}. Never compress or skip user details!` : "";
       userPrompt = isRefinement ? `STRICT UPGRADE PRESERVATION: Modify and upgrade the existing ultra-realistic Three.js 3D HTML ${targetMode === "video3d" ? "animation" : "game"} below per USER REQUEST: "${cleanPrompt}" (Camera=${cameraView}, Difficulty=${difficulty}).
-${hasFlawFeedback ? "SELF-CORRECTION PRIORITY: The user flagged flaws in the current build (e.g., stiff camera, missing ground snapping/AABB collision, floating objects, empty terrain, or repetitive layout). Diagnose and fix those exact weaknesses while noticeably upgrading visual depth, landmarks, and responsiveness!" : ""}
+${hasFlawFeedback ? "SELF-CORRECTION PRIORITY: The user flagged flaws in the current build (e.g., stiff camera, missing ground snapping/AABB collision, floating objects, empty terrain, or repetitive layout). Diagnose and fix those exact weaknesses while noticeably upgrading visual depth, landmarks, and responsiveness!" : ""}${detailScalingNote}
 CRITICAL: Keep the existing game title (<title>), core genre, player/vehicle/entities, 3D world, controls, and working gameplay mechanics intact. ONLY add or upgrade what the user specifically requested\u2014do NOT reset or replace the game with a different game! ${atmosphereInstruction}
 Ensure <script type="module">, <!-- BLUEPRINT: ... -->, GLTFLoader/DRACOLoader + procedural PBR fallbacks, document.body.appendChild(renderer.domElement), articulated hierarchical THREE.Group rigs (pelvis/shoulder/elbow/thigh/knee), grounded radial contact shadows + AABB solid bounds, smooth damped camera + state handling (idle/move/sprint/jump/action), seamless fBm CanvasTexture ground, EffectComposer + UnrealBloomPass + OutputPass, right-half touch-drag camera orbit, hit-stop frames, icon-only top-right HUD SVG buttons, non-overlapping bottom-right action arc & prompt-toast, zero backdrop-filter, zero JS bugs, delta-time loop, and AudioContext SFX. Return the COMPLETE updated <!DOCTYPE html>...</html> document.
 
 EXISTING HTML:
-${previousHtml.slice(0, 64e3)}` : `Build a richly sculpted (~360-480 lines), ultra-realistic single-file Three.js ${targetMode === "video3d" ? "3D cinematic animated video" : "playable 3D game"} specifically crafted for:
+${previousHtml.slice(0, 64e3)}` : `Build a richly sculpted, full-depth (320-520 lines, NEVER a short <220 line stub!), ultra-realistic single-file Three.js ${targetMode === "video3d" ? "3D cinematic animated video" : "playable 3D game"} specifically crafted for:
 CONCEPT: "${cleanPrompt}"
-CAMERA: ${cameraView} | ${atmosphereInstruction} | TUNING: ${difficulty}
+CAMERA: ${cameraView} | ${atmosphereInstruction} | TUNING: ${difficulty}${detailScalingNote}
 
-Mandatory checklist:
+PROMPT FAITHFULNESS (CRITICAL \u2014 ZERO GENERIC SUBSTITUTIONS, ZERO BOX STUBS):
+- Build the EXACT game world, hero/vehicle/character, enemies/obstacles, setting, props, colors, HUD metrics, and win/loss objective requested in CONCEPT!
+- Every hero/vehicle/landmark MUST have sculpted multi-part geometry (NEVER 2 plain BoxGeometry blocks!):
+  * Farm/tractor -> tractor chassis + hood grille + exhaust pipe + steering cabin with glass windows + 4 rotating CylinderGeometry wheels (large rear tires with rims/treads, smaller front tires) + headlights + plowed crop rows with golden swaying wheat stalks + pitched-roof red barn with wooden double doors & silo + village trees/fences + golden sunset sky dome & harvest score + win/restart screen.
+  * Pirate/ship/ocean -> flared wooden galleon hull + 3 masts + curved billowed sails + cannons + animated vertex-wave ocean shader + tropical island fortress + enemy ships + cannonball arc physics & hit splashes.
+  * Horror house/granny -> textured multi-room mansion walls/floors/doors/furniture + flickering flashlight SpotLight + patrolling articulated enemy + collectible keys/lock puzzle + tense Web Audio drone.
+  * Cricket/football/sports -> stadium turf with white pitch/field lines + wickets/goals + articulated player + ball physics + scoring & restart.
+  * Hindi/Hinglish concept -> understand it fully and build that EXACT rich 3D game (never default to an unrelated highway racer or bare box!).
+
+Mandatory runtime checklist (ALL required \u2014 incomplete stubs are rejected):
 - <script type="module"> at end of <body>, <!-- BLUEPRINT: ... --> in <head>, renderer.setSize(innerWidth, innerHeight), document.body.appendChild(renderer.domElement)
-- Support GLTFLoader + DRACOLoader Sketchfab GLB slot swap via window.addEventListener('message', ...) NEXORA_INJECT_GLB_ASSETS alongside procedural PBR geometry fallbacks
-- Articulated hero/actors/vehicles in root THREE.Group at y=0 (pelvis/shoulder/elbow/thigh/knee joints, animated limbs/wheels, grounded soft contact shadow discs, ground snapping & AABB solid obstacle bounds)
-- Rich thematic environment matching "${cleanPrompt}" (trimmed stepped buildings, foliage, mountain horizon, roads/arenas, practical lights, collectibles, interactive mechanics, clear objective)
-- Seamless fBm CanvasTexture ground + RoomEnvironment PMREM + EffectComposer/UnrealBloomPass/OutputPass + ACESFilmicToneMapping (exposure 0.92)
-- Volumetric cloud Sky Dome (r=440, camera far=520) + distant mountain ridge + scene.background + FogExp2
-- Smooth damped camera + idle/move/sprint/jump/action states + non-overlapping safe-area HUD (top-right icon-only SVG buttons above minimap, no duplicate JUMP buttons, clean prompt-toast above buttons, right-half touch-drag orbit, hit-stop, no backdrop-filter) + Math.min(clock.getDelta(), 0.05) loop + Web Audio SFX
+- BOTH desktop keyboard controls (window.addEventListener('keydown'/'keyup', ...) for WASD/Arrows + Space/Shift) AND responsive touch buttons (onpointerdown/onpointerup/touchstart/touchend, NEVER only onmousedown!)
+- Real interactive game loop: collectibles/targets/enemies with collision detection, score/health updates, particle burst feedback, win/loss/restart overlay, and Web Audio SFX unlocked on first gesture
+- Support GLTFLoader + DRACOLoader Sketchfab GLB slot swap via window.addEventListener('message', ...) NEXORA_INJECT_GLB_ASSETS alongside rich procedural PBR geometry
+- Articulated hero/actors/vehicles in root THREE.Group at y=0 (spinning wheels / animated limbs, soft radial contact shadow disc under hero, ground snapping & solid obstacle push-out)
+- Procedural 512x512 CanvasTexture ground & surfaces (albedo + RepeatWrapping, bump/roughness) + RoomEnvironment PMREM + HemisphereLight + shadow-casting DirectionalLight + EffectComposer/UnrealBloomPass/OutputPass (skip composer/shadows when isSoftwareGl)
+- Gradient/cloud Sky Dome SphereGeometry(440, 24, 16) BackSide + distant mountain/tree horizon + FogExp2 + smooth damped chase/orbit camera + safe-area HUD (no backdrop-filter) + Math.min(clock.getDelta(), 0.05) delta loop
 Start immediately with <!DOCTYPE html>.`;
     }
     const stripEsModuleForCheck = (code) => code.replace(/^\s*import\s+(?:type\s+)?(?:[\w*\s{},$]+\s+from\s+)?['"][^'"]+['"];?\s*$/gm, "").replace(/^\s*export\s+(?:default\s+)?(?=(?:async\s+)?function\b|const\b|let\b|var\b|class\b)/gm, "").replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, "");
-    const parseAndValidateWebProject = (rawText) => {
+    const isThreeJsRichEnough = (html) => {
+      if (!/three/i.test(html) || !/requestAnimationFrame\s*\(/i.test(html)) return false;
+      if (/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(html)) return false;
+      if (isRefinement || targetMode !== "game") return html.length >= 2200;
+      const hasSculptedGeo = /\b(?:CylinderGeometry|SphereGeometry|ConeGeometry|CapsuleGeometry|ExtrudeGeometry|LatheGeometry|TubeGeometry|TorusGeometry|DodecahedronGeometry|IcosahedronGeometry)\b/.test(
+        html
+      );
+      const hasKeyboard = /keydown/i.test(html);
+      const hasGroundMesh = /\b(?:PlaneGeometry|RingGeometry)\b/.test(html);
+      const hasCollision = /\b(?:distanceTo|intersectsBox|Math\.hypot)\b/.test(html);
+      const hasTextureOrShader = /\b(?:CanvasTexture|DataTexture|ShaderMaterial|onBeforeCompile)\b/.test(html);
+      return html.length >= 9500 && hasSculptedGeo && hasKeyboard && hasGroundMesh && hasCollision && hasTextureOrShader;
+    };
+    const parseAndValidateWebProject = (rawText, allowMinimalThreeJs = false) => {
       if (!rawText || rawText.trim().length < 120) return null;
       if (/^===\s*FILE:/m.test(rawText)) {
         const parsedMulti = extractMultiFileProject(
@@ -24923,8 +26250,8 @@ Start immediately with <!DOCTYPE html>.`;
         const repairedHtml = extractServerGameHtml(assembled);
         if (!repairedHtml || repairedHtml.length < 400) return null;
         if (targetEngine === "threejs") {
+          if (!allowMinimalThreeJs && !isThreeJsRichEnough(repairedHtml)) return null;
           if (!/three/i.test(repairedHtml) || !/requestAnimationFrame\s*\(/i.test(repairedHtml)) return null;
-          if (/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(repairedHtml)) return null;
         } else if (targetEngine === "canvas2d") {
           if (!/<canvas/i.test(repairedHtml) || !/getContext\s*\(\s*['"]2d['"]\s*\)/i.test(repairedHtml) || !/requestAnimationFrame\s*\(/i.test(repairedHtml)) {
             return null;
@@ -24959,8 +26286,21 @@ Start immediately with <!DOCTYPE html>.`;
       const low = candidateHtml.toLowerCase();
       if (!low.includes("<html") || !low.includes("</html>")) return null;
       if (targetEngine === "threejs") {
+        if (!allowMinimalThreeJs && !isThreeJsRichEnough(candidateHtml)) return null;
         if (!/three/i.test(candidateHtml) || !/requestAnimationFrame\s*\(/i.test(candidateHtml)) return null;
         if (/ExtrudeGeometry\s*\(\s*new\s+THREE\.Shape\s*\(\s*\)/.test(candidateHtml)) return null;
+        const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+        let sm;
+        while ((sm = scriptRe.exec(candidateHtml)) !== null) {
+          const attrs = sm[1] || "";
+          const code = (sm[2] || "").trim();
+          if (!code || /\bsrc\s*=/i.test(attrs) || /type\s*=\s*['"]importmap['"]/i.test(attrs)) continue;
+          try {
+            new Function(stripEsModuleForCheck(code));
+          } catch {
+            return null;
+          }
+        }
       } else if (targetEngine === "canvas2d") {
         if (!/<canvas/i.test(candidateHtml) || !/getContext\s*\(\s*['"]2d['"]\s*\)/i.test(candidateHtml) || !/requestAnimationFrame\s*\(/i.test(candidateHtml)) {
           return null;
@@ -25048,14 +26388,19 @@ ${profile.systemDirective}`;
           lastErr2 = nativeErr;
         }
       }
+      let fallbackValidMinimal = null;
       if (!parsedWebOutput2 && ai) {
-        for (const candidateModel of modelCandidates) {
+        for (let ci = 0; ci < modelCandidates.length; ci++) {
+          const candidateModel = modelCandidates[ci];
           let rawBuffer = "";
           let sentAny = false;
+          const activePrompt = ci === 0 || targetEngine !== "threejs" || isRefinement ? userPrompt : `${userPrompt}
+
+CRITICAL RETRY: The previous draft was rejected as too minimal (missing terrain/ocean mesh in scene.add(), real distanceTo/intersectsBox collision scoring, sculpted multi-part geometry, procedural CanvasTexture surfaces, or keyboard controls). Write the COMPLETE 320-520 line polished, richly sculpted 3D game now \u2014 every created texture MUST be attached to a visible scene mesh!`;
           try {
             const genStream = await ai.models.generateContentStream({
               model: candidateModel,
-              contents: userPrompt,
+              contents: activePrompt,
               config: {
                 abortSignal: AbortSignal.timeout(timeoutMs),
                 maxOutputTokens,
@@ -25075,6 +26420,12 @@ ${profile.systemDirective}`;
             if (candidate) {
               parsedWebOutput2 = candidate;
               break;
+            }
+            if (targetEngine === "threejs") {
+              const minimal = parseAndValidateWebProject(rawBuffer, true);
+              if (minimal && (!fallbackValidMinimal || minimal.html.length > fallbackValidMinimal.html.length)) {
+                fallbackValidMinimal = minimal;
+              }
             }
             if (!sentAny) continue;
           } catch (err) {
@@ -25109,6 +26460,9 @@ ${profile.systemDirective}`;
         } catch (orErr) {
           lastErr2 = orErr;
         }
+      }
+      if (!parsedWebOutput2 && fallbackValidMinimal) {
+        parsedWebOutput2 = fallbackValidMinimal;
       }
       if (!parsedWebOutput2) {
         if (lastErr2) throw lastErr2;

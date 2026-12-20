@@ -15,7 +15,10 @@ async function startServer() {
   if (!isProd) {
     const vite = await import('vite');
     const viteServer = await vite.createServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
       appType: 'spa',
     });
     app.use(viteServer.middlewares);
