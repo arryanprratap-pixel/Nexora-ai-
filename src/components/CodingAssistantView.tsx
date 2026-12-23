@@ -1,10 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Code2, Eye, Globe, Loader2, Play } from 'lucide-react';
+import { Code2, Eye, Globe, Loader2, Play, Terminal } from 'lucide-react';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { PublishGithubModal } from './PublishGithubModal';
 import { runCodingAssistant } from '../utils/apiClient';
 import { saveCodingToHistory } from '../utils/creationHistory';
 import { extractDirectTypedCode } from '../utils/directCodeRunner';
+import {
+  PYTHON_NUMPY_PANDAS_STARTER,
+  extractRunnablePythonCode,
+  looksLikePythonCode,
+  runPythonWithNumpyPandas,
+  type PythonRunResult,
+} from '../utils/pyodideRunner';
 import {
   deriveSessionTitle,
   getModelSpec,
@@ -76,6 +83,9 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [pyRunning, setPyRunning] = useState(false);
+  const [pyStatus, setPyStatus] = useState('');
+  const [pyOutput, setPyOutput] = useState<PythonRunResult | null>(null);
 
   const directTypedMatch = useMemo(
     () => extractDirectTypedCode(existingCode.trim() || prompt.trim()),
@@ -97,9 +107,49 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
     [prompt, existingCode, language, mode]
   );
 
+  const detectedPythonFromResult = useMemo(() => {
+    const match = result.match(/```(?:python|py)\s*\n([\s\S]*?)```/i);
+    return match?.[1]?.trim() || '';
+  }, [result]);
+
+  const activeInputIsPython = useMemo(() => {
+    const raw = existingCode.trim() || prompt.trim();
+    if (!raw) return language === 'Python';
+    if (looksLikePythonCode(raw)) return true;
+    return language === 'Python' && !directTypedMatch.html;
+  }, [existingCode, prompt, language, directTypedMatch.html]);
+
+  const handleRunPython = async (overrideCode?: string) => {
+    const source =
+      overrideCode ??
+      (existingCode.trim() ||
+        (looksLikePythonCode(prompt) ? prompt : '') ||
+        detectedPythonFromResult ||
+        prompt);
+    const codeToRun = extractRunnablePythonCode(source);
+    if (!codeToRun || pyRunning) return;
+    setError(null);
+    setPyRunning(true);
+    setPyOutput(null);
+    try {
+      const res = await runPythonWithNumpyPandas(codeToRun, (status) => setPyStatus(status));
+      setPyOutput(res);
+      if (!result && !overrideCode) {
+        setResult(`### Python (NumPy & Pandas)\n\n\`\`\`python\n${codeToRun}\n\`\`\``);
+      }
+    } finally {
+      setPyRunning(false);
+      setPyStatus('');
+    }
+  };
+
   const handleRunExactCode = () => {
     const raw = (existingCode.trim() || prompt.trim());
     if (!raw) return;
+    if (activeInputIsPython && (looksLikePythonCode(raw) || language === 'Python')) {
+      void handleRunPython(raw);
+      return;
+    }
     setError(null);
     const direct = extractDirectTypedCode(raw);
     const fenceLang =
@@ -277,18 +327,36 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
             </div>
 
             <div>
-              <label
-                htmlFor="coding-prompt"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400"
-              >
-                Prompt or Exact Code to Run Verbatim
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="coding-prompt"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
+                  Prompt or Exact Code to Run Verbatim
+                </label>
+                {language === 'Python' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrompt(PYTHON_NUMPY_PANDAS_STARTER);
+                      setError(null);
+                    }}
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
+                  >
+                    Load NumPy &amp; Pandas Starter
+                  </button>
+                )}
+              </div>
               <textarea
                 id="coding-prompt"
-                rows={5}
+                rows={language === 'Python' ? 7 : 5}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Paste your exact HTML/CSS/JS/Three.js code to run verbatim, or describe what script you want..."
+                placeholder={
+                  language === 'Python'
+                    ? 'Paste Python code with numpy & pandas, or describe a script to generate...'
+                    : 'Paste your exact HTML/CSS/JS/Three.js code to run verbatim, or describe what script you want...'
+                }
                 className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
@@ -344,12 +412,22 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
               </button>
               <button
                 type="button"
-                disabled={!prompt.trim() && !existingCode.trim()}
+                disabled={(!prompt.trim() && !existingCode.trim()) || pyRunning}
                 onClick={handleRunExactCode}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2.5 text-xs font-semibold text-cyan-700 hover:bg-cyan-500/20 disabled:opacity-40 dark:text-cyan-300 whitespace-nowrap"
               >
-                <Play className="h-3.5 w-3.5" />
-                <span>Run Live</span>
+                {pyRunning ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {pyRunning
+                    ? 'Running Python...'
+                    : activeInputIsPython && (looksLikePythonCode(existingCode || prompt) || language === 'Python')
+                      ? 'Run Python'
+                      : 'Run Live'}
+                </span>
               </button>
             </div>
           </form>
@@ -360,6 +438,21 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
                 Code & Live Output
               </h2>
               <div className="flex items-center gap-2">
+                {detectedPythonFromResult && (
+                  <button
+                    type="button"
+                    disabled={pyRunning}
+                    onClick={() => void handleRunPython(detectedPythonFromResult)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300 whitespace-nowrap"
+                  >
+                    {pyRunning ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Terminal className="h-3.5 w-3.5" />
+                    )}
+                    <span>{pyRunning ? 'Running...' : 'Run Python'}</span>
+                  </button>
+                )}
                 {safeLivePreviewHtml && (
                   <button
                     type="button"
@@ -374,13 +467,15 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
                     <span>{showLivePreview ? 'Hide Preview' : 'Show Live Preview'}</span>
                   </button>
                 )}
-                {result && (
+                {(result || pyOutput) && (
                   <button
                     type="button"
                     onClick={() => {
                       setResult('');
                       setLiveHtml('');
                       setShowLivePreview(false);
+                      setPyOutput(null);
+                      setPyStatus('');
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
@@ -400,6 +495,48 @@ export const CodingAssistantView: React.FC<CodingAssistantViewProps> = ({
               </div>
             </div>
             <div className="mt-4 space-y-4">
+              {(pyRunning || pyOutput) && (
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-[#090D16] dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3.5 py-2 text-[11px] font-medium text-slate-300">
+                    <div className="flex items-center gap-2">
+                      <Terminal className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>
+                        {pyRunning
+                          ? pyStatus || 'Running Python...'
+                          : pyOutput
+                            ? `Python ${pyOutput.pythonVersion || '3.12'} · NumPy ${pyOutput.numpyVersion || '2.0'} · Pandas ${pyOutput.pandasVersion || '2.2'}`
+                            : 'Python Console'}
+                      </span>
+                    </div>
+                    {pyOutput && !pyRunning && (
+                      <span className={pyOutput.ok ? 'text-emerald-400' : 'text-red-400'}>
+                        {pyOutput.ok ? `Completed in ${pyOutput.durationMs}ms` : `Error (${pyOutput.durationMs}ms)`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="max-h-72 overflow-auto p-3.5 font-mono text-xs leading-relaxed">
+                    {pyRunning ? (
+                      <div className="flex items-center gap-2 text-cyan-300">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>{pyStatus || 'Preparing Python, NumPy, and Pandas...'}</span>
+                      </div>
+                    ) : (
+                      <>
+                        {pyOutput?.stdout && (
+                          <pre className="whitespace-pre-wrap text-emerald-200">{pyOutput.stdout}</pre>
+                        )}
+                        {pyOutput?.stderr && (
+                          <pre className="mt-2 whitespace-pre-wrap text-red-300">{pyOutput.stderr}</pre>
+                        )}
+                        {!pyOutput?.stdout && !pyOutput?.stderr && (
+                          <span className="text-slate-400">Finished with no output. Use print(...) to display values.</span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {showLivePreview && safeLivePreviewHtml && (
                 <div className="overflow-hidden rounded-xl border border-slate-200 bg-[#090D16] dark:border-slate-800">
                   <iframe

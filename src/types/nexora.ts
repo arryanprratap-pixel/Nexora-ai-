@@ -393,7 +393,7 @@ export type DirectAiEngineId = 'meta_ai' | 'yt_ai' | 'google_vids' | 'zsky_ai';
 
 export type VideoDirectSource = 'auto' | DirectAiEngineId;
 
-export type VideoEngineMode = 'nexora_cinema' | 'veo_ai' | 'luma_ai';
+export type VideoEngineMode = 'hf_gradio' | 'nexora_cinema' | 'veo_ai' | 'luma_ai';
 
 export type VideoFilmGrade =
   | 'auto'

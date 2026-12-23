@@ -12,7 +12,7 @@ export const MUSIC_GEN_COST_TENTHS = 20; // 2.0 credits per AI Music Generator t
 export const EBOOK_GEN_COST_TENTHS = 30; // 3.0 credits per Amazon Kindle & Paperback Book generation
 export const AI_IMAGE_PRO_COST_TENTHS = 50; // 5.0 credits per AI Image Studio Pro generation
 export const VIDEO_BASE_DURATION_SECONDS = 30;
-export const VIDEO_GEN_COST_TENTHS = 150; // 15.0 credits per 30s AI video generation (0.5 cr/sec)
+export const VIDEO_GEN_COST_TENTHS = 50; // 5.0 credits per 30s AI video generation (scaled proportionally)
 
 export const MIN_PURCHASE_CREDITS = 10;
 export const MAX_PURCHASE_CREDITS = 10000;
@@ -47,28 +47,28 @@ export const CREDIT_PACKS: CreditPack[] = [
     credits: 10,
     priceInr: 2,
     label: '10 Credits',
-    highlight: '₹2 · 100 Chats or 2 App / Pro Image Gens',
+    highlight: '₹2 · 100 Chats, 2 App Gens, or 60s Video (5 Cr / 30s)',
   },
   {
     id: 'pack_25',
     credits: 25,
     priceInr: 5,
     label: '25 Credits',
-    highlight: '₹5 · 250 Chats or 5 App / Pro Image Gens',
+    highlight: '₹5 · 250 Chats, 5 App Gens, or 150s Video (5 Cr / 30s)',
   },
   {
     id: 'pack_50',
     credits: 50,
     priceInr: 10,
     label: '50 Credits',
-    highlight: '₹10 · 500 Chats or 10 App / Pro Image Gens',
+    highlight: '₹10 · 500 Chats, 10 App Gens, or 5m Video (5 Cr / 30s)',
   },
   {
     id: 'pack_100',
     credits: 100,
     priceInr: 20,
     label: '100 Credits',
-    highlight: '₹20 · 1,000 Chats or 20 App / Pro Image Gens',
+    highlight: '₹20 · 1,000 Chats, 20 App Gens, or 10m Video (5 Cr / 30s)',
   },
 ];
 

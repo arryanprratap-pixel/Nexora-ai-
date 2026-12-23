@@ -2488,15 +2488,17 @@ test('credit pricing rules enforce 5 credits per app/upgrade, 10 credits per 100
   assert.equal(CREDIT_PACKS[0].credits, 10);
   assert.equal(CREDIT_PACKS[0].priceInr, 2);
 
-  // 5 credits per app/game generation; video generation scales at 15 credits per 30s (0.5 cr/sec)
+  // 5 credits per app/game generation; video generation scales at 5 credits per 30s
   assert.equal(getToolCreditCostTenths('game'), APP_GEN_COST_TENTHS);
-  assert.equal(getToolCreditCostTenths('video'), 150);
-  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 30 }), 150);
-  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 60 }), 300);
-  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 120 }), 600);
-  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 15 }), 75);
-  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 8 }), 40);
-  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 5 }), 25);
+  assert.equal(getToolCreditCostTenths('video'), 50);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 30 }), 50);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 60 }), 100);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 120 }), 200);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 15 }), 25);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 10 }), 17);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 9 }), 15);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 8 }), 13);
+  assert.equal(getToolCreditCostTenths('video', { durationSeconds: 5 }), 8);
   assert.equal(formatCredits(APP_GEN_COST_TENTHS), '5');
 
   // 10 credits = 100 chats -> 0.1 credit per chat (1 tenth)
@@ -2780,7 +2782,7 @@ test('inferVideoFormatFromText and synthesizeLocalVideoStoryboard support presen
   assert.equal(shortsBoard.qualityReport?.passed, true);
 });
 
-test('POST /api/credits/consume deducts 15 credits for 30s video and 30 credits for 60s video', async () => {
+test('POST /api/credits/consume deducts 5 credits for 30s video and 10 credits for 60s video', async () => {
   const app = express();
   app.use(express.json());
   registerCreditAndAdminRoutes(app);
@@ -2809,7 +2811,7 @@ test('POST /api/credits/consume deducts 15 credits for 30s video and 30 credits 
     };
     assert.equal(regData.account.creditTenths, 150);
 
-    // 30s video costs exact 15 credits (150 tenths) -> balance goes 150 -> 0
+    // 30s video costs exact 5 credits (50 tenths) -> balance goes 150 -> 100
     const consume30Res = await fetch(`${baseUrl}/api/credits/consume`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2826,10 +2828,10 @@ test('POST /api/credits/consume deducts 15 credits for 30s video and 30 credits 
       account: { creditTenths: number };
       ledgerToken: string;
     };
-    assert.equal(consume30Data.deductedTenths, 150);
-    assert.equal(consume30Data.account.creditTenths, 0);
+    assert.equal(consume30Data.deductedTenths, 50);
+    assert.equal(consume30Data.account.creditTenths, 100);
 
-    // 60s video requires 30 credits (300 tenths) -> 402 Insufficient credits with 0 left
+    // 60s video costs exact 10 credits (100 tenths) -> balance goes 100 -> 0
     const consume60Res = await fetch(`${baseUrl}/api/credits/consume`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2840,9 +2842,29 @@ test('POST /api/credits/consume deducts 15 credits for 30s video and 30 credits 
         ledgerToken: consume30Data.ledgerToken,
       }),
     });
-    assert.equal(consume60Res.status, 402);
-    const consume60Data = (await consume60Res.json()) as { neededTenths: number };
-    assert.equal(consume60Data.neededTenths, 300);
+    assert.equal(consume60Res.status, 200);
+    const consume60Data = (await consume60Res.json()) as {
+      deductedTenths: number;
+      account: { creditTenths: number };
+      ledgerToken: string;
+    };
+    assert.equal(consume60Data.deductedTenths, 100);
+    assert.equal(consume60Data.account.creditTenths, 0);
+
+    // Extra 30s video requires 5 credits (50 tenths) -> 402 Insufficient credits with 0 left
+    const consumeExtraRes = await fetch(`${baseUrl}/api/credits/consume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uid: regData.user.uid,
+        tool: 'video',
+        durationSeconds: 30,
+        ledgerToken: consume60Data.ledgerToken,
+      }),
+    });
+    assert.equal(consumeExtraRes.status, 402);
+    const consumeExtraData = (await consumeExtraRes.json()) as { neededTenths: number };
+    assert.equal(consumeExtraData.neededTenths, 50);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -4599,6 +4621,396 @@ test('free cinema mode costs 0 credits, motion engine omits debug keyPoints over
   const ueSketchfabPy = ueFiles.find((f) => f.path === 'Content/Python/import_sketchfab_assets.py')!.content;
   assert.ok(ueSketchfabPy.includes('pd.DataFrame'));
   assert.ok(ueSketchfabPy.includes('np.mean'));
+});
+
+test('Luma Labs Ray-2 & Photon connect across video, keyframes, image-pro, pixel image, and book covers with SSRF-safe URL validation', async () => {
+  const { app } = await import('../../serverApp.ts');
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const origFetch = globalThis.fetch;
+  const origLumaKey = process.env.LUMAAI_API_KEY;
+  const origLumaAltKey = process.env.LUMA_API_KEY;
+
+  try {
+    // 1. Without API key -> honest status & 503 on /api/luma/image
+    delete process.env.LUMAAI_API_KEY;
+    delete process.env.LUMA_API_KEY;
+
+    const statusOffRes = await origFetch(`${baseUrl}/api/luma/status`);
+    assert.equal(statusOffRes.status, 200);
+    const statusOff = (await statusOffRes.json()) as {
+      configured: boolean;
+      envVar: string;
+      videoModels: string[];
+      imageModels: string[];
+      connectedTools: string[];
+    };
+    assert.equal(statusOff.configured, false);
+    assert.equal(statusOff.envVar, 'LUMAAI_API_KEY');
+    assert.ok(statusOff.videoModels.includes('ray-2'));
+    assert.ok(statusOff.imageModels.includes('photon-1'));
+    assert.ok(statusOff.connectedTools.length >= 5);
+
+    const providersRes = await origFetch(`${baseUrl}/api/providers`);
+    const providersJson = (await providersRes.json()) as {
+      providers: Array<{ id: string; configured: boolean; envVar: string }>;
+    };
+    const lumaProv = providersJson.providers.find((p) => p.id === 'luma');
+    assert.ok(lumaProv, 'Expected luma entry in /api/providers');
+    assert.equal(lumaProv.configured, false);
+    assert.equal(lumaProv.envVar, 'LUMAAI_API_KEY');
+
+    const imgNoKeyRes = await origFetch(`${baseUrl}/api/luma/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Misty alpine peaks' }),
+    });
+    assert.equal(imgNoKeyRes.status, 503);
+
+    // 2. With key -> reject loopback/http SSRF URLs
+    process.env.LUMAAI_API_KEY = 'luma_test_key_only';
+
+    const statusOn = (await (await origFetch(`${baseUrl}/api/luma/status`)).json()) as {
+      configured: boolean;
+    };
+    assert.equal(statusOn.configured, true);
+
+    const ssrfImgRes = await origFetch(`${baseUrl}/api/luma/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Cyberpunk skyline',
+        imageRefUrl: 'http://127.0.0.1:8080/internal.png',
+      }),
+    });
+    assert.equal(ssrfImgRes.status, 400);
+
+    const ssrfVidRes = await origFetch(`${baseUrl}/api/video/luma`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Camera dolly shot',
+        startImageUrl: 'https://169.254.169.254/latest/meta-data/',
+      }),
+    });
+    assert.equal(ssrfVidRes.status, 400);
+
+    // 3. Mock Luma Photon + Ray-2 API responses -> confirm Photon powers /api/luma/image, /api/ebook/cover, /api/video/scene-images, and /api/video/luma sends concepts + frame0 image
+    const fakeImgBytes = Buffer.alloc(1600, 0x42);
+    const lumaRequests: Array<{ url: string; body: Record<string, unknown> | null }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.startsWith(baseUrl)) {
+        return origFetch(input, init);
+      }
+      if (urlStr === 'https://api.lumalabs.ai/dream-machine/v1/generations/image') {
+        lumaRequests.push({
+          url: urlStr,
+          body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null,
+        });
+        return new Response(
+          JSON.stringify({
+            id: 'luma_img_1',
+            state: 'completed',
+            assets: { image: 'https://storage.cdn-luma.com/test/photon_out.jpg' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (urlStr === 'https://api.lumalabs.ai/dream-machine/v1/generations') {
+        lumaRequests.push({
+          url: urlStr,
+          body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null,
+        });
+        return new Response(
+          JSON.stringify({ id: 'luma_vid_1', state: 'processing' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (urlStr.startsWith('https://api.lumalabs.ai/dream-machine/v1/generations/luma_vid_1')) {
+        return new Response(
+          JSON.stringify({
+            id: 'luma_vid_1',
+            state: 'completed',
+            assets: { video: 'https://storage.cdn-luma.com/test/ray2.mp4' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (urlStr === 'https://storage.cdn-luma.com/test/photon_out.jpg') {
+        return new Response(fakeImgBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        });
+      }
+      if (urlStr === 'https://storage.cdn-luma.com/test/ray2.mp4') {
+        return new Response(Buffer.alloc(2048, 0x01), {
+          status: 200,
+          headers: { 'Content-Type': 'video/mp4' },
+        });
+      }
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+
+    const lumaImgRes = await origFetch(`${baseUrl}/api/luma/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Golden hour mountain ridge', aspectRatio: '16:9' }),
+    });
+    assert.equal(lumaImgRes.status, 200);
+    const lumaImgData = (await lumaImgRes.json()) as { imageUrl: string; model: string };
+    assert.equal(lumaImgData.model, 'photon-1');
+    assert.ok(lumaImgData.imageUrl.startsWith('data:image/jpeg;base64,'));
+
+    const coverRes = await origFetch(`${baseUrl}/api/ebook/cover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Ocean citadel', title: 'Tideborn', theme: 'Editorial Noir' }),
+    });
+    assert.equal(coverRes.status, 200);
+    const coverData = (await coverRes.json()) as { coverArtUrl: string; providerLabel: string };
+    assert.ok(coverData.providerLabel.includes('Luma Labs Photon-1'));
+    assert.ok(coverData.coverArtUrl.startsWith('data:image/jpeg;base64,'));
+
+    const sceneImgRes = await origFetch(`${baseUrl}/api/video/scene-images`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        aspectRatio: '16:9',
+        style: 'Photorealistic Cinema',
+        videoType: 'cinema',
+        scenes: [{ id: 's1', title: 'Intro', prompt: 'Desert storm caravan' }],
+      }),
+    });
+    assert.equal(sceneImgRes.status, 200);
+    const sceneImgData = (await sceneImgRes.json()) as {
+      images: Array<{ id: string; imageUrl: string; model: string }>;
+    };
+    assert.equal(sceneImgData.images[0].model, 'luma/photon-flash-1');
+
+    const vidRes = await origFetch(`${baseUrl}/api/video/luma`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Sports car hugging coastal highway',
+        cameraOverride: 'dolly_zoom',
+        startImageUrl: 'https://storage.cdn-luma.com/test/photon_out.jpg',
+        durationSeconds: 5,
+      }),
+    });
+    assert.equal(vidRes.status, 200);
+    const vidReq = lumaRequests.find((r) => r.url === 'https://api.lumalabs.ai/dream-machine/v1/generations');
+    assert.ok(vidReq?.body);
+    assert.deepEqual(vidReq.body.concepts, [{ key: 'dolly_zoom' }]);
+    assert.deepEqual(vidReq.body.keyframes, {
+      frame0: { type: 'image', url: 'https://storage.cdn-luma.com/test/photon_out.jpg' },
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origLumaKey === undefined) delete process.env.LUMAAI_API_KEY;
+    else process.env.LUMAAI_API_KEY = origLumaKey;
+    if (origLumaAltKey === undefined) delete process.env.LUMA_API_KEY;
+    else process.env.LUMA_API_KEY = origLumaAltKey;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Hugging Face Gradio video proxy (LTX-2.5 / Wan 2.2) streams real MP4 via SSE, blocks non-HF SSRF hosts, and returns honest retryable GPU queue errors', async () => {
+  const { app } = await import('../../serverApp.ts');
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const origFetch = globalThis.fetch;
+
+  try {
+    // 1. Status endpoint returns default LTX-2.5 and Wan 2.2 preset
+    const statusRes = await origFetch(`${baseUrl}/api/video/hf-gradio/status`);
+    assert.equal(statusRes.status, 200);
+    const statusJson = (await statusRes.json()) as {
+      defaultSpace: string;
+      presets: Array<{ id: string }>;
+    };
+    assert.equal(statusJson.defaultSpace, 'Lightricks/LTX-2.5');
+    assert.ok(statusJson.presets.some((p) => p.id.includes('Wan2.2')));
+
+    // 2. Reject non-HF/private URLs
+    const badHostRes = await origFetch(`${baseUrl}/api/video/hf-gradio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Ocean waves', spaceUrl: 'https://evil.example.com/run' }),
+    });
+    assert.equal(badHostRes.status, 400);
+
+    const loopbackRes = await origFetch(`${baseUrl}/api/video/hf-gradio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Ocean waves', spaceUrl: 'http://127.0.0.1:7860' }),
+    });
+    assert.equal(loopbackRes.status, 400);
+
+    // 3. Mock Gradio 5 schema discovery + POST /gradio_api/call + GET SSE stream returning MP4
+    const fakeMp4 = Buffer.alloc(2048, 0x11);
+    let capturedCallBody: { data?: unknown[] } | null = null;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.startsWith(baseUrl)) {
+        return origFetch(input, init);
+      }
+      if (urlStr === 'https://lightricks-ltx-2-5.hf.space/gradio_api/info') {
+        return new Response(
+          JSON.stringify({
+            named_endpoints: {
+              '/text_to_video': {
+                parameters: [
+                  { parameter_name: 'prompt', label: 'Prompt', type: { type: 'string' } },
+                  { parameter_name: 'negative_prompt', label: 'Negative Prompt', type: { type: 'string' } },
+                  { parameter_name: 'duration', label: 'Duration (seconds)', parameter_has_default: true, parameter_default: 2 },
+                  { parameter_name: 'num_frames', label: 'Number of Frames', parameter_has_default: true, parameter_default: 33 },
+                  { parameter_name: 'width', label: 'Width', parameter_has_default: true, parameter_default: 512 },
+                  { parameter_name: 'height', label: 'Height', parameter_has_default: true, parameter_default: 320 },
+                  { parameter_name: 'fps', label: 'FPS', parameter_has_default: true, parameter_default: 24 },
+                ],
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (urlStr === 'https://lightricks-ltx-2-5.hf.space/gradio_api/call/text_to_video') {
+        capturedCallBody = init?.body ? (JSON.parse(String(init.body)) as { data?: unknown[] }) : null;
+        return new Response(JSON.stringify({ event_id: 'evt_test_42' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (urlStr === 'https://lightricks-ltx-2-5.hf.space/gradio_api/call/text_to_video/evt_test_42') {
+        const sse = [
+          'event: generating',
+          'data: ["rendering"]',
+          '',
+          'event: complete',
+          'data: [{"video":{"url":"https://lightricks-ltx-2-5.hf.space/gradio_api/file=/tmp/out.mp4"}}]',
+          '',
+        ].join('\n');
+        return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (urlStr === 'https://lightricks-ltx-2-5.hf.space/gradio_api/file=/tmp/out.mp4') {
+        return new Response(fakeMp4, { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+      }
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+
+    const okRes = await origFetch(`${baseUrl}/api/video/hf-gradio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Drone tracking shot over foggy pine forest at sunrise',
+        spaceUrl: 'Lightricks/LTX-2.5',
+        durationSeconds: 8,
+        enhancePrompt: false,
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const okData = (await okRes.json()) as { videoBase64?: string; mimeType: string; space: string; durationSeconds: number };
+    assert.equal(okData.mimeType, 'video/mp4');
+    assert.equal(okData.space, 'Lightricks/LTX-2.5');
+    assert.equal(okData.durationSeconds, 8);
+    assert.ok(okData.videoBase64 && okData.videoBase64.length > 100);
+    // Confirm Space's 2s / 33-frame defaults were overridden with 8s / 193 frames / 768x512
+    const sentData = (capturedCallBody as { data?: unknown[] } | null)?.data;
+    assert.ok(sentData);
+    assert.equal(sentData[2], 8);
+    assert.equal(sentData[3], 193);
+    assert.equal(sentData[4], 768);
+    assert.equal(sentData[5], 512);
+    assert.equal(sentData[6], 24);
+
+    // 4. Busy GPU queue (429) -> honest retryable error mentioning HF_TOKEN, no fake fallback
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.startsWith(baseUrl)) return origFetch(input, init);
+      return new Response('You have exceeded your ZeroGPU runs limit', { status: 429 });
+    }) as typeof fetch;
+
+    const busyRes = await origFetch(`${baseUrl}/api/video/hf-gradio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Ocean storm at night',
+        spaceUrl: 'Wan-AI/Wan2.2-T2V-A14B',
+        enhancePrompt: false,
+      }),
+    });
+    assert.equal(busyRes.status, 429);
+    const busyJson = (await busyRes.json()) as { error: string; retryable: boolean };
+    assert.equal(busyJson.retryable, true);
+    assert.ok(busyJson.error.includes('GPU queue busy'));
+    assert.ok(busyJson.error.includes('HF_TOKEN'));
+
+    // 5. VideoStudioView wires generateRealVideo, clean <video controls autoPlay loop>, and Retry button
+    const viewSrc = readFileSync(path.join(process.cwd(), 'src/components/VideoStudioView.tsx'), 'utf8');
+    assert.ok(viewSrc.includes('generateRealVideo'));
+    assert.ok(viewSrc.includes('nexora_hf_video_space_url'));
+    assert.ok(viewSrc.includes('autoPlay'));
+    assert.ok(viewSrc.includes('Retry'));
+  } finally {
+    globalThis.fetch = origFetch;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('Python NumPy & Pandas runtime executes terrain analytics natively and powers CodingAssistantView Pyodide runner', async () => {
+  const {
+    PYTHON_NUMPY_PANDAS_STARTER,
+    extractRunnablePythonCode,
+    looksLikePythonCode,
+  } = await import('./pyodideRunner.ts');
+
+  assert.equal(looksLikePythonCode(PYTHON_NUMPY_PANDAS_STARTER), true);
+  assert.equal(looksLikePythonCode('<!doctype html><html><body>Hi</body></html>'), false);
+  assert.equal(
+    extractRunnablePythonCode('Here is code:\n```python\nimport numpy as np\nprint(np.arange(3))\n```'),
+    'import numpy as np\nprint(np.arange(3))'
+  );
+
+  const { app } = await import('../../serverApp.ts');
+  const server = app.listen(0);
+  try {
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const res = await fetch(`http://127.0.0.1:${port}/api/game/terrain-analytics`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ seed: 1337, biome: 'forest', gridSize: 33 }),
+    });
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as {
+      engine: string;
+      numpyVersion?: string;
+      pandasVersion?: string;
+      linearAlgebra?: { basisDeterminant?: number };
+      calculus?: { terrainVolumeIntegralM3?: number };
+      probability?: { shannonEntropyBits?: number };
+    };
+    assert.equal(data.engine, 'python_numpy_pandas');
+    assert.ok(data.numpyVersion && data.numpyVersion.length > 0);
+    assert.ok(data.pandasVersion && data.pandasVersion.length > 0);
+    assert.equal(data.linearAlgebra?.basisDeterminant, 1);
+    assert.ok((data.calculus?.terrainVolumeIntegralM3 ?? 0) > 0);
+    assert.ok((data.probability?.shannonEntropyBits ?? 0) > 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  const codingSrc = readFileSync(path.join(process.cwd(), 'src/components/CodingAssistantView.tsx'), 'utf8');
+  assert.ok(codingSrc.includes('runPythonWithNumpyPandas'));
+  assert.ok(codingSrc.includes('PYTHON_NUMPY_PANDAS_STARTER'));
 });
 
 

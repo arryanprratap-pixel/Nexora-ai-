@@ -380,6 +380,7 @@ export async function generateLumaVideo(
     filmGrade?: string;
     model?: 'ray-2' | 'ray-flash-2';
     previousGenerationId?: string;
+    startImageUrl?: string;
   },
   signal?: AbortSignal,
   options?: { skipCreditCharge?: boolean }
@@ -399,6 +400,127 @@ export async function generateLumaVideo(
   return withCreditRefund('video', () => postJson('/api/video/luma', params, signal), {
     durationSeconds: params.durationSeconds,
   });
+}
+
+export async function fetchLumaStatus(): Promise<{
+  configured: boolean;
+  envVar: string;
+  alternateEnvVar: string;
+  videoModels: string[];
+  imageModels: string[];
+  connectedTools: string[];
+}> {
+  const response = await fetch('/api/luma/status');
+  if (!response.ok) {
+    return {
+      configured: false,
+      envVar: 'LUMAAI_API_KEY',
+      alternateEnvVar: 'LUMA_API_KEY',
+      videoModels: ['ray-2', 'ray-flash-2'],
+      imageModels: ['photon-1', 'photon-flash-1'],
+      connectedTools: [],
+    };
+  }
+  return response.json();
+}
+
+export async function generateLumaImage(
+  params: {
+    prompt: string;
+    aspectRatio?: string;
+    model?: 'photon-1' | 'photon-flash-1';
+    imageRefUrl?: string;
+    imageRefWeight?: number;
+  },
+  signal?: AbortSignal
+): Promise<{
+  imageUrl: string;
+  model: string;
+  aspectRatio: string;
+  generationId: string;
+  providerLabel: string;
+}> {
+  return postJson('/api/luma/image', params, signal);
+}
+
+export const DEFAULT_HF_VIDEO_SPACE = 'Lightricks/LTX-2.5';
+
+export const HF_VIDEO_SPACE_PRESETS = [
+  { id: 'Lightricks/LTX-2.5', label: 'LTX-2.5 (Default)' },
+  { id: 'Lightricks/ltx-video-distilled', label: 'LTX-Video Distilled (Fast)' },
+  { id: 'Wan-AI/Wan2.2-T2V-A14B', label: 'Wan 2.2 T2V (Open-Source)' },
+] as const;
+
+export async function fetchHfVideoStatus(): Promise<{
+  hfTokenConfigured: boolean;
+  defaultSpace: string;
+  presets: Array<{ id: string; label: string }>;
+}> {
+  const response = await fetch('/api/video/hf-gradio/status');
+  if (!response.ok) {
+    return {
+      hfTokenConfigured: false,
+      defaultSpace: DEFAULT_HF_VIDEO_SPACE,
+      presets: [...HF_VIDEO_SPACE_PRESETS],
+    };
+  }
+  return response.json();
+}
+
+export async function generateRealVideo(
+  params: {
+    prompt: string;
+    spaceUrl?: string;
+    aspectRatio?: string;
+    resolution?: string;
+    durationSeconds?: number;
+    enhancePrompt?: boolean;
+  },
+  signal?: AbortSignal,
+  onStatus?: (stage: string, percent: number) => void
+): Promise<{
+  videoUrl: string;
+  videoBase64?: string;
+  mimeType: string;
+  space: string;
+  durationSeconds: number;
+  aspectRatio: string;
+  resolution: string;
+  model: string;
+}> {
+  onStatus?.('Connecting to GPU...', 18);
+  const timer1 = window.setTimeout(() => onStatus?.('Queued on Hugging Face GPU...', 42), 2500);
+  const timer2 = window.setTimeout(() => onStatus?.('Rendering Video...', 68), 8000);
+  const timer3 = window.setTimeout(() => onStatus?.('Finalizing MP4...', 86), 24000);
+  try {
+    const result = await postJson<{
+      videoUrl: string;
+      videoBase64?: string;
+      mimeType: string;
+      space: string;
+      durationSeconds: number;
+      aspectRatio: string;
+      resolution: string;
+      model: string;
+    }>(
+      '/api/video/hf-gradio',
+      {
+        prompt: params.prompt,
+        spaceUrl: params.spaceUrl || DEFAULT_HF_VIDEO_SPACE,
+        aspectRatio: params.aspectRatio || '16:9',
+        resolution: params.resolution || '720p',
+        durationSeconds: params.durationSeconds || 5,
+        enhancePrompt: params.enhancePrompt !== false,
+      },
+      signal
+    );
+    onStatus?.('MP4 ready!', 100);
+    return result;
+  } finally {
+    window.clearTimeout(timer1);
+    window.clearTimeout(timer2);
+    window.clearTimeout(timer3);
+  }
 }
 
 export async function generateVideoSceneImages(

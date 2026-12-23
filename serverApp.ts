@@ -429,9 +429,838 @@ function getNativeEndpointConfig(profile: ModelExecutionProfile): {
   return null;
 }
 
+// --- Luma Labs Dream Machine & Photon Unified Engine Helpers (server-side only) ---
+function getLumaApiKey(): string {
+  const key = (process.env.LUMAAI_API_KEY || process.env.LUMA_API_KEY || '').trim();
+  if (!key || key === 'MY_LUMA_API_KEY') return '';
+  return key;
+}
+
+function isSafeExternalHttpsUrl(rawUrl: string): boolean {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.startsWith('[')
+  ) {
+    return false;
+  }
+  // Reject dotted-quad private/loopback/link-local IPv4 ranges
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const LUMA_ALLOWED_IMAGE_RATIOS = new Set([
+  '1:1',
+  '16:9',
+  '9:16',
+  '4:3',
+  '3:4',
+  '21:9',
+  '9:21',
+]);
+
+function normalizeLumaImageRatio(ratio?: string): string {
+  const clean = (ratio || '16:9').trim();
+  return LUMA_ALLOWED_IMAGE_RATIOS.has(clean) ? clean : '16:9';
+}
+
+function mapCameraOverrideToLumaConcept(cameraOverride?: string): string | null {
+  const key = (cameraOverride || '').trim().toLowerCase().replace(/\s+/g, '_').replace(/-/g, '_');
+  const conceptMap: Record<string, string> = {
+    dolly_zoom: 'dolly_zoom',
+    push_in: 'push_in',
+    pull_out: 'pull_out',
+    pan_left: 'pan_left',
+    pan_right: 'pan_right',
+    orbit_left: 'orbit_left',
+    orbit_right: 'orbit_right',
+    tilt_up: 'tilt_up',
+    tilt_down: 'tilt_down',
+    crane_up: 'crane_up',
+    crane_down: 'crane_down',
+    aerial_drone: 'aerial_drone',
+    handheld: 'handheld',
+    static: 'static',
+  };
+  return conceptMap[key] || null;
+}
+
+async function generateLumaPhotonImage(params: {
+  prompt: string;
+  aspectRatio?: string;
+  model?: 'photon-1' | 'photon-flash-1';
+  imageRefUrl?: string;
+  imageRefWeight?: number;
+  timeoutMs?: number;
+}): Promise<{
+  imageUrl: string;
+  remoteUrl: string;
+  model: string;
+  generationId: string;
+} | null> {
+  const lumaKey = getLumaApiKey();
+  if (!lumaKey) return null;
+
+  const cleanPrompt = (params.prompt || '').replace(/\r\n/g, ' ').trim().slice(0, 1200);
+  if (!cleanPrompt) return null;
+
+  const lumaModel = params.model === 'photon-flash-1' ? 'photon-flash-1' : 'photon-1';
+  const body: Record<string, unknown> = {
+    prompt: cleanPrompt,
+    model: lumaModel,
+    aspect_ratio: normalizeLumaImageRatio(params.aspectRatio),
+  };
+
+  if (params.imageRefUrl && isSafeExternalHttpsUrl(params.imageRefUrl)) {
+    const rawW = Number(params.imageRefWeight);
+    const weight = Number.isFinite(rawW) ? Math.min(1, Math.max(0.1, rawW)) : 0.85;
+    body.image_ref = [{ url: params.imageRefUrl.trim(), weight }];
+  }
+
+  const createRes = await fetch('https://api.lumalabs.ai/dream-machine/v1/generations/image', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${lumaKey}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20000),
+  });
+
+  if (createRes.status === 401 || createRes.status === 402 || createRes.status === 403 || createRes.status === 429) {
+    const err = new Error(`Luma Photon auth/quota error (HTTP ${createRes.status})`);
+    (err as { status?: number }).status = createRes.status;
+    throw err;
+  }
+  if (!createRes.ok) {
+    return null;
+  }
+
+  const created = (await createRes.json().catch(() => ({}))) as {
+    id?: string;
+    state?: string;
+    assets?: { image?: string };
+  };
+
+  let remoteUrl =
+    created.state === 'completed' && created.assets?.image && isSafeExternalHttpsUrl(created.assets.image)
+      ? created.assets.image
+      : '';
+  const generationId = typeof created.id === 'string' ? created.id : '';
+  if (!remoteUrl && !generationId) return null;
+
+  const maxWaitMs = Math.min(Math.max(params.timeoutMs ?? 45000, 12000), 90000);
+  const startedAt = Date.now();
+  while (!remoteUrl && Date.now() - startedAt < maxWaitMs) {
+    await new Promise((r) => setTimeout(r, 1800));
+    const pollRes = await fetch(
+      `https://api.lumalabs.ai/dream-machine/v1/generations/${encodeURIComponent(generationId)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${lumaKey}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(12000),
+      }
+    );
+    if (!pollRes.ok) {
+      if (pollRes.status === 401 || pollRes.status === 403 || pollRes.status === 429) {
+        const err = new Error(`Luma Photon poll error (HTTP ${pollRes.status})`);
+        (err as { status?: number }).status = pollRes.status;
+        throw err;
+      }
+      continue;
+    }
+    const pollJson = (await pollRes.json().catch(() => ({}))) as {
+      state?: string;
+      assets?: { image?: string };
+    };
+    if (pollJson.state === 'completed' && pollJson.assets?.image && isSafeExternalHttpsUrl(pollJson.assets.image)) {
+      remoteUrl = pollJson.assets.image;
+      break;
+    }
+    if (pollJson.state === 'failed') {
+      return null;
+    }
+  }
+
+  if (!remoteUrl) return null;
+
+  // Relay CDN image as base64 data URL (<10MB) so Canvas, PDF, and EPUB exports stay CORS-clean
+  let finalImageUrl = remoteUrl;
+  try {
+    const imgRes = await fetch(remoteUrl, { signal: AbortSignal.timeout(15000) });
+    if (imgRes.ok) {
+      const ctype = (imgRes.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+      const len = Number(imgRes.headers.get('content-length') || '0');
+      if (ctype.startsWith('image/') && (!len || len < 10 * 1024 * 1024)) {
+        const buf = Buffer.from(await imgRes.arrayBuffer());
+        if (buf.length >= 1024 && buf.length < 10 * 1024 * 1024) {
+          finalImageUrl = `data:${ctype};base64,${buf.toString('base64')}`;
+        }
+      }
+    }
+  } catch {
+    // Keep validated remote HTTPS URL
+  }
+
+  return {
+    imageUrl: finalImageUrl,
+    remoteUrl,
+    model: lumaModel,
+    generationId,
+  };
+}
+
+app.get('/api/luma/status', (_req, res) => {
+  const configured = Boolean(getLumaApiKey());
+  res.json({
+    configured,
+    envVar: 'LUMAAI_API_KEY',
+    alternateEnvVar: 'LUMA_API_KEY',
+    videoModels: ['ray-2', 'ray-flash-2'],
+    imageModels: ['photon-1', 'photon-flash-1'],
+    connectedTools: [
+      'Video Studio (Ray-2 & Ray-Flash-2 MP4 + Extend)',
+      'Video Keyframes (Photon-Flash-1)',
+      'AI Image Studio Pro (Photon-1)',
+      'Pixel Image AI (Photon-1)',
+      'Kindle & Book Studio Covers (Photon-1)',
+    ],
+  });
+});
+
+app.post('/api/luma/image', async (req, res) => {
+  try {
+    if (!getLumaApiKey()) {
+      res.status(503).json({
+        error:
+          'Luma Labs Photon requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key to enable Photon image generation.',
+      });
+      return;
+    }
+
+    const {
+      prompt = '',
+      aspectRatio = '16:9',
+      model = 'photon-1',
+      imageRefUrl = '',
+      imageRefWeight = 0.85,
+    } = req.body as {
+      prompt?: string;
+      aspectRatio?: string;
+      model?: 'photon-1' | 'photon-flash-1';
+      imageRefUrl?: string;
+      imageRefWeight?: number;
+    };
+
+    const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+    if (!cleanPrompt) {
+      res.status(400).json({ error: 'Prompt is required for Luma Photon image generation.' });
+      return;
+    }
+
+    if (imageRefUrl && !isSafeExternalHttpsUrl(imageRefUrl)) {
+      res.status(400).json({ error: 'Reference image URL must be a valid public HTTPS URL.' });
+      return;
+    }
+
+    const hit = await generateLumaPhotonImage({
+      prompt: cleanPrompt,
+      aspectRatio,
+      model: model === 'photon-flash-1' ? 'photon-flash-1' : 'photon-1',
+      imageRefUrl: imageRefUrl || undefined,
+      imageRefWeight,
+      timeoutMs: 60000,
+    });
+
+    if (!hit) {
+      res.status(502).json({ error: 'Luma Photon did not return an image. Please retry.' });
+      return;
+    }
+
+    res.json({
+      imageUrl: hit.imageUrl,
+      model: hit.model,
+      aspectRatio: normalizeLumaImageRatio(aspectRatio),
+      generationId: hit.generationId,
+      providerLabel: hit.model === 'photon-flash-1' ? 'Luma Labs Photon Flash' : 'Luma Labs Photon',
+    });
+  } catch (err) {
+    const info = extractErrorInfo(err);
+    res.status(info.status >= 400 ? info.status : 502).json({ error: info.message });
+  }
+});
+
+// --- Direct Open-Source Video Model Proxy (LTX-2.5 / Wan 2.2 via Gradio / HF Spaces) ---
+function normalizeHfSpaceBaseUrl(rawInput: string): { baseUrl: string; label: string } | null {
+  const input = (rawInput || '').trim();
+  if (!input) return null;
+
+  // Format 1: owner/space-name slug
+  const slugMatch = input.match(/^([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,95})$/);
+  if (slugMatch) {
+    const subdomain = `${slugMatch[1]}-${slugMatch[2]}`
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+    return {
+      baseUrl: `https://${subdomain}.hf.space`,
+      label: `${slugMatch[1]}/${slugMatch[2]}`,
+    };
+  }
+
+  // Format 2: https://huggingface.co/spaces/owner/space-name
+  const hfPageMatch = input.match(/^https:\/\/(?:www\.)?huggingface\.co\/spaces\/([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+)/i);
+  if (hfPageMatch) {
+    const owner = hfPageMatch[1];
+    const space = hfPageMatch[2];
+    const subdomain = `${owner}-${space}`
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '');
+    return {
+      baseUrl: `https://${subdomain}.hf.space`,
+      label: `${owner}/${space}`,
+    };
+  }
+
+  // Format 3: direct https://*.hf.space URL
+  if (!isSafeExternalHttpsUrl(input)) return null;
+  try {
+    const parsed = new URL(input);
+    const host = parsed.hostname.toLowerCase();
+    if (!host.endsWith('.hf.space')) {
+      return null;
+    }
+    return {
+      baseUrl: `https://${host}`,
+      label: host.replace(/\.hf\.space$/, ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+interface GradioEndpointParam {
+  label?: string;
+  parameter_name?: string;
+  parameter_has_default?: boolean;
+  parameter_default?: unknown;
+  type?: { type?: string };
+  python_type?: { type?: string };
+  component?: string;
+}
+
+interface GradioApiInfo {
+  named_endpoints?: Record<string, { parameters?: GradioEndpointParam[] }>;
+}
+
+function buildGradioPayloadFromSchema(
+  info: GradioApiInfo | null,
+  params: {
+    prompt: string;
+    negativePrompt: string;
+    width: number;
+    height: number;
+    durationSeconds: number;
+    seed: number;
+    spaceLabel?: string;
+  }
+): { apiName: string; data: unknown[] } {
+  const endpoints = info?.named_endpoints || {};
+  const names = Object.keys(endpoints);
+
+  const preferredOrder = [
+    '/text_to_video',
+    '/t2v',
+    '/generate_video',
+    '/generate',
+    '/predict',
+    '/infer',
+    '/run',
+  ];
+  const chosen =
+    preferredOrder.find((n) => names.includes(n)) ||
+    names.find((n) => /video|gen|t2v|predict|infer/i.test(n) && !/enhance|refine|lora|clear|reset/i.test(n)) ||
+    names[0] ||
+    '/predict';
+
+  const epParams = endpoints[chosen]?.parameters;
+  if (!Array.isArray(epParams) || epParams.length === 0) {
+    return {
+      apiName: chosen.replace(/^\//, ''),
+      data: [params.prompt],
+    };
+  }
+
+  const isWanSpace = /wan/i.test(params.spaceLabel || '');
+  // Detect Space FPS from schema default so frame count matches requested seconds accurately
+  let detectedFps = isWanSpace ? 16 : 24;
+  for (const p of epParams) {
+    const lbl = `${p.parameter_name || ''} ${p.label || ''}`.toLowerCase();
+    if (/\bfps\b|frame_?rate/.test(lbl) && p.parameter_has_default && Number(p.parameter_default) >= 8) {
+      detectedFps = Math.min(60, Math.max(8, Number(p.parameter_default)));
+      break;
+    }
+  }
+  const rawFrames = Math.round(params.durationSeconds * detectedFps);
+  const stride = isWanSpace ? 4 : 8;
+  const maxFrames = isWanSpace ? 161 : 257;
+  const computedFrames = Math.min(maxFrames, Math.max(49, Math.round(rawFrames / stride) * stride + 1));
+
+  let promptPlaced = false;
+  const data = epParams.map((p) => {
+    const label = `${p.parameter_name || ''} ${p.label || ''}`.toLowerCase();
+    const comp = (p.component || '').toLowerCase();
+    const pType = (p.type?.type || p.python_type?.type || '').toLowerCase();
+
+    // Always override prompt, negative prompt, duration, frame count, dimensions, and seed
+    // so Spaces with tiny defaults (e.g., 2s / 33 frames) honor the user's requested clip length.
+    if (/neg/i.test(label)) {
+      return params.negativePrompt;
+    }
+    if (!promptPlaced && (label.includes('prompt') || comp === 'textbox' || pType === 'string' || pType === 'str')) {
+      promptPlaced = true;
+      return params.prompt;
+    }
+    if (/duration|second|clip_?length|video_?length/i.test(label)) {
+      return params.durationSeconds;
+    }
+    if (/(num_?frames|frame_?count|\bframes\b|total_?frames)/i.test(label) && !/frame_?rate/i.test(label)) {
+      return computedFrames;
+    }
+    if (/\bwidth\b/i.test(label)) return params.width;
+    if (/\bheight\b/i.test(label)) return params.height;
+    if (/random.*seed|randomize/i.test(label)) return true;
+    if (/\bseed\b/i.test(label)) return params.seed;
+
+    // For all other knobs (scheduler, audio toggle, lora, fps, etc.) keep the Space's default
+    if (p.parameter_has_default && p.parameter_default !== undefined) {
+      return p.parameter_default;
+    }
+    if (/\bfps\b|frame_?rate/i.test(label)) return detectedFps;
+    if (/step/i.test(label)) return 24;
+    if (/guidance|cfg/i.test(label)) return 3.5;
+    if (comp === 'checkbox' || pType === 'boolean' || pType === 'bool') return true;
+    if (pType === 'number' || pType === 'integer' || pType === 'float' || pType === 'int') return 0;
+    return null;
+  });
+
+  return {
+    apiName: chosen.replace(/^\//, ''),
+    data,
+  };
+}
+
+function extractGradioVideoUrl(payload: unknown, spaceBaseUrl: string): string | null {
+  const resolveCandidate = (val: unknown): string | null => {
+    if (!val) return null;
+    if (typeof val === 'string') {
+      const s = val.trim();
+      if (s.startsWith('https://') && /\.(mp4|webm|mov)(\?|$)/i.test(s)) return s;
+      if (s.startsWith('/gradio_api/file=') || s.startsWith('/file=')) {
+        return `${spaceBaseUrl}${s}`;
+      }
+      if (s.endsWith('.mp4') || s.endsWith('.webm')) {
+        return `${spaceBaseUrl}/gradio_api/file=${encodeURIComponent(s)}`;
+      }
+      return null;
+    }
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        const hit = resolveCandidate(item);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (typeof val === 'object') {
+      const obj = val as Record<string, unknown>;
+      if (typeof obj.url === 'string' && obj.url.trim()) {
+        const u = obj.url.trim();
+        if (u.startsWith('https://')) return u;
+        if (u.startsWith('/')) return `${spaceBaseUrl}${u}`;
+      }
+      if (obj.video) {
+        const hit = resolveCandidate(obj.video);
+        if (hit) return hit;
+      }
+      if (typeof obj.path === 'string' && obj.path.trim()) {
+        const p = obj.path.trim();
+        if (p.startsWith('https://')) return p;
+        return `${spaceBaseUrl}/gradio_api/file=${p}`;
+      }
+      for (const v of Object.values(obj)) {
+        const hit = resolveCandidate(v);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  return resolveCandidate(payload);
+}
+
+function classifyHfSpaceError(rawMsg: string, status: number): { status: number; message: string; retryable: boolean } {
+  const lower = (rawMsg || '').toLowerCase();
+  if (
+    status === 429 ||
+    /zerogpu|quota|queue|exceeded|too many|busy|capacity|rate limit/.test(lower)
+  ) {
+    return {
+      status: 429,
+      message: 'GPU queue busy—retry or add your free Hugging Face token (HF_TOKEN) in Settings → Secrets.',
+      retryable: true,
+    };
+  }
+  if (
+    status === 503 ||
+    /sleeping|paused|building|starting|unavailable|503/.test(lower)
+  ) {
+    return {
+      status: 503,
+      message: 'Space is sleeping or starting up—retry shortly, switch Space URL, or add HF_TOKEN in Settings → Secrets.',
+      retryable: true,
+    };
+  }
+  if (status === 401 || status === 403 || /unauthorized|forbidden|gated|private/.test(lower)) {
+    return {
+      status: 403,
+      message: 'This Hugging Face Space requires a Read Token—add HF_TOKEN in Settings → Secrets.',
+      retryable: false,
+    };
+  }
+  return {
+    status: status >= 400 ? status : 502,
+    message: rawMsg
+      ? `Video Space error: ${rawMsg.slice(0, 180)}`
+      : 'GPU Space did not return a playable MP4—retry or try another Space URL in Video Settings.',
+    retryable: true,
+  };
+}
+
+app.get('/api/video/hf-gradio/status', (_req, res) => {
+  const hfTokenConfigured = isEnvConfigured('HF_TOKEN', 'HUGGINGFACE_API_KEY');
+  res.json({
+    hfTokenConfigured,
+    defaultSpace: 'Lightricks/LTX-2.5',
+    presets: [
+      { id: 'Lightricks/LTX-2.5', label: 'LTX-2.5 (Default)' },
+      { id: 'Lightricks/ltx-video-distilled', label: 'LTX-Video Distilled (Fast)' },
+      { id: 'Wan-AI/Wan2.2-T2V-A14B', label: 'Wan 2.2 T2V (Open-Source)' },
+    ],
+  });
+});
+
+app.post('/api/video/hf-gradio', async (req, res) => {
+  try {
+    const {
+      prompt = '',
+      spaceUrl = 'Lightricks/LTX-2.5',
+      aspectRatio = '16:9',
+      resolution = '720p',
+      durationSeconds = 5,
+      enhancePrompt = true,
+      negativePrompt = 'blurry, distorted, low quality, jitter, watermark, text',
+    } = req.body as {
+      prompt?: string;
+      spaceUrl?: string;
+      aspectRatio?: string;
+      resolution?: string;
+      durationSeconds?: number;
+      enhancePrompt?: boolean;
+      negativePrompt?: string;
+    };
+
+    const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+    if (!cleanPrompt) {
+      res.status(400).json({ error: 'Please enter a video prompt first.', retryable: false });
+      return;
+    }
+
+    const resolvedSpace = normalizeHfSpaceBaseUrl(spaceUrl || 'Lightricks/LTX-2.5');
+    if (!resolvedSpace) {
+      res.status(400).json({
+        error:
+          'Invalid Hugging Face Space URL. Use owner/space-name (e.g., Lightricks/LTX-2.5), a huggingface.co/spaces/... link, or an https://*.hf.space URL.',
+        retryable: false,
+      });
+      return;
+    }
+
+    // Optional silent background prompt refinement with Gemini (never shown instead of video)
+    let finalPrompt = cleanPrompt;
+    if (enhancePrompt && isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY')) {
+      try {
+        const ai = getGeminiClient();
+        const polish = await generateContentWithFallback((modelName) =>
+          ai.models.generateContent({
+            model: modelName,
+            contents: `Rewrite this into one vivid 25-45 word cinematic text-to-video prompt describing subject motion, lighting, lens, and atmosphere. No headings or quotes. Input: ${cleanPrompt}`,
+            config: {
+              abortSignal: AbortSignal.timeout(5500),
+              ...(modelName === TEXT_MODEL ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+            },
+          })
+        );
+        const polishedText = (polish.text || '').replace(/^["'\s]+|["'\s]+$/g, '').trim();
+        if (polishedText.length >= 16 && polishedText.length <= 420) {
+          finalPrompt = polishedText;
+        }
+      } catch {
+        // Proceed with the user's original prompt silently
+      }
+    }
+
+    const hfToken = (process.env.HF_TOKEN || process.env.HUGGINGFACE_API_KEY || '').trim();
+    const authHeaders: Record<string, string> = hfToken
+      ? {
+          Authorization: `Bearer ${hfToken}`,
+          'X-HF-Authorization': `Bearer ${hfToken}`,
+        }
+      : {};
+
+    const dims =
+      aspectRatio === '9:16'
+        ? resolution === '1080p'
+          ? { width: 720, height: 1280 }
+          : { width: 512, height: 768 }
+        : aspectRatio === '1:1'
+          ? { width: 640, height: 640 }
+          : resolution === '1080p'
+            ? { width: 1280, height: 720 }
+            : { width: 768, height: 512 };
+
+    const safeSecs = Math.min(Math.max(Number(durationSeconds) || 5, 3), 15);
+    const seed = Math.floor(Math.random() * 999999);
+
+    // Step 1: Discover Space Gradio API schema (non-fatal fallback to /predict)
+    let apiInfo: GradioApiInfo | null = null;
+    let apiPrefix = '/gradio_api';
+    for (const infoUrl of [
+      `${resolvedSpace.baseUrl}/gradio_api/info`,
+      `${resolvedSpace.baseUrl}/info`,
+    ]) {
+      try {
+        const infoRes = await fetch(infoUrl, {
+          headers: { Accept: 'application/json', ...authHeaders },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (infoRes.status === 401 || infoRes.status === 403 || infoRes.status === 429 || infoRes.status === 503) {
+          const errText = await infoRes.text().catch(() => '');
+          const classified = classifyHfSpaceError(errText, infoRes.status);
+          res.status(classified.status).json({ error: classified.message, retryable: classified.retryable });
+          return;
+        }
+        if (infoRes.ok) {
+          apiInfo = (await infoRes.json().catch(() => null)) as GradioApiInfo | null;
+          apiPrefix = infoUrl.includes('/gradio_api/') ? '/gradio_api' : '';
+          break;
+        }
+      } catch {
+        // Space may be cold or reject /info — try call directly
+      }
+    }
+
+    const payload = buildGradioPayloadFromSchema(apiInfo, {
+      prompt: finalPrompt,
+      negativePrompt: typeof negativePrompt === 'string' ? negativePrompt.slice(0, 300) : '',
+      width: dims.width,
+      height: dims.height,
+      durationSeconds: safeSecs,
+      seed,
+      spaceLabel: resolvedSpace.label,
+    });
+
+    // Step 2: Enqueue job via Gradio /call/{apiName}
+    let callPrefix = apiPrefix;
+    let postRes: Response | null = null;
+    const callCandidates = [
+      `${apiPrefix}/call/${encodeURIComponent(payload.apiName)}`,
+      apiPrefix === '/gradio_api'
+        ? `/call/${encodeURIComponent(payload.apiName)}`
+        : `/gradio_api/call/${encodeURIComponent(payload.apiName)}`,
+    ];
+
+    for (const pathSuffix of callCandidates) {
+      try {
+        const attempt = await fetch(`${resolvedSpace.baseUrl}${pathSuffix}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            ...authHeaders,
+          },
+          body: JSON.stringify({ data: payload.data }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (attempt.status === 404 && pathSuffix !== callCandidates[callCandidates.length - 1]) {
+          continue;
+        }
+        postRes = attempt;
+        callPrefix = pathSuffix.startsWith('/gradio_api/') ? '/gradio_api' : '';
+        break;
+      } catch (err) {
+        if (pathSuffix === callCandidates[callCandidates.length - 1]) {
+          const msg = err instanceof Error ? err.message : 'Unable to reach Hugging Face Space.';
+          const classified = classifyHfSpaceError(msg, 503);
+          res.status(classified.status).json({ error: classified.message, retryable: classified.retryable });
+          return;
+        }
+      }
+    }
+
+    if (!postRes || !postRes.ok) {
+      const errBody = postRes ? await postRes.text().catch(() => '') : '';
+      const classified = classifyHfSpaceError(errBody, postRes?.status || 503);
+      res.status(classified.status).json({ error: classified.message, retryable: classified.retryable });
+      return;
+    }
+
+    const postJson = (await postRes.json().catch(() => ({}))) as { event_id?: string; error?: string };
+    const eventId = postJson.event_id;
+    if (!eventId) {
+      const classified = classifyHfSpaceError(postJson.error || 'No queue event_id returned', 502);
+      res.status(classified.status).json({ error: classified.message, retryable: classified.retryable });
+      return;
+    }
+
+    // Step 3: Stream Gradio SSE result until complete / error / timeout
+    const sseRes = await fetch(
+      `${resolvedSpace.baseUrl}${callPrefix}/call/${encodeURIComponent(payload.apiName)}/${encodeURIComponent(eventId)}`,
+      {
+        headers: {
+          Accept: 'text/event-stream',
+          ...authHeaders,
+        },
+        signal: AbortSignal.timeout(240000),
+      }
+    );
+
+    if (!sseRes.ok || !sseRes.body) {
+      const errBody = await sseRes.text().catch(() => '');
+      const classified = classifyHfSpaceError(errBody, sseRes.status || 502);
+      res.status(classified.status).json({ error: classified.message, retryable: classified.retryable });
+      return;
+    }
+
+    const sseText = await sseRes.text();
+    let currentEvent = '';
+    let finalVideoUrl: string | null = null;
+    let errorMsg = '';
+
+    for (const rawLine of sseText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) {
+        currentEvent = '';
+        continue;
+      }
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim().toLowerCase();
+        continue;
+      }
+      if (line.startsWith('data:')) {
+        const dataStr = line.slice(5).trim();
+        if (!dataStr || dataStr === 'null') continue;
+        if (currentEvent === 'error') {
+          errorMsg = dataStr;
+          continue;
+        }
+        if (currentEvent === 'complete') {
+          try {
+            const parsedData = JSON.parse(dataStr) as unknown;
+            finalVideoUrl = extractGradioVideoUrl(parsedData, resolvedSpace.baseUrl);
+          } catch {
+            // Keep checking remaining lines
+          }
+        }
+      }
+    }
+
+    if (errorMsg && !finalVideoUrl) {
+      const classified = classifyHfSpaceError(errorMsg, 503);
+      res.status(classified.status).json({ error: classified.message, retryable: classified.retryable });
+      return;
+    }
+
+    if (!finalVideoUrl || !isSafeExternalHttpsUrl(finalVideoUrl)) {
+      res.status(502).json({
+        error:
+          'GPU Space finished without returning a playable MP4 URL—retry or try another Space URL in Video Settings.',
+        retryable: true,
+      });
+      return;
+    }
+
+    // Relay MP4 bytes as base64 (<25MB) so browser <video> playback & Download MP4 stay CORS-free
+    let videoBase64 = '';
+    try {
+      const mp4Res = await fetch(finalVideoUrl, {
+        headers: authHeaders,
+        signal: AbortSignal.timeout(45000),
+      });
+      if (mp4Res.ok) {
+        const len = Number(mp4Res.headers.get('content-length') || '0');
+        if (!len || len < 25 * 1024 * 1024) {
+          const buf = Buffer.from(await mp4Res.arrayBuffer());
+          if (buf.length >= 1024 && buf.length < 25 * 1024 * 1024) {
+            videoBase64 = buf.toString('base64');
+          }
+        }
+      }
+    } catch {
+      // Fall back to verified HTTPS videoUrl
+    }
+
+    res.json({
+      videoUrl: finalVideoUrl,
+      videoBase64: videoBase64 || undefined,
+      mimeType: 'video/mp4',
+      space: resolvedSpace.label,
+      durationSeconds: safeSecs,
+      aspectRatio,
+      resolution,
+      model: resolvedSpace.label,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Hugging Face GPU request failed.';
+    const classified = classifyHfSpaceError(msg, /timeout|abort/i.test(msg) ? 504 : 503);
+    res.status(classified.status).json({ error: classified.message, retryable: classified.retryable });
+  }
+});
+
 app.get('/api/providers', (_req, res) => {
   const hasGemini = isEnvConfigured('GEMINI_API_KEY', 'MY_GEMINI_API_KEY');
   const hasOpenRouter = isEnvConfigured('OPENROUTER_API_KEY');
+  const hasLuma = Boolean(getLumaApiKey());
   const makeStatus = (
     id: string,
     name: string,
@@ -449,6 +1278,7 @@ app.get('/api/providers', (_req, res) => {
   res.json({
     providers: [
       makeStatus('gemini', 'Google Gemini', 'GEMINI_API_KEY', hasGemini, false),
+      makeStatus('luma', 'Luma Labs (Ray-2 & Photon)', 'LUMAAI_API_KEY', hasLuma, false),
       makeStatus('tesana', 'Tesana (Atomos)', 'TESANA_API_KEY', isEnvConfigured('TESANA_API_KEY')),
       makeStatus('muranyi', 'Muranyi (3.2 & Fast)', 'MURANYI_API_KEY', isEnvConfigured('MURANYI_API_KEY')),
       makeStatus('openai', 'OpenAI ChatGPT (GPT)', 'OPENAI_API_KEY', isEnvConfigured('OPENAI_API_KEY')),
@@ -1677,6 +2507,29 @@ app.post('/api/image', async (req, res) => {
               : [800, 800];
       const safeTitle = (cleanPrompt || style).slice(0, 48);
       if (mode === 'pixel') {
+        if (getLumaApiKey() && validRefs.length === 0) {
+          try {
+            const lumaHit = await generateLumaPhotonImage({
+              prompt: `${effectivePrompt}. Visual style: ${style}. Ultra-detailed cinematic lighting.`,
+              aspectRatio,
+              model: 'photon-1',
+              timeoutMs: 45000,
+            });
+            if (lumaHit?.imageUrl) {
+              res.json({
+                mode: 'pixel',
+                title: safeTitle,
+                svgMarkup: '',
+                imageUrl: lumaHit.imageUrl,
+                palette: [],
+                artDirectionNotes: 'Synthesized with Luma Labs Photon-1.',
+              });
+              return;
+            }
+          } catch {
+            // Fall through cleanly to FLUX/vector fallback
+          }
+        }
         const photoSubject = expandHinglishVisualSubject(effectivePrompt);
         const seed = Math.floor(10000 + (Date.now() % 89999));
         const enc = encodeURIComponent(`${photoSubject}, ${style}, photorealistic photography, dramatic lighting, ultra detailed`.slice(0, 280));
@@ -1824,8 +2677,31 @@ Respond ONLY with JSON matching this schema so our high-resolution canvas compos
       return;
     }
 
-    // Mode 2: Pixel Image AI (gemini-3.1-flash-lite-image with optional OpenAI gpt-image-1 fallback if OPENAI_API_KEY is set)
+    // Mode 2: Pixel Image AI (Luma Photon-1 when configured -> Gemini Image -> OpenAI -> FLUX)
     if (mode === 'pixel') {
+      if (getLumaApiKey() && validRefs.length === 0 && !previousImageBase64) {
+        try {
+          const lumaHit = await generateLumaPhotonImage({
+            prompt: `${effectivePrompt}. Style direction: ${style}.`,
+            aspectRatio,
+            model: 'photon-1',
+            timeoutMs: 45000,
+          });
+          if (lumaHit?.imageUrl) {
+            res.json({
+              mode: 'pixel',
+              title: cleanPrompt ? cleanPrompt.slice(0, 48) : `${style} Render`,
+              svgMarkup: '',
+              imageUrl: lumaHit.imageUrl,
+              palette: [],
+              artDirectionNotes: 'Generated with Luma Labs Photon-1 flagship image engine.',
+            });
+            return;
+          }
+        } catch {
+          // Fall through cleanly to Gemini/OpenAI/FLUX
+        }
+      }
       const pixelParts: Array<
         { inlineData: { mimeType: string; data: string } } | { text: string }
       > = validRefs.map((img) => ({
@@ -2234,8 +3110,28 @@ app.post('/api/image-pro', async (req, res) => {
     let notes = '';
     let palette: string[] = [];
 
+    // 0. Luma Labs Photon-1 flagship image generator (when LUMAAI_API_KEY / LUMA_API_KEY is configured)
+    if (!generatedImageUrl && getLumaApiKey() && !hasValidRef) {
+      try {
+        const lumaHit = await generateLumaPhotonImage({
+          prompt: refinedPrompt,
+          aspectRatio: validRatio,
+          model: 'photon-1',
+          timeoutMs: 50000,
+        });
+        if (lumaHit?.imageUrl) {
+          generatedImageUrl = lumaHit.imageUrl;
+          generatedModel = lumaHit.model;
+          providerLabel = 'Luma Labs Photon-1';
+          notes = 'Rendered in high resolution via Luma Labs Photon-1.';
+        }
+      } catch {
+        // Fall through cleanly to OpenRouter / Gemini / OpenAI / FLUX
+      }
+    }
+
     // 1. OpenRouter Image Models (if configured)
-    if (openRouterKey && !hasValidRef) {
+    if (!generatedImageUrl && openRouterKey && !hasValidRef) {
       for (const orModel of ['google/gemini-2.5-flash-image', 'black-forest-labs/flux.2-klein-4b']) {
         try {
           const orResp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -3382,6 +4278,27 @@ app.post('/api/ebook/cover', async (req, res) => {
 
     const safeSeed = Number.isFinite(Number(seed)) ? Math.floor(Number(seed)) % 999999 : 4242;
     const artPrompt = `${cleanPrompt}, book cover art without any text or letters, rich atmospheric editorial lighting, ${theme} palette`;
+
+    // 0. Try Luma Labs Photon-1 portrait cover art (3:4 Kindle proportion) when configured
+    if (getLumaApiKey()) {
+      try {
+        const lumaCover = await generateLumaPhotonImage({
+          prompt: artPrompt,
+          aspectRatio: '3:4',
+          model: 'photon-1',
+          timeoutMs: 45000,
+        });
+        if (lumaCover?.imageUrl) {
+          res.json({
+            coverArtUrl: lumaCover.imageUrl,
+            providerLabel: 'Luma Labs Photon-1 Cover Art',
+          });
+          return;
+        }
+      } catch {
+        // Fall through cleanly to FLUX / photography / SVG fallback
+      }
+    }
 
     // 1. Try FLUX diffusion portrait art (800x1280 = 1:1.6 Kindle proportion)
     const encodedPrompt = encodeURIComponent(artPrompt.slice(0, 480));
@@ -4608,9 +5525,33 @@ app.post('/api/video/scene-images', async (req, res) => {
       return `Photorealistic cinematic film still, volumetric lighting, rich atmospheric depth, ultra-detailed textures, no text, no watermark: ${base}, ${style}`;
     };
 
+    let lumaQuotaExhausted = !getLumaApiKey();
     let geminiQuotaExhausted = !ai;
     let pollinationsBlocked = !pollinationsKey;
     const usedPhotoUrls = new Set<string>();
+
+    const tryLumaPhotonSceneImage = async (
+      fullPrompt: string
+    ): Promise<{ imageUrl: string; model: string } | null> => {
+      if (lumaQuotaExhausted) return null;
+      try {
+        const hit = await generateLumaPhotonImage({
+          prompt: fullPrompt,
+          aspectRatio: validRatio,
+          model: 'photon-flash-1',
+          timeoutMs: 32000,
+        });
+        if (hit?.imageUrl) {
+          return { imageUrl: hit.imageUrl, model: `luma/${hit.model}` };
+        }
+      } catch (err) {
+        const info = extractErrorInfo(err);
+        if (info.status === 401 || info.status === 402 || info.status === 403 || info.status === 429) {
+          lumaQuotaExhausted = true;
+        }
+      }
+      return null;
+    };
 
     const tryGeminiNativeImage = async (
       fullPrompt: string
@@ -4727,6 +5668,11 @@ app.post('/api/video/scene-images', async (req, res) => {
       const sceneId = sc.id || `scene_${idx + 1}`;
       const fullPrompt = buildScenePrompt(sc, idx);
       const seed = seedBase + idx * 137;
+
+      const lumaHit = await tryLumaPhotonSceneImage(fullPrompt);
+      if (lumaHit) {
+        return { id: sceneId, ...lumaHit };
+      }
 
       const geminiHit = await tryGeminiNativeImage(fullPrompt);
       if (geminiHit) {
@@ -5996,11 +6942,11 @@ app.post('/api/game/terrain-analytics', async (req, res) => {
 // 10b. Luma Labs Dream Machine Video Generation & Extension (ray-2 / ray-flash-2)
 app.post('/api/video/luma', async (req, res) => {
   try {
-    const lumaKey = (process.env.LUMAAI_API_KEY || process.env.LUMA_API_KEY || '').trim();
-    if (!lumaKey || lumaKey === 'MY_LUMA_API_KEY') {
+    const lumaKey = getLumaApiKey();
+    if (!lumaKey) {
       res.status(503).json({
         error:
-          'Luma Labs Dream Machine requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key or use Meta AI · YT AI.',
+          'Luma Labs Dream Machine requires LUMAAI_API_KEY (or LUMA_API_KEY) in Settings > Secrets. Add your Luma API key or use Free AI Cinema.',
       });
       return;
     }
@@ -6015,6 +6961,7 @@ app.post('/api/video/luma', async (req, res) => {
       filmGrade = 'auto',
       model = 'ray-2',
       previousGenerationId,
+      startImageUrl,
     } = req.body as {
       prompt?: string;
       durationSeconds?: number;
@@ -6025,11 +6972,18 @@ app.post('/api/video/luma', async (req, res) => {
       filmGrade?: string;
       model?: 'ray-2' | 'ray-flash-2';
       previousGenerationId?: string;
+      startImageUrl?: string;
     };
 
     const cleanPrevId = typeof previousGenerationId === 'string' ? previousGenerationId.trim() : '';
     const isExtend = Boolean(cleanPrevId);
     const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+    const cleanStartImg = typeof startImageUrl === 'string' ? startImageUrl.trim() : '';
+
+    if (cleanStartImg && !isSafeExternalHttpsUrl(cleanStartImg)) {
+      res.status(400).json({ error: 'startImageUrl must be a valid public HTTPS image URL.' });
+      return;
+    }
 
     if (!cleanPrompt && !isExtend) {
       res.status(400).json({ error: 'Prompt is required for Luma Labs generation.' });
@@ -6051,9 +7005,10 @@ app.post('/api/video/luma', async (req, res) => {
     const clampedSecs = Number(durationSeconds) >= 8 ? 9 : 5;
     const lumaModel = model === 'ray-flash-2' ? 'ray-flash-2' : 'ray-2';
 
+    const lumaConcept = mapCameraOverrideToLumaConcept(cameraOverride);
     const camDirective =
       cameraOverride && cameraOverride !== 'auto'
-        ? ` Camera movement: ${cameraOverride.replace('-', ' ')}.`
+        ? ` Camera movement: ${cameraOverride.replace(/[-_]/g, ' ')}.`
         : '';
     const gradeDirective =
       filmGrade && filmGrade !== 'auto' && filmGrade !== 'clean'
@@ -6070,11 +7025,21 @@ app.post('/api/video/luma', async (req, res) => {
       resolution: lumaRes,
       duration: `${clampedSecs}s`,
     };
+    if (lumaConcept) {
+      createBody.concepts = [{ key: lumaConcept }];
+    }
     if (cleanPrevId) {
       createBody.keyframes = {
         frame0: {
           type: 'generation',
           id: cleanPrevId,
+        },
+      };
+    } else if (cleanStartImg) {
+      createBody.keyframes = {
+        frame0: {
+          type: 'image',
+          url: cleanStartImg,
         },
       };
     }
@@ -6149,19 +7114,21 @@ app.post('/api/video/luma', async (req, res) => {
 
     // Attempt small-clip base64 relay (<18MB) for direct download without CORS blocks, falling back to signed URL
     let videoBase64 = '';
-    try {
-      const vidFetch = await fetch(finalVideoUrl);
-      if (vidFetch.ok) {
-        const len = Number(vidFetch.headers.get('content-length') || '0');
-        if (!len || len < 18 * 1024 * 1024) {
-          const buf = Buffer.from(await vidFetch.arrayBuffer());
-          if (buf.length < 18 * 1024 * 1024) {
-            videoBase64 = buf.toString('base64');
+    if (isSafeExternalHttpsUrl(finalVideoUrl)) {
+      try {
+        const vidFetch = await fetch(finalVideoUrl, { signal: AbortSignal.timeout(25000) });
+        if (vidFetch.ok) {
+          const len = Number(vidFetch.headers.get('content-length') || '0');
+          if (!len || len < 18 * 1024 * 1024) {
+            const buf = Buffer.from(await vidFetch.arrayBuffer());
+            if (buf.length < 18 * 1024 * 1024) {
+              videoBase64 = buf.toString('base64');
+            }
           }
         }
+      } catch {
+        // Keep direct CDN videoUrl
       }
-    } catch {
-      // Keep direct CDN videoUrl
     }
 
     res.json({

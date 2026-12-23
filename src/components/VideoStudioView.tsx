@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Settings,
   SlidersHorizontal,
   Sparkles,
   Subtitles,
@@ -23,8 +24,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_HF_VIDEO_SPACE,
+  HF_VIDEO_SPACE_PRESETS,
   consumeToolCreditsAndGetReceipt,
+  fetchHfVideoStatus,
   generateLumaVideo,
+  generateRealVideo,
   generateVeoVideo,
   generateVideoSceneImages,
   generateVideoStoryboard,
@@ -186,6 +191,7 @@ const FILM_GRADE_OPTIONS: Array<{ value: VideoFilmGrade; label: string }> = [
 
 const VEO_DURATION_OPTIONS = [8, 15, 30, 60];
 const LUMA_DURATION_OPTIONS = [5, 9];
+const HF_DURATION_OPTIONS = [5, 8, 10];
 
 const INITIAL_EMPTY_STORYBOARD: VideoStoryboard = {
   id: 'initial_empty_deck',
@@ -247,7 +253,21 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   onEditStoryboard,
 }) => {
   const [topic, setTopic] = useState('');
-  const [engineMode, setEngineMode] = useState<VideoEngineMode>('nexora_cinema');
+  const [engineMode, setEngineMode] = useState<VideoEngineMode>('hf_gradio');
+  const [hfSpaceUrl, setHfSpaceUrl] = useState<string>(() => {
+    try {
+      return localStorage.getItem('nexora_hf_video_space_url') || DEFAULT_HF_VIDEO_SPACE;
+    } catch {
+      return DEFAULT_HF_VIDEO_SPACE;
+    }
+  });
+  const [hfEnhancePrompt, setHfEnhancePrompt] = useState<boolean>(true);
+  const [hfTokenConfigured, setHfTokenConfigured] = useState<boolean>(false);
+  const [showHfSettings, setShowHfSettings] = useState<boolean>(false);
+  const [hfVideoUrl, setHfVideoUrl] = useState<string | null>(null);
+  const [hfVideoSpaceLabel, setHfVideoSpaceLabel] = useState<string>('');
+  const [hfVideoError, setHfVideoError] = useState<string | null>(null);
+  const [hfDurationSeconds, setHfDurationSeconds] = useState<number>(5);
   const [flowMode, setFlowMode] = useState<'text_to_video' | 'frames_to_video' | 'scenebuilder'>(
     'text_to_video'
   );
@@ -305,11 +325,13 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const freeVideoTools = useMemo(() => getFreeAiToolsByCategory('video'), []);
 
   const activeDurationSeconds =
-    engineMode === 'luma_ai'
-      ? lumaDurationSeconds
-      : engineMode === 'veo_ai'
-        ? veoDurationSeconds
-        : durationSeconds;
+    engineMode === 'hf_gradio'
+      ? hfDurationSeconds
+      : engineMode === 'luma_ai'
+        ? lumaDurationSeconds
+        : engineMode === 'veo_ai'
+          ? veoDurationSeconds
+          : durationSeconds;
   const activeVideoCostTenths =
     engineMode === 'nexora_cinema'
       ? 0
@@ -324,6 +346,20 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       : getToolCreditCostTenths('video', {
           durationSeconds: activeExtendDuration,
         });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nexora_hf_video_space_url', hfSpaceUrl);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [hfSpaceUrl]);
+
+  useEffect(() => {
+    fetchHfVideoStatus()
+      .then((res) => setHfTokenConfigured(Boolean(res.hfTokenConfigured)))
+      .catch(() => {});
+  }, []);
 
   const getDirectSourceLabel = (src: VideoDirectSource): string => {
     switch (src) {
@@ -504,6 +540,8 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const hasRealImagenScenes = storyboard.scenes.some((sc) => Boolean(sc.imageUrl));
   const isCanvasPlaybackActive =
     !nativeVideoUrl &&
+    !hfVideoUrl &&
+    engineMode !== 'hf_gradio' &&
     (engineMode === 'nexora_cinema' ||
       (engineMode === 'veo_ai' && !veoVideoUrl && hasRealImagenScenes));
 
@@ -667,22 +705,27 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         resolvedFormat === 'presentation_slideshow' ||
         resolvedFormat === '2d_motion' ||
         resolvedFormat === 'whiteboard_explainer');
-    const targetEngine: VideoEngineMode = isImagenDeckMode
-      ? 'nexora_cinema'
-      : engineMode === 'luma_ai'
-        ? 'luma_ai'
-        : 'veo_ai';
+    const targetEngine: VideoEngineMode =
+      engineMode === 'hf_gradio'
+        ? 'hf_gradio'
+        : isImagenDeckMode
+          ? 'nexora_cinema'
+          : engineMode === 'luma_ai'
+            ? 'luma_ai'
+            : 'veo_ai';
 
     if (targetEngine !== engineMode) {
       setEngineMode(targetEngine);
     }
 
     const effectiveCostDuration =
-      targetEngine === 'luma_ai'
-        ? lumaDurationSeconds
-        : targetEngine === 'veo_ai'
-          ? veoDurationSeconds
-          : durationSeconds;
+      targetEngine === 'hf_gradio'
+        ? hfDurationSeconds
+        : targetEngine === 'luma_ai'
+          ? lumaDurationSeconds
+          : targetEngine === 'veo_ai'
+            ? veoDurationSeconds
+            : durationSeconds;
     const videoCostTenths =
       targetEngine === 'nexora_cinema'
         ? 0
@@ -694,11 +737,13 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       return null;
     });
     setNativeApiError(null);
+    setHfVideoError(null);
     let consumeReceipt: string | null = null;
 
     setIsGenerating(true);
-    setGenPercent(10);
+    setGenPercent(targetEngine === 'hf_gradio' ? 12 : 10);
     setGenElapsed(0);
+    setGenStage(targetEngine === 'hf_gradio' ? 'Connecting to GPU...' : '');
     setError(null);
     setIsPlaying(false);
     setCurrentTime(0);
@@ -712,6 +757,40 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         consumeReceipt = await consumeToolCreditsAndGetReceipt('video', {
           durationSeconds: effectiveCostDuration,
         });
+      }
+
+      if (targetEngine === 'hf_gradio') {
+        const hfRes = await generateRealVideo(
+          {
+            prompt: topic.trim(),
+            spaceUrl: hfSpaceUrl.trim() || DEFAULT_HF_VIDEO_SPACE,
+            aspectRatio,
+            resolution,
+            durationSeconds: hfDurationSeconds,
+            enhancePrompt: hfEnhancePrompt,
+          },
+          undefined,
+          (stage, pct) => {
+            setGenStage(stage);
+            setGenPercent(pct);
+          }
+        );
+        const playableUrl = hfRes.videoBase64
+          ? base64VideoToObjectUrl(hfRes.videoBase64, hfRes.mimeType || 'video/mp4')
+          : hfRes.videoUrl;
+        if (!playableUrl) {
+          throw new Error('GPU Space returned an empty video file.');
+        }
+        setHfVideoUrl((prev) => {
+          if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+          return playableUrl;
+        });
+        setHfVideoSpaceLabel(hfRes.space || hfSpaceUrl.trim() || DEFAULT_HF_VIDEO_SPACE);
+        setActiveMediaModel(hfRes.model || hfRes.space || 'LTX-2.5');
+        setVeoClipDuration(hfRes.durationSeconds || hfDurationSeconds);
+        setGenPercent(100);
+        setGenStage('MP4 ready!');
+        return;
       }
 
       if (targetEngine === 'luma_ai') {
@@ -1032,7 +1111,12 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       if (consumeReceipt) {
         void refundConsumeReceipt(consumeReceipt);
       }
-      setError(err instanceof Error ? err.message : 'Failed to generate AI video.');
+      const errMessage = err instanceof Error ? err.message : 'Failed to generate AI video.';
+      if (targetEngine === 'hf_gradio') {
+        setHfVideoError(errMessage);
+      } else {
+        setError(errMessage);
+      }
       setGenPercent(0);
       setGenStage('');
     } finally {
@@ -1559,25 +1643,59 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             <div>
               <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
                 <span>Video Engine</span>
-                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300 tabular-nums">
-                  {engineMode === 'nexora_cinema'
-                    ? 'FREE · 0 Cr'
-                    : isAccountUnlimited
-                      ? 'Unlimited · 0 Cr'
-                      : `${formatCredits(activeVideoCostTenths)} Cr · ${activeDurationSeconds}s`}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300 tabular-nums">
+                    {engineMode === 'nexora_cinema'
+                      ? 'FREE · 0 Cr'
+                      : isAccountUnlimited
+                        ? 'Unlimited · 0 Cr'
+                        : `${formatCredits(activeVideoCostTenths)} Cr · ${activeDurationSeconds}s`}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Open Hugging Face Space video settings"
+                    aria-expanded={showHfSettings}
+                    title="Model Space Settings (LTX-2.5 / Wan 2.2)"
+                    onClick={() => setShowHfSettings((v) => !v)}
+                    className={`rounded-lg border p-1 transition-colors ${
+                      showHfSettings
+                        ? 'border-cyan-500 bg-cyan-500/15 text-cyan-600 dark:text-cyan-300'
+                        : 'border-slate-200 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <div className="mt-1.5 grid grid-cols-3 gap-1">
+              <div className="mt-1.5 grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEngineMode('hf_gradio');
+                    setNativeApiError(null);
+                    setError(null);
+                    setIsPlaying(false);
+                  }}
+                  className={`flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10px] xl:text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    engineMode === 'hf_gradio'
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
+                  }`}
+                >
+                  <Film className="h-3 w-3 shrink-0" />
+                  <span className="truncate">LTX-2.5 / Wan 2.2</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
                     setEngineMode('nexora_cinema');
                     setNativeApiError(null);
+                    setHfVideoError(null);
                     setIsPlaying(false);
                   }}
                   className={`flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10px] xl:text-[11px] font-medium transition-colors whitespace-nowrap ${
                     engineMode === 'nexora_cinema'
-                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:text-cyan-300'
                       : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
                   }`}
                 >
@@ -1588,6 +1706,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   type="button"
                   onClick={() => {
                     setEngineMode('veo_ai');
+                    setHfVideoError(null);
                     setIsPlaying(false);
                   }}
                   className={`flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10px] xl:text-[11px] font-medium transition-colors whitespace-nowrap ${
@@ -1603,6 +1722,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   type="button"
                   onClick={() => {
                     setEngineMode('luma_ai');
+                    setHfVideoError(null);
                     setIsPlaying(false);
                   }}
                   className={`flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[10px] xl:text-[11px] font-medium transition-colors whitespace-nowrap ${
@@ -1615,35 +1735,107 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   <span className="truncate">Luma Ray-2</span>
                 </button>
               </div>
-              <div className="mt-2 grid grid-cols-3 gap-1" role="group" aria-label="Flow creation mode">
-                {(
-                  [
-                    { id: 'text_to_video', label: 'Text-to-Video' },
-                    { id: 'frames_to_video', label: 'Frames-to-Video' },
-                    { id: 'scenebuilder', label: 'Scenebuilder' },
-                  ] as const
-                ).map((fm) => (
-                  <button
-                    key={fm.id}
-                    type="button"
-                    aria-pressed={flowMode === fm.id}
-                    onClick={() => setFlowMode(fm.id)}
-                    className={`rounded-lg border px-1.5 py-1 text-[10px] font-medium transition-colors whitespace-nowrap ${
-                      flowMode === fm.id
-                        ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
-                        : 'border-slate-200 text-slate-500 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400'
-                    }`}
-                  >
-                    {fm.label}
-                  </button>
-                ))}
-              </div>
+
+              {showHfSettings && (
+                <div className="mt-2.5 space-y-2 rounded-xl border border-cyan-500/30 bg-slate-50 p-3 dark:bg-slate-900/80">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                      Open-Source Video Space
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowHfSettings(false)}
+                      aria-label="Close Space settings"
+                      className="rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {HF_VIDEO_SPACE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setHfSpaceUrl(preset.id)}
+                        className={`rounded-lg border px-2 py-1 text-[10px] font-medium transition-colors ${
+                          hfSpaceUrl === preset.id
+                            ? 'border-cyan-500 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="hf-space-url-input"
+                      className="block text-[10px] font-medium text-slate-600 dark:text-slate-400"
+                    >
+                      Hugging Face Space URL or slug (saved locally)
+                    </label>
+                    <input
+                      id="hf-space-url-input"
+                      type="text"
+                      value={hfSpaceUrl}
+                      onChange={(e) => setHfSpaceUrl(e.target.value)}
+                      placeholder="Lightricks/LTX-2.5 or Wan-AI/Wan2.2-T2V-A14B"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900 focus:border-cyan-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={hfEnhancePrompt}
+                      onChange={(e) => setHfEnhancePrompt(e.target.checked)}
+                      className="accent-cyan-500"
+                    />
+                    <span>Silently refine prompt with AI before sending</span>
+                  </label>
+                  <p className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    Hugging Face Read Token (<code>HF_TOKEN</code>):{' '}
+                    <span className={hfTokenConfigured ? 'font-semibold text-emerald-600 dark:text-emerald-400' : 'font-semibold text-amber-600 dark:text-amber-300'}>
+                      {hfTokenConfigured ? 'Configured in Secrets' : 'Not set — add in Settings → Secrets'}
+                    </span>{' '}
+                    to avoid public GPU queue limits (get a free token at{' '}
+                    <span className="font-mono">huggingface.co/settings/tokens</span>).
+                  </p>
+                </div>
+              )}
+
+              {engineMode !== 'hf_gradio' && (
+                <div className="mt-2 grid grid-cols-3 gap-1" role="group" aria-label="Flow creation mode">
+                  {(
+                    [
+                      { id: 'text_to_video', label: 'Text-to-Video' },
+                      { id: 'frames_to_video', label: 'Frames-to-Video' },
+                      { id: 'scenebuilder', label: 'Scenebuilder' },
+                    ] as const
+                  ).map((fm) => (
+                    <button
+                      key={fm.id}
+                      type="button"
+                      aria-pressed={flowMode === fm.id}
+                      onClick={() => setFlowMode(fm.id)}
+                      className={`rounded-lg border px-1.5 py-1 text-[10px] font-medium transition-colors whitespace-nowrap ${
+                        flowMode === fm.id
+                          ? 'border-cyan-500/70 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                          : 'border-slate-200 text-slate-500 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {fm.label}
+                    </button>
+                  ))}
+                </div>
+              )}
               <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                {engineMode === 'luma_ai'
-                  ? 'Streams native MP4 clips via Luma Dream Machine Ray-2.'
-                  : engineMode === 'veo_ai'
-                    ? 'Calls real Gemini Omni / Veo video API with async polling (billing-enabled key required).'
-                    : 'Generates 4 AI keyframes, smooth 60fps cubic-bezier camera motion, ambient audio & voiceover — 0 credits.'}
+                {engineMode === 'hf_gradio'
+                  ? `Calls ${hfSpaceUrl.trim() || DEFAULT_HF_VIDEO_SPACE} via Gradio API and plays the returned .mp4 directly (no slideshow, no prompt dump).`
+                  : engineMode === 'luma_ai'
+                    ? 'Luma Labs Ray-2 MP4 + camera concepts (with Photon-1 powering keyframes, Image Studio & Book Covers when LUMAAI_API_KEY is set).'
+                    : engineMode === 'veo_ai'
+                      ? 'Calls real Gemini Omni / Veo video API with async polling (billing-enabled key required).'
+                      : 'Generates 4 AI keyframes, smooth 60fps cubic-bezier camera motion, ambient audio & voiceover — 0 credits.'}
               </p>
             </div>
 
@@ -1828,7 +2020,31 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               <label className="block text-sm font-medium text-slate-900 dark:text-slate-100">
                 {engineMode === 'nexora_cinema' ? 'Video Duration' : 'Clip Length'}
               </label>
-              {engineMode === 'luma_ai' ? (
+              {engineMode === 'hf_gradio' ? (
+                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                  {HF_DURATION_OPTIONS.map((secs) => {
+                    const selected = hfDurationSeconds === secs;
+                    const crLabel = isAccountUnlimited
+                      ? '0 Cr'
+                      : `${formatCredits(getToolCreditCostTenths('video', { durationSeconds: secs }))} Cr`;
+                    return (
+                      <button
+                        key={secs}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setHfDurationSeconds(secs)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          selected
+                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        {secs}s · {crLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : engineMode === 'luma_ai' ? (
                 <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                   {LUMA_DURATION_OPTIONS.map((secs) => {
                     const selected = lumaDurationSeconds === secs;
@@ -2145,6 +2361,27 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               </div>
             )}
 
+            {hfVideoError && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+              >
+                <span className="flex-1">{hfVideoError}</span>
+                <button
+                  type="button"
+                  disabled={!topic.trim() || isGenerating}
+                  onClick={() => {
+                    const fakeEvent = { preventDefault() {} } as React.FormEvent;
+                    void handleGenerate(fakeEvent);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-500/30 disabled:opacity-45 dark:text-amber-100"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            )}
+
             {error && (
               <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600 dark:text-red-300">
                 {error}
@@ -2211,11 +2448,13 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                 <>
                   <Film className="h-4 w-4" />
                   <span>
-                    {engineMode === 'nexora_cinema'
-                      ? 'Generate Free AI Movie · 0 Cr'
-                      : engineMode === 'veo_ai'
-                        ? `Generate ${metaYtSource === 'auto' ? 'Direct AI' : getDirectSourceLabel(metaYtSource)} Video`
-                        : `Generate MP4 Video · ${isAccountUnlimited ? 'Unlimited (0 Cr)' : `${formatCredits(activeVideoCostTenths)} Cr`}`}
+                    {engineMode === 'hf_gradio'
+                      ? 'Generate Video'
+                      : engineMode === 'nexora_cinema'
+                        ? 'Generate Free AI Movie · 0 Cr'
+                        : engineMode === 'veo_ai'
+                          ? `Generate ${metaYtSource === 'auto' ? 'Direct AI' : getDirectSourceLabel(metaYtSource)} Video`
+                          : `Generate MP4 Video · ${isAccountUnlimited ? 'Unlimited (0 Cr)' : `${formatCredits(activeVideoCostTenths)} Cr`}`}
                   </span>
                 </>
               )}
@@ -2285,7 +2524,18 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     }`}
                   />
 
-                  {nativeVideoUrl && (
+                  {hfVideoUrl && engineMode === 'hf_gradio' && (
+                    <video
+                      src={hfVideoUrl}
+                      controls
+                      autoPlay
+                      loop
+                      playsInline
+                      className="h-full w-full bg-black object-contain"
+                    />
+                  )}
+
+                  {!hfVideoUrl && nativeVideoUrl && (
                     <video
                       src={nativeVideoUrl}
                       controls
@@ -2296,7 +2546,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     />
                   )}
 
-                  {!nativeVideoUrl && engineMode !== 'nexora_cinema' && veoVideoUrl && (
+                  {!hfVideoUrl && !nativeVideoUrl && engineMode !== 'nexora_cinema' && engineMode !== 'hf_gradio' && veoVideoUrl && (
                     <video
                       src={veoVideoUrl}
                       controls
@@ -2307,25 +2557,31 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     />
                   )}
 
-                  {!nativeVideoUrl && engineMode !== 'nexora_cinema' && !veoVideoUrl && !isCanvasPlaybackActive && !isGenerating && (
+                  {!hfVideoUrl && !nativeVideoUrl && engineMode !== 'nexora_cinema' && !veoVideoUrl && !isCanvasPlaybackActive && !isGenerating && (
                     <div className="flex h-full w-full flex-col items-center justify-center bg-[radial-gradient(circle_at_top,#162038_0%,#050812_70%)] p-6 text-center">
                       <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-[11px] font-medium text-cyan-200">
                         <Wand2 className="h-3.5 w-3.5" />
                         <span>
-                          {engineMode === 'luma_ai'
-                            ? 'Luma Dream Machine Ray-2'
-                            : 'Gemini Omni · Veo 3.1 Video API'}
+                          {engineMode === 'hf_gradio'
+                            ? hfSpaceUrl.trim() || DEFAULT_HF_VIDEO_SPACE
+                            : engineMode === 'luma_ai'
+                              ? 'Luma Dream Machine Ray-2'
+                              : 'Gemini Omni · Veo 3.1 Video API'}
                         </span>
                       </div>
                       <h2 className="font-display text-lg font-semibold text-white">
-                        {engineMode === 'luma_ai'
-                          ? 'Luma Ray-2 Video Stage'
-                          : `${getDirectSourceLabel(metaYtSource)} Video Stage`}
+                        {engineMode === 'hf_gradio'
+                          ? 'Open-Source MP4 Video Player'
+                          : engineMode === 'luma_ai'
+                            ? 'Luma Ray-2 Video Stage'
+                            : `${getDirectSourceLabel(metaYtSource)} Video Stage`}
                       </h2>
                       <p className="mt-1.5 max-w-md text-xs text-slate-400">
-                        {engineMode === 'luma_ai'
-                          ? 'Enter a prompt on the left to stream native MP4 video from Luma Ray-2, or switch to Direct AI.'
-                          : 'All 4 video AI engines run directly inside NEXORA with zero external links — pick an engine below:'}
+                        {engineMode === 'hf_gradio'
+                          ? 'Enter a prompt and click Generate Video to call the Gradio / Hugging Face GPU Space directly and play the returned .mp4 here.'
+                          : engineMode === 'luma_ai'
+                            ? 'Enter a prompt on the left to stream native MP4 video from Luma Ray-2, or switch to Direct AI.'
+                            : 'All 4 video AI engines run directly inside NEXORA with zero external links — pick an engine below:'}
                       </p>
                       {engineMode === 'veo_ai' && (
                         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -2371,7 +2627,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                     )}
                 </div>
 
-                {isGenerating && (
+                {isGenerating && engineMode !== 'hf_gradio' && (
                   <div className="absolute inset-2 flex flex-col items-center justify-center rounded-xl bg-[#060911]/92 p-6 text-center">
                     <Loader2 className="h-8 w-8 animate-spin text-cyan-400" />
                     <p className="mt-3 font-display text-base font-semibold text-white">
@@ -2389,6 +2645,26 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   </div>
                 )}
               </div>
+
+              {isGenerating && engineMode === 'hf_gradio' && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-[#0D1321] px-4 py-3 text-xs text-slate-200">
+                  <div className="flex items-center gap-2.5">
+                    <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
+                    <span className="font-medium text-white">{genStage || 'Connecting to GPU...'}</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="h-2 w-32 overflow-hidden rounded-full bg-slate-800 sm:w-44">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-blue-500 to-cyan-400 transition-all duration-300"
+                        style={{ width: `${genPercent}%` }}
+                      />
+                    </div>
+                    <span className="font-mono text-[11px] text-cyan-300 tabular-nums">
+                      {genPercent}% · {formatDurationMMSS(genElapsed)}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* Player Controls (Canvas / Meta AI · YT AI / Shorts & Slideshow playback) */}
               {isCanvasPlaybackActive && (
@@ -2540,50 +2816,56 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {engineMode === 'luma_ai' && veoVideoUrl
-                      ? `Luma Labs Ray-2 · ${resolution} · ${veoClipDuration}s MP4`
-                      : engineMode === 'veo_ai' && veoVideoUrl
-                        ? `${activeMediaModel || 'Meta AI · YT AI'} · ${resolution} · ${veoClipDuration}s MP4`
-                        : `${engineMode === 'veo_ai' ? activeMediaModel || 'Meta AI · YT AI' : getFormatBadgeLabel(activeEngineType)} · ${resolution} ${fps}fps · ${storyboard.scenes.length} scenes · ${formatDurationMMSS(storyboard.totalDurationSeconds)}`}
+                    {engineMode === 'hf_gradio' && hfVideoUrl
+                      ? `${hfVideoSpaceLabel || hfSpaceUrl} · ${resolution} · ${veoClipDuration}s MP4`
+                      : engineMode === 'luma_ai' && veoVideoUrl
+                        ? `Luma Labs Ray-2 · ${resolution} · ${veoClipDuration}s MP4`
+                        : engineMode === 'veo_ai' && veoVideoUrl
+                          ? `${activeMediaModel || 'Meta AI · YT AI'} · ${resolution} · ${veoClipDuration}s MP4`
+                          : engineMode === 'hf_gradio'
+                            ? `${hfSpaceUrl.trim() || DEFAULT_HF_VIDEO_SPACE} · Direct MP4`
+                            : `${engineMode === 'veo_ai' ? activeMediaModel || 'Meta AI · YT AI' : getFormatBadgeLabel(activeEngineType)} · ${resolution} ${fps}fps · ${storyboard.scenes.length} scenes · ${formatDurationMMSS(storyboard.totalDurationSeconds)}`}
                   </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={extendPrompt}
-                      onChange={(e) => setExtendPrompt(e.target.value)}
-                      placeholder="Optional next shot action..."
-                      className="w-40 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleExtendScene}
-                      disabled={
-                        isGenerating ||
-                        isExtending ||
-                        (engineMode === 'veo_ai' && !veoInteractionId && !hasRealImagenScenes) ||
-                        (engineMode === 'luma_ai' && !lumaGenerationId) ||
-                        (engineMode === 'nexora_cinema' && !hasRealImagenScenes)
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-700 hover:bg-cyan-500/20 disabled:opacity-45 dark:text-cyan-300 whitespace-nowrap"
-                    >
-                      {isExtending ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Plus className="h-3 w-3" />
-                      )}
-                      <span>
-                        {engineMode === 'luma_ai'
-                          ? `Extend Clip (+5s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`
-                          : engineMode === 'nexora_cinema'
-                            ? '+ Extend Scene (0 Cr)'
-                            : `Add AI Scene (+15s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`}
-                      </span>
-                    </button>
-                  </div>
-                  {(nativeVideoUrl || ((engineMode === 'veo_ai' || engineMode === 'luma_ai') && veoVideoUrl)) && (
+                  {engineMode !== 'hf_gradio' && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={extendPrompt}
+                        onChange={(e) => setExtendPrompt(e.target.value)}
+                        placeholder="Optional next shot action..."
+                        className="w-40 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleExtendScene}
+                        disabled={
+                          isGenerating ||
+                          isExtending ||
+                          (engineMode === 'veo_ai' && !veoInteractionId && !hasRealImagenScenes) ||
+                          (engineMode === 'luma_ai' && !lumaGenerationId) ||
+                          (engineMode === 'nexora_cinema' && !hasRealImagenScenes)
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-700 hover:bg-cyan-500/20 disabled:opacity-45 dark:text-cyan-300 whitespace-nowrap"
+                      >
+                        {isExtending ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Plus className="h-3 w-3" />
+                        )}
+                        <span>
+                          {engineMode === 'luma_ai'
+                            ? `Extend Clip (+5s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`
+                            : engineMode === 'nexora_cinema'
+                              ? '+ Extend Scene (0 Cr)'
+                              : `Add AI Scene (+15s${isAccountUnlimited ? '' : ` · ${formatCredits(activeExtendCostTenths)} Cr`})`}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                  {((engineMode === 'hf_gradio' && hfVideoUrl) || nativeVideoUrl || ((engineMode === 'veo_ai' || engineMode === 'luma_ai') && veoVideoUrl)) && (
                     <a
-                      href={nativeVideoUrl || veoVideoUrl || '#'}
-                      download={`nexora-${nativeVideoUrl ? nativeVideoModel : engineMode === 'luma_ai' ? 'luma-ray2' : 'video'}-${Date.now()}.mp4`}
+                      href={(engineMode === 'hf_gradio' ? hfVideoUrl : null) || nativeVideoUrl || veoVideoUrl || '#'}
+                      download={`nexora-${engineMode === 'hf_gradio' ? 'ltx-wan' : nativeVideoUrl ? nativeVideoModel : engineMode === 'luma_ai' ? 'luma-ray2' : 'video'}-${Date.now()}.mp4`}
                       className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
                     >
                       <Download className="h-3 w-3" />
